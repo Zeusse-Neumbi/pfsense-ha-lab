@@ -1,0 +1,13 @@
+---
+# Phase 8 skeleton — read-only assertions first.
+# Write tasks (pfsense_hasync, pfsense_virtual_ip_carp, pfsense_nat_outbound,
+# pfsense_dhcp_ha, ...) are added during reconciliation, with a
+# pfsense_rewrite_config handler to trigger XMLRPC sync afterwards.
+# Until then this playbook intentionally changes nothing.
+- name: HA reconciliation — read-only checks (scaffold)
+  hosts: firewalls
+  gather_facts: false
+  tasks:
+    - name: Report target identity
+      ansible.builtin.debug:
+        msg: "check-ha scaffold for {{ inventory_hostname }} ({{ ansible_host }}) — write tasks come in Phase 8"

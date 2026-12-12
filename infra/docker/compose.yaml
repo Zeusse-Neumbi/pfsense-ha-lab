@@ -1,0 +1,99 @@
+# pfSense HA lab — LAN/cloud satellite containers (macvlan, fixed IPs).
+# Networks lab-lan / lab-cloud are EXTERNAL: create them first with
+# create-networks.sh (Phase 4). Nothing here is pulled by the scaffold;
+# pin image digests at first pull in Phase 4 and record them in the build log.
+name: pfsense-ha-lab
+
+services:
+  web:
+    image: nginx:alpine
+    container_name: lab-web
+    restart: "no"
+    mem_limit: 128m
+    networks:
+      lan:
+        ipv4_address: "10.10.20.10"
+    volumes:
+      - ./web-root:/usr/share/nginx/html:ro
+
+  dns:
+    image: andyshinn/dnsmasq:latest
+    container_name: lab-dns
+    restart: "no"
+    mem_limit: 64m
+    networks:
+      lan:
+        ipv4_address: "10.10.20.11"
+    command:
+      - --no-daemon
+      - --server=10.10.20.254   # pfSense DNS Resolver (via VIP)
+      - --log-queries
+
+  syslog:
+    image: rsyslog/rsyslog:latest
+    container_name: lab-syslog
+    profiles: ["monitoring"]
+    restart: "no"
+    mem_limit: 128m
+    networks:
+      lan:
+        ipv4_address: "10.10.20.12"
+    ports: []  # macvlan: no host port publishing; pfSense sends to .12:514 directly
+
+  client:
+    image: alpine:latest
+    container_name: lab-client
+    restart: "no"
+    mem_limit: 256m
+    networks:
+      lan:
+        ipv4_address: "10.10.20.100"
+    # Test client: ping/curl/ssh/iperf3/tcpdump installed at Phase 4 via apk in a
+    # derived image (Dockerfile committed then). Keep the runtime image stock here.
+    command: ["sleep", "infinity"]
+    cap_add: ["NET_RAW"]
+
+  kali:
+    image: kalilinux/kali-rolling:latest
+    container_name: lab-kali
+    profiles: ["attack"]
+    restart: "no"
+    mem_limit: 512m
+    networks:
+      lan:
+        ipv4_address: "10.10.20.101"
+    command: ["sleep", "infinity"]
+    cap_add: ["NET_RAW", "NET_ADMIN"]
+
+  cloud-tester:
+    image: alpine:latest
+    container_name: lab-cloud-tester
+    restart: "no"
+    mem_limit: 256m
+    networks:
+      cloud:
+        ipv4_address: "10.10.10.100"
+    command: ["sleep", "infinity"]
+    cap_add: ["NET_RAW"]
+
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.15.0
+    container_name: lab-elasticsearch
+    profiles: ["elastic"]   # OPTIONAL and heavy: start only on demand (~2 GB)
+    restart: "no"
+    mem_limit: 2g
+    environment:
+      - discovery.type=single-node
+      - ES_JAVA_OPTS=-Xms1g -Xmx1g
+      - xpack.security.enabled=false
+    networks:
+      lan:
+        ipv4_address: "10.10.20.14"
+
+networks:
+  lan:
+    external: true
+    name: lab-lan
+  cloud:
+    external: true
+    name: lab-cloud

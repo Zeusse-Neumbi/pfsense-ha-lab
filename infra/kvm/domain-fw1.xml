@@ -1,0 +1,50 @@
+<!--
+  pfSense HA lab — FW1 (primary) libvirt domain TEMPLATE.
+  Not applied by the scaffold. Phase 2: review, then `virsh define domain-fw1.xml`.
+  NIC order is contractual (XMLRPC): nic1=WAN(br-cloud) nic2=LAN(br-lan) nic3=SYNC(br-sync).
+  Interface type 'bridge' is deliberate (CARP/multicast); never macvtap here.
+  No macTableManager='libvirt' anywhere (breaks multicast / guest MAC changes).
+-->
+<domain type='kvm'>
+  <name>fw1</name>
+  <memory unit='MiB'>2048</memory>
+  <currentMemory unit='MiB'>2048</currentMemory>
+  <vcpu placement='static'>1</vcpu>
+  <os>
+    <type arch='x86_64' machine='q35'>hvm</type>
+    <boot dev='cdrom'/>
+    <boot dev='hd'/>
+  </os>
+  <cpu mode='host-passthrough'/>
+  <clock offset='utc'/>
+  <devices>
+    <disk type='file' device='cdrom'>
+      <driver name='qemu' type='raw'/>
+      <source file='/var/lib/libvirt/images/pfSense-CE-2.9.2.iso'/>
+      <target dev='sda' bus='sata'/>
+      <readonly/>
+    </disk>
+    <disk type='file' device='disk'>
+      <driver name='qemu' type='qcow2'/>
+      <source file='/var/lib/libvirt/images/pfsense-ha-fw1.qcow2'/>
+      <target dev='vda' bus='virtio'/>
+    </disk>
+    <interface type='bridge'>
+      <mac address='52:54:00:20:01:01'/>
+      <source bridge='br-cloud'/>
+      <model type='virtio'/>
+    </interface>
+    <interface type='bridge'>
+      <mac address='52:54:00:20:01:02'/>
+      <source bridge='br-lan'/>
+      <model type='virtio'/>
+    </interface>
+    <interface type='bridge'>
+      <mac address='52:54:00:20:01:03'/>
+      <source bridge='br-sync'/>
+      <model type='virtio'/>
+    </interface>
+    <graphics type='vnc' listen='127.0.0.1' autoport='yes'/>
+    <console type='pty'/>
+  </devices>
+</domain>

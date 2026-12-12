@@ -1,0 +1,23 @@
+# Runbook — Snapshots
+
+Canonical checkpoints (libvirt internal/qcow2 snapshots):
+
+| Snapshot | Meaning |
+|---|---|
+| `fw1-clean`, `fw2-clean` | Fresh installs, base IPs |
+| `fw-clean` | Both nodes, identical interface order, unique IPs |
+| `pfsync-on` | SYNC rules + pfsync configured both nodes |
+| `xmlrpc-on` | Configuration sync verified |
+| `ha-working` | CARP VIPs up: FW1 MASTER / FW2 BACKUP — **reference for experiments** |
+| `services-ready` | NAT + Kea HA + DNS complete |
+| `ha-working-pfsync-off` | Derived from `ha-working`, pfsync disabled (E04 ablation) |
+
+```bash
+virsh snapshot-list fw1
+virsh snapshot-create-as fw1 ha-working "CARP up, FW1 MASTER"
+virsh snapshot-revert fw1 ha-working   # restore point-in-time state
+```
+
+Rules: snapshot only from a known state; restore `ha-working` before every
+experiment run; a snapshot is not a backup — also export `config.xml`
+(encrypted, git-ignored) at each gate and record its SHA-256 in the build log.

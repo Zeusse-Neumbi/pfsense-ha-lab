@@ -1,0 +1,31 @@
+# Secrets and firewall configuration — NEVER commit plaintext
+.env
+*.env.local
+infra/ansible/vault.yml
+**/config.xml
+**/config.xml.*
+*.bak
+
+# VM / disk / installation artifacts (large, host-local)
+*.qcow2
+*.vdi
+*.vmdk
+*.iso
+*.img
+infra/kvm/images/
+
+# Containers
+infra/docker/.env
+
+# Experiment artefacts: keep text logs + metadata, ignore heavy captures by default
+results/raw/**/*.pcap
+results/raw/**/*.pcapng
+results/raw/**/*.iso
+__pycache__/
+*.pyc
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/
+*~

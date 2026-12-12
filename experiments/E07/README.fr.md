@@ -1,0 +1,42 @@
+# E07 — Continuité de service via la VIP WAN (port-forward)
+
+Statut : **protocolisée, pas encore exécutée**.
+
+## Question
+Un service entrant publié sur la VIP CARP WAN (port-forward vers le
+conteneur web) reste-t-il joignable depuis le côté cloud pendant le
+basculement ?
+
+## Hypothèse
+H7 : avec la destination du port-forward liée à la VIP WAN (pas à une IP
+WAN physique), `http://10.10.10.254:8080/` depuis `cloud-tester` survit à
+l'arrêt de FW1 après la transition CARP, parce que la VIP et l'état du NAT
+suivent le nouveau MASTER.
+
+## Variables
+- Indépendante : FW1 démarré vs arrêt électrique (panne comme en E03),
+  durée 60 s.
+- Contrôlées : snapshot `ha-working` + règle de port-forward E07 ajoutée
+  et snapshotée en `ha-working-e07` avant les runs.
+- Dépendantes : taux de succès HTTP @1 req/s depuis cloud-tester, fenêtre
+  d'interruption, identité de la réponse (page marqueur du web-root)
+  prouvant le même backend.
+
+## Procédure (résumé)
+1. État stable ; boucler `curl` chaque seconde depuis `cloud-tester` vers
+   l'URL VIP dans un journal horodaté ; vérifier la page marqueur avant la
+   panne.
+2. `virsh destroy fw1` en pleine boucle ; continuer le curl pendant le
+   basculement + 20 s.
+3. `virsh start fw1` ; continuer jusqu'à 20 s propres après le retour.
+4. Contrôle négatif (1 run, clairement étiqueté) : même test avec le
+   forward lié à l'IP WAN physique de FW1 — rupture attendue (contraste
+   pour H3/H7).
+
+## Répétitions / critères de réussite
+n=5 (+1 contrôle négatif). Réussite : la cellule principale ne perd que la
+transition CARP ; le contrôle négatif casse comme prévu.
+
+## Artefacts
+metadata.json, journal curl horodaté, export de la règle NAT, chronologie
+des états CARP.

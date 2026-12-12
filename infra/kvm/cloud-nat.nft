@@ -1,0 +1,18 @@
+# Host NAT for the lab cloud segment.
+# Load after host-bridges.sh --apply:  sudo nft -f cloud-nat.nft
+# pfSense already NATs LAN -> WAN CARP VIP (10.10.10.254); this second,
+# host-level masquerade carries lab traffic out of the host's default route.
+# Return traffic is de-translated by conntrack back to the VIP on br-cloud,
+# where CARP MASTER (virtual MAC) answers ARP via the Linux bridge.
+
+table inet labnat {
+    chain postrouting {
+        type nat hook postrouting priority srcnat;
+        ip saddr 10.10.10.0/24 oifname != "br-cloud" masquerade
+    }
+    chain forward {
+        type filter hook forward priority filter;
+        iifname "cloud-shim" oifname != "br-cloud" accept
+        ct state established,related accept
+    }
+}
