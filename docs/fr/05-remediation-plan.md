@@ -1,0 +1,260 @@
+# 05 — Plan de remédiation (passe de vérité, 2026-12-15)
+
+Statut : **plan de référence courant** pour combler l'écart entre la
+conception écrite et le laboratoire tel qu'il existe réellement sur l'hôte.
+Épopée : **#1**. Passe de vérité documentaire : **#2**. Règles de preuve pour
+chaque run revendiqué au titre de ce plan :
+[`docs/fr/06-evidence-policy.md`](06-evidence-policy.md).
+
+> Jumeau anglais : [`docs/en/05-remediation-plan.md`](../en/05-remediation-plan.md)
+
+## 1. Résumé du verdict courant
+
+- **Conception : solide et complète.** Le protocole de recherche, le plan
+  d'adressage, la matrice d'équivalence, les protocoles expérimentaux E01–E08,
+  les procédures, le squelette du rapport et la structure bilingue
+  (`docs/fr/01-research-protocol.md`, `docs/fr/02-address-plan.md`,
+  `docs/fr/04-equivalence-matrix.md`, `experiments/`) sont en place et
+  cohérents entre eux.
+- **Implémentation : en cours, et non plus en Phase 0.** Le 2026-12-15,
+  l'hôte disposait de KVM/libvirt, Docker et Ansible installés ;
+  l'installation unattended de pfSense CE 2.7.2 était résolue ; FW1 et FW2
+  avaient leurs configurations de base installées sur leurs disques
+  (`/var/lib/libvirt/images/pfsense-ha-fw1.qcow2`,
+  `pfsense-ha-fw2.qcow2`).
+- **Après un redémarrage de l'hôte, la couche éphémère a été perdue.** Les
+  deux VM sont définies dans l'instance libvirt système mais **à l'arrêt,
+  sans démarrage automatique et sans snapshots** ; les ponts/shims du labo
+  (`br-lan`, `br-cloud`, `br-sync`, `lan-shim`, `cloud-shim`), l'état NAT et
+  les scripts auxiliaires éventuels de `/tmp` ont disparu ; aucun conteneur
+  du labo n'existe. Voir les faits vérifiés dans
+  [`docs/fr/00-host-inventory.md`](00-host-inventory.md).
+- **Aucune preuve utilisable pour l'instant.** Il n'y a ni snapshots
+  golden/`ha-working`, ni preuves `results/raw/<run-id>/`, et **aucune
+  expérience n'a encore été menée**. Rien ne peut donc être présenté comme
+  mesuré.
+- **Dépôt et documentation étaient périmés.** Les README indiquaient encore
+  « squelette Phase 0 uniquement, aucune image… », et l'inventaire de l'hôte
+  décrivait encore les valeurs préliminaires du 2026-12-12 (13 Go libres,
+  `virsh`/`ansible` absents) qui ne tenaient plus le 2026-12-15. Le présent
+  plan, #2, en est la correction.
+- **Les contraintes fortes ont changé.** Le disque (et la RAM) ne sont plus
+  les ressources rares (voir l'inventaire). Ce qui bloque désormais un travail
+  digne de confiance, c'est la **persistance/reproductibilité** (tout doit
+  survivre à un redémarrage et être reconstruisible depuis le dépôt) et
+  **l'automatisation privilégiée** (aujourd'hui `sudo` exige un mot de passe
+  et `pkexec` exige un dialogue polkit graphique).
+
+## 2. Principes de remédiation
+
+1. **Corriger d'abord les causes racines.** La persistance, l'état golden, le
+   NAT cloud et l'automatisation privilégiée sont corrigés avant que toute
+   expérience soit présentée comme preuve — le séquençage est au §4.
+2. **Tout ce qui persiste vit dans le dépôt.** Les définitions réseau de
+   l'hôte, les scripts de provisioning, le XML des domaines, les règles
+   nftables/Docker et les procédures sont versionnés ; les scripts auxiliaires
+   de `/tmp` et l'historique de shell ponctuel ne sont pas un système de
+   construction. Ce qui n'est pas dans le dépôt ne survit pas à un
+   redémarrage et ne peut pas être relu.
+3. **Bootstrap root unique et relu.** La configuration privilégiée de l'hôte
+   passe par **une seule** voie root relue et idempotente (#12) — sans
+   dépendance aux dialogues polkit graphiques (`pkexec`) pendant les
+   constructions ou les expériences.
+4. **Snapshots avant chaque expérience.** Restaurer un snapshot nommé
+   golden/`ha-working` avant chaque run (règle 2 du protocole) ; ne jamais
+   expérimenter sur la seule copie d'un état connu bon.
+5. **Schéma de preuve append-only.** Preuves brutes par run dans
+   `results/raw/<run-id>/` avec `metadata.json` (heure UTC, versions, SHA-256
+   de la configuration, nom du snapshot, commit git) ; les corrections sont de
+   nouveaux run-ids, jamais des éditions. Contrat :
+   [`docs/fr/06-evidence-policy.md`](06-evidence-policy.md) (#5).
+6. **Flux piloté par les issues, PR uniquement, avec CI requise.** Le travail
+   est suivi dans les issues GitHub (#1–#27), n'arrive que par pull requests —
+   `main` est protégée — et doit passer les contrôles requis (`make check`
+   en local ; CI selon #4) avant fusion. Aucun push direct sur `main`.
+7. **Aucun résultat fabriqué.** Une affirmation sans preuve liée (logs/pcaps/
+   `metadata.json` sous `results/raw/`) est un plan ou une hypothèse, pas un
+   résultat. Les énoncés périmés sont corrigés ou datés, jamais conservés en
+   silence.
+8. **Jumeaux EN/FR.** Chaque document orienté humain de ce plan existe en
+   anglais et en français avec la même structure ; `make check-i18n` vérifie
+   l'appariement.
+
+## 3. Plan phasé M0–M5
+
+Clé de priorité : **P0** = bloque le jalon suivant ou toute revendication
+expérimentale ; **P1** = requis pour clore son jalon ; **P2** =
+objectif bonus/facultatif sauf requalification explicite (§6).
+
+### M0 — Hygiène du dépôt et CI
+
+| Issue | Priorité | Travail |
+|---|---|---|
+| #1 | P0 | Épopée : remédiation/reprise du labo (issue de suivi M0–M5) |
+| #2 | P0 | Passe de vérité documentaire : le présent plan + inventaire hôte vérifié + statut des README (ce travail) |
+| #3 | P0 | Flux/modèles/protection de branche : modèles d'issue et de PR, docs `CONTRIBUTING`, `main` protégée (PR uniquement) |
+| #4 | P0 | CI forte : contrôles requis sur chaque PR (au minimum `make check` — appariement i18n + sanité XML), en refus par défaut |
+| #5 | P0 | Contrat de preuve : `docs/fr/06-evidence-policy.md` (+ jumeau EN) définissant le schéma append-only |
+| #7 | P1 | Trace de l'installation unattended : installation pfSense CE 2.7.2 telle que construite (fichier de réponses/preseed, provenance ISO/ISO diag, hashes) afin de reconstruire FW1/FW2 au lieu de s'en souvenir |
+| #8 | P1 | Dérive configuration/documentation : audit du XML des domaines, du compose, des scripts, des procédures et des docs face à l'hôte/aux VM tels qu'ils sont ; corriger ou dater chaque divergence |
+
+### M1 — Persistance hôte et état golden
+
+| Issue | Priorité | Travail |
+|---|---|---|
+| #9 | P0 | Réseau hôte persistant et idempotent : `br-lan`/`br-cloud`/`br-sync` + `lan-shim`/`cloud-shim` définis dans une configuration versionnée (NetworkManager/netplan selon l'inventaire), appliqués de façon idempotente et réappliqués/vérifiés après redémarrage |
+| #10 | P0 | Restaurer VM/sauvegardes et prendre les snapshots golden : faire repartir FW1/FW2 avec leurs configurations de base (ou reconstruire selon #7), vérifier, puis snapshoter `fw1-clean`, `fw2-clean` et le combiné `fw-clean` |
+| #11 | P0 | Scripts de provisioning dans le dépôt : chaque étape affectant l'hôte/les VM de la session éphémère perdue recréée en scripts relus dans `infra/` (contrôle seul par défaut, application explicite), rien n'est reconstruit uniquement dans `/tmp` |
+| #12 | P0 | Voie bootstrap root unique et relue : un seul point d'entrée root audité (périmètre sans mot de passe ou lancé par l'opérateur, selon la décision §6) remplaçant les dialogues `pkexec` graphiques répétés |
+
+### M2 — Connectivité cloud et outillage
+
+| Issue | Priorité | Travail |
+|---|---|---|
+| #13 | P0* | Diagnostic et correction du chemin NAT/Internet : étudier la sémantique d'abandon `FORWARD` de Docker/libvirt (chaîne `DOCKER-USER`), les symptômes de zéro réponse ; prouver le chemin avec `tcpdump`/`conntrack` sur l'hôte et pfSense ; persister les règles corrigées dans le dépôt (nftables). *P0 pour toute revendication Internet/DNS/apt/`pfSense-pkg` ; E02/E03 cœur (§4) peuvent tourner sans Internet externe. |
+| #14 | P1 | Prérequis `sudo` de pfSense-pkg / Ansible : faire fonctionner la voie d'automatisation `pfsensible.core` sur les invités pfSense (p. ex. prérequis pkg-sudo) de façon reproductible, consignés en scripts/playbooks dans le dépôt |
+
+### M3 — Configuration HA et services
+
+| Issue | Priorité | Travail |
+|---|---|---|
+| #15 | P0 | pfsync / XMLRPC / CARP (portes G3–G5) : Filter Host IDs, synchronisation d'état, synchronisation de configuration FW1→FW2 uniquement, VIP CARP LAN+WAN ; snapshot `ha-working` quand G3–G5 passent ensemble |
+| #16 | P0 | Kea HA, NAT vers la VIP WAN, DNS et services (porte G6) : baux DHCP via la VIP CARP LAN, Kea HA en ligne des deux côtés, NAT sortant traduit vers la VIP CARP WAN, le client atteint le web/DNS (et Internet une fois #13 prouvé) ; snapshot `services-ready` |
+| #17 | P1† | Conteneurs satellites + décision instructeur topologie/équivalence : `web`/`dns`/`client`/`syslog` (+ `kali` optionnel) en macvlan/`br-lan` et testeur cloud sur `br-cloud` ; confirmer les écarts d'équivalence D1/D2 avec l'instructeur (§6). †La décision bloque la *revendication*, les conteneurs bloquent les tests client/web. |
+
+### M4 — Harnais et expériences
+
+| Issue | Priorité | Travail |
+|---|---|---|
+| #18 | P0 | Harnais : porte d'état stable (`check_steady_state.sh`), collecteur de preuves (`collect_evidence.sh`, schéma selon #5), injecteur de panne (`inject_fault.sh`) — exercés de bout en bout, sans aide (porte G7) |
+| #19 | P0 | E01 baseline + latence de synchronisation XMLRPC (première expérience ; précondition pour E02–E07) |
+| #20 | P1 | E02 bascule planifiée (mode maintenance) |
+| #21 | P1 | E03 bascule non planifiée (coupure d'alimentation) |
+| #22 | P1 | E04 ablation pfsync (snapshot dérivé `ha-working-pfsync-off`) |
+| #23 | P1 | E05 perte de lien (asymétrie LAN/WAN/SYNC) |
+| #24 | P1 | E06 bascule Kea DHCP HA |
+| #25 | P1 | E07 port-forward sur la VIP WAN |
+| #26 | P2 | E08 sensibilité temporelle (économie advbase/skew) — optionnel/bonus, seulement selon §4/§6 |
+
+### M5 — Rapport, vidéo et soutenance
+
+| Issue | Priorité | Travail |
+|---|---|---|
+| #27 | P0 (M5) | Rapport final écrit **à partir des preuves**, noms/matricules complétés, vidéo de 3 minutes, signature de l'instructeur sur les écarts d'équivalence et la soumission |
+
+## 4. Règles d'ordre et de séquençage (« corriger d'abord ce qui ne va pas »)
+
+- **Aucune expérience avant la fin de M0 et M1 et la vérification des portes
+  G1–G2** (ponts/shims persistants, FW1/FW2 golden avec snapshots). Un run
+  d'expérience sur un état hôte éphémère n'est pas répétable, donc ne serait
+  pas une preuve.
+- **Chemin critique :** `M0 → M1 → M3 → M4 → M5`, avec le **diagnostic M2
+  (#13) en parallèle de M3**. M2 doit être terminé avant toute revendication
+  nécessitant Internet (installation de paquets, DNS externe, joignabilité
+  cloud), mais ne bloque pas le travail cœur CARP/pfsync.
+- **E01 avant E02–E07.** E01 (#19) est la preuve de baseline/XMLRPC que l'état
+  stable et la synchronisation fonctionnent ; chaque expérience ultérieure se
+  restaure depuis l'état qu'E01 valide. Au sein de M4, suivre l'ordre
+  numérique sauf déviation justifiée consignée dans l'issue.
+- **E08 seulement si E01–E07 sont complètes ou explicitement dé-scopées.**
+  E08 (#26) est une étude temporelle bonus ; elle ne doit jamais évincer une
+  expérience requise ni le rapport.
+- **M3 #15 précède #19.** E01 exige une configuration HA fonctionnelle
+  (G3–G5 : pfsync, XMLRPC, CARP, snapshot `ha-working`) ; #15 arrive donc
+  avant E01.
+- **Les conteneurs (#17) sont nécessaires pour les tests client/web.** E01–E03
+  peuvent être prouvés hôte↔FW↔FW et avec les shims, mais les variables
+  dépendantes client/DNS/web (et E06/E07 dans leur forme complète) exigent les
+  conteneurs satellites sur `br-lan`/`br-cloud`.
+- **M2 #13 est nécessaire pour les revendications Internet/apt/pkg et DNS,
+  pas strictement pour le cœur E02/E03.** La bascule CARP planifiée/non
+  planifiée sur les segments internes n'exige aucune joignabilité externe ;
+  le NAT-vers-VIP-WAN-vers-Internet et l'installation de paquets, si.
+- **Les snapshots conditionnent la promotion :** `fw1-clean`/`fw2-clean`/
+  `fw-clean` (M1) → `ha-working` (M3/#15) → `services-ready` (M3/#16) →
+  snapshots dérivés par expérience (p. ex. `ha-working-pfsync-off` pour E04).
+  Ne jamais écraser un snapshot golden sur place ; en dériver un nouveau.
+
+## 5. Portes de construction G0–G7
+
+Les portes sont telles que définies dans
+`docs/fr/01-research-protocol.md` ; le tableau ajoute l'issue ou les issues de
+remédiation qui ferment chaque porte et la preuve requise — une porte n'est
+passée qu'avec cette preuve liée à son issue/PR.
+
+| Porte | Critère (protocole) | Issue(s) de clôture | Preuve requise |
+|---|---|---|---|
+| G0 hôte | KVM/libvirt présents ; inventaire consigné ; marge disque revérifiée | #2, #8, #10 | Inventaire vérifié du 2026-12-15 (ce dépôt) ; `virsh -c qemu:///system list --all` montrant `fw1`/`fw2` définies ; chiffres disque montrant la marge |
+| G1 ponts | `br-lan`/`br-sync`/`br-cloud` + shims persistent ; conteneur jetable joignable sur LAN et cloud | #9, #11, #12 | Configuration réseau versionnée dans le dépôt ; `ip -br link`/`ip addr` après un redémarrage (preuve de persistance) ; log ping/DNS du conteneur via `br-lan` et `br-cloud` |
+| G2 golden FW1/FW2 | Installations fraîches, ordre d'interfaces identique, ping SYNC dans les deux sens | #7, #10, #11 | Trace de reconstruction (#7) ; snapshots `fw1-clean`, `fw2-clean`, `fw-clean` listés par `virsh snapshot-list` ; ping SYNC dans les deux sens ; SHA-256 de configuration consigné (jamais `config.xml` dans git) |
+| G3 pfsync | Les deux Filter Host IDs dans l'état de synchronisation d'état sur les deux nœuds | #15 | Sorties/captures d'état sur FW1 et FW2 montrant les deux IDs (`1` et `2`) |
+| G4 XMLRPC | Un alias créé sur FW1 apparaît sur FW2 | #15, prouvé par #19 | Log alias-créé-sur-FW1 / apparaît-sur-FW2 horodaté (log de sondage E01) |
+| G5 CARP | FW1 MASTER / FW2 BACKUP pour les deux VIP ; ni INIT, ni double-MASTER | #15 | `Status > CARP` (ou équivalent CLI) sur les deux nœuds pour 10.10.20.254 et 10.10.10.254 ; snapshot `ha-working` |
+| G6 services | Bail via la VIP ; Kea HA en ligne ; NAT via la VIP WAN ; le client atteint Internet + web | #16, #13, #17 | Bail DHCP via la VIP CARP LAN ; statut Kea HA en ligne des deux côtés ; preuve NAT traduit vers la VIP CARP WAN (table d'états/`tcpdump`) ; logs client→web et (après #13) client→Internet ; snapshot `services-ready` |
+| G7 harnais | E01 s'exécute de bout en bout sans aide | #18, #19 | Porte d'état stable passée, `results/raw/<run-id>/` avec `metadata.json` selon la politique de preuve, logs injecteur/collecteur ; répétitions E01 avec médiane/IQR |
+
+## 6. Décisions ouvertes / blocages (pour l'utilisateur / l'instructeur)
+
+1. **Confirmation par l'instructeur des écarts d'équivalence KVM/conteneurs
+   (#17).** Les écarts D1 (KVM au lieu de VirtualBox) et D2 (conteneur dnsmasq
+   au lieu d'une VM AD/DNS), ainsi que les satellites en conteneurs en général
+   (`docs/fr/04-equivalence-matrix.md`), exigent une signature explicite de
+   l'instructeur. D'ici là, le labo est construit selon la conception mais la
+   *revendication d'équivalence* reste ouverte ; en cas de refus, les VM
+   satellites concernées devront être réajoutées (cœur HA et plan d'adressage
+   inchangés).
+2. **Approche d'automatisation root (#12).** Choisir la voie bootstrap unique
+   et relue : p. ex. script `sudo` lancé par l'opérateur, entrée `sudoers`
+   sans mot de passe limitée aux scripts nommés, ou unité
+   systemd — le dialogue polkit graphique (`pkexec`) étant retiré du chemin de
+   construction. C'est une décision de sécurité du propriétaire de l'hôte, pas
+   un détail documentaire.
+3. **Portée d'E08 et d'Elastic (#26 et matrice).** Confirmer si la sensibilité
+   temporelle E08 et une pile Elastic complète sont dans le périmètre, des
+   objectifs bonus, ou dé-scopés. Par défaut jusqu'à décision : E08 P2/bonus,
+   Elastic remplacé par le conteneur `syslog` (fidélité partielle, selon la
+   matrice).
+4. **Langue du rapport et plan vidéo (#27).** Langue(s) de soumission du
+   rapport final (EN, FR ou bilingue), qui apparaît dans la vidéo de
+   3 minutes, et comment noms/matricules et signature de l'instructeur sont
+   consignés. Le squelette du rapport existe en bilingue
+   (`report/main.fr.md` / `report/main.en.md`) ; la décision fixe l'artefact
+   de soumission, pas les preuves.
+
+## 7. Définition de « terminé », par jalon
+
+- **M0 terminé quand :** #3 modèles/protection sont actifs (`main` PR
+  uniquement), #4 CI est requise et verte sur une PR de test, #5 la politique
+  de preuve est fusionnée, #2/#7/#8 sont fusionnées (README/inventaire
+  véridiques, trace d'installation telle que construite, audit de dérive
+  clos ou daté), et `make check` passe sur `main`.
+- **M1 terminé quand :** après un vrai redémarrage de l'hôte, ponts/shims sont
+  présents depuis la configuration versionnée (#9/#11/#12), FW1/FW2 démarrent
+  depuis les snapshots `fw1-clean`/`fw2-clean`/`fw-clean` (#10), et un
+  conteneur atteint les segments LAN et cloud (G1) avec le SYNC qui pingue
+  dans les deux sens (G2).
+- **M2 terminé quand :** le chemin #13 est prouvé par des captures
+  `tcpdump`/`conntrack` jointes à l'issue et la correction persistée dans le
+  dépôt (plus aucun mystère de zéro réponse inexpliqué), et les prérequis
+  Ansible/`pfsensible.core` #14 tournent de façon reproductible sur les deux
+  invités.
+- **M3 terminé quand :** G3–G5 sont prouvées et `ha-working` existe (#15),
+  G6 est prouvée et `services-ready` existe (#16), les conteneurs satellites
+  tournent à leurs IP fixes (#17), et la décision instructeur du §6.1 est
+  consignée (acceptée, ou VM réajoutées).
+- **M4 terminé quand :** le harnais #18 passe G7 sans aide ; E01 (#19) remplit
+  ses critères de réussite à n=5 ; E02–E07 (#20–#25) ont chacune leurs
+  répétitions dans `results/raw/<run-id>/` avec médiane/IQR/min/max rapportés ;
+  E08 (#26) est soit prouvée, soit formellement dé-scopée dans son issue.
+- **M5 terminé quand :** le rapport #27 (à partir des preuves,
+  noms/matricules, écarts et limites énoncés) et la vidéo de 3 minutes sont
+  soumis, et la signature de l'instructeur est consignée sur #17/#27.
+
+## 8. Références croisées
+
+- Protocole de recherche et portes G0–G7 : [`docs/fr/01-research-protocol.md`](01-research-protocol.md)
+- Plan d'adressage : [`docs/fr/02-address-plan.md`](02-address-plan.md)
+- Matrice d'équivalence (écarts D1/D2) : [`docs/fr/04-equivalence-matrix.md`](04-equivalence-matrix.md)
+- Inventaire de l'hôte (vérifié le 2026-12-15) : [`docs/fr/00-host-inventory.md`](00-host-inventory.md)
+- Politique de preuve : [`docs/fr/06-evidence-policy.md`](06-evidence-policy.md) (#5)
+- Expériences E01–E08 : `experiments/E0X/README.fr.md`
