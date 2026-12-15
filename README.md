@@ -23,8 +23,20 @@ Bilingual research-grade laboratory for **Subject 8: pfSense high availability
 
 ## Repository status
 
-**Phase 0 scaffold only.** No images, packages, or VMs have been downloaded or
-created yet. Implementation gates are listed in `docs/en/01-research-protocol.md`.
+**Phase 2 in progress — remediation milestone M0.** Design and documentation
+are complete; the host has KVM/libvirt, Docker and Ansible installed
+(pfSense CE 2.7.2 unattended installation solved), and FW1/FW2 base
+configurations are installed on their disks. After a host reboot the VMs are
+shut off and the ephemeral lab bridges/NAT state and `/tmp` helper scripts
+were lost; no snapshots, evidence or experiments exist yet. The ordered
+remediation plan (issues #1–#27, gates G0–G7) is
+[`docs/en/05-remediation-plan.md`](docs/en/05-remediation-plan.md); evidence
+rules are in [`docs/en/06-evidence-policy.md`](docs/en/06-evidence-policy.md).
+Verified host facts: [`docs/en/00-host-inventory.md`](docs/en/00-host-inventory.md).
+
+Workflow: **issue-driven, PR-only** — `main` is protected and merges require
+reported checks, starting with `make check`. See
+[`CONTRIBUTING.en.md`](CONTRIBUTING.en.md) and the evidence policy above.
 
 ```bash
 make check        # bilingual pairing, structure, XML sanity (offline, no downloads)
@@ -40,6 +52,9 @@ make help
 | Address plan | `docs/en/02-address-plan.md` | `docs/fr/02-address-plan.md` |
 | Build log (lab notebook) | `docs/en/03-build-log.md` | `docs/fr/03-build-log.md` |
 | Equivalence matrix | `docs/en/04-equivalence-matrix.md` | `docs/fr/04-equivalence-matrix.md` |
+| Remediation plan | `docs/en/05-remediation-plan.md` | `docs/fr/05-remediation-plan.md` |
+| Evidence policy | `docs/en/06-evidence-policy.md` | `docs/fr/06-evidence-policy.md` |
+| Contributing | `CONTRIBUTING.en.md` | `CONTRIBUTING.fr.md` |
 | Glossary | `docs/en/glossary.md` | `docs/fr/glossary.md` |
 | Runbooks | `docs/en/runbooks/` | `docs/fr/runbooks/` |
 | Experiments E01–E08 | `experiments/E0X/README.en.md` | `experiments/E0X/README.fr.md` |

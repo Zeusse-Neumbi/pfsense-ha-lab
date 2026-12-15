@@ -24,9 +24,23 @@ pfSense (CARP, pfsync, VIP, synchronisation de configuration XMLRPC)**.
 
 ## État du dépôt
 
-**Squelette Phase 0 uniquement.** Aucune image, aucun paquet ni aucune VM n'a
-été téléchargé ou créé pour le moment. Les portes d'implémentation sont dans
-`docs/fr/01-research-protocol.md`.
+**Phase 2 en cours — jalon M0 de remédiation.** La conception et la
+documentation sont complètes ; l'hôte dispose de KVM/libvirt, Docker et
+Ansible installés (installation unattended de pfSense CE 2.7.2 résolue), et
+les configurations de base de FW1/FW2 sont installées sur leurs disques.
+Après un redémarrage de l'hôte, les VM sont à l'arrêt et l'état éphémère des
+ponts/NAT du labo ainsi que les scripts auxiliaires de `/tmp` ont été perdus ;
+il n'existe encore ni snapshots, ni preuves, ni expériences. Le plan de
+remédiation ordonné (issues #1–#27, portes G0–G7) est
+[`docs/fr/05-remediation-plan.md`](docs/fr/05-remediation-plan.md) ; les
+règles de preuve sont dans
+[`docs/fr/06-evidence-policy.md`](docs/fr/06-evidence-policy.md). Faits hôte
+vérifiés : [`docs/fr/00-host-inventory.md`](docs/fr/00-host-inventory.md).
+
+Flux de travail : **piloté par les issues, PR uniquement** — `main` est
+protégée et les fusions exigent les contrôles signalés, à commencer par
+`make check`. Voir [`CONTRIBUTING.fr.md`](CONTRIBUTING.fr.md) et la politique
+de preuve ci-dessus.
 
 ```bash
 make check        # paires bilingues, structure, sanité XML (hors ligne, sans téléchargement)
@@ -42,6 +56,9 @@ make help
 | Plan d'adressage | `docs/fr/02-address-plan.md` | `docs/en/02-address-plan.md` |
 | Journal de bord | `docs/fr/03-build-log.md` | `docs/en/03-build-log.md` |
 | Matrice d'équivalence | `docs/fr/04-equivalence-matrix.md` | `docs/en/04-equivalence-matrix.md` |
+| Plan de remédiation | `docs/fr/05-remediation-plan.md` | `docs/en/05-remediation-plan.md` |
+| Politique de preuve | `docs/fr/06-evidence-policy.md` | `docs/en/06-evidence-policy.md` |
+| Contribution | `CONTRIBUTING.fr.md` | `CONTRIBUTING.en.md` |
 | Glossaire | `docs/fr/glossary.md` | `docs/en/glossary.md` |
 | Procédures | `docs/fr/runbooks/` | `docs/en/runbooks/` |
 | Expériences E01–E08 | `experiments/E0X/README.fr.md` | `experiments/E0X/README.en.md` |
