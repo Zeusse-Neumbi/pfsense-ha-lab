@@ -4,7 +4,8 @@
 
 | File | Purpose |
 |---|---|
-| `domain-fw1.xml` / `domain-fw2.xml` | Libvirt domain templates: 1 vCPU, 2 GB RAM, virtio disk + 3 virtio NICs as `type='bridge'` on `br-cloud`/`br-lan`/`br-sync`, `<cpu mode='host-passthrough'>` |
+| `domain-fw1.xml` / `domain-fw2.xml` | Libvirt domain templates: machine `q35`, 1 vCPU, 2 GB RAM, unattended pfSense CE 2.7.2 ISO on SATA CD-ROM, virtio disk + 3 virtio NICs pinned to legacy bus-0 PCI slots 7 (disk) and 4/5/6 (WAN/LAN/SYNC), boot `hd` then `cdrom`, `<cpu mode='host-passthrough'>`, serial + console (pty), VNC graphics |
+| `build-unattended-iso.sh` | Remasters a pfSense CE 2.7.2 ISO for unattended install: patches `rc.local`/`auto`, swaps in the FreeBSD 14.1 `scriptedpart`, and adds loader.conf serial console (`comconsole,vidconsole`) plus virtio/e1000 module loads (`virtio_load`, `virtio_pci_load`, `virtio_blk_load`, `if_vtnet_load`, `if_em_load`). Requires `xorriso`, `growisofs`, `curl`, `xz`; downloads the FreeBSD 14.1 boot-only ISO from the archive mirror unless `FREEBSD_ISO` is set |
 | `host-bridges.sh` | **Check-only by default**: prints the bridges/shims it would create. `--apply` requires `LAB_CONFIRM=YES` and root |
 | `cloud-nat.nft` | nftables masquerade for the cloud segment (host NAT via `cloud-shim`) |
 
@@ -15,7 +16,22 @@
 - No `macTableManager="libvirt"` anywhere — it can break multicast and
   guest-initiated MAC changes (CARP virtual MACs).
 - Identical NIC order on both domains: WAN, LAN, SYNC. XMLRPC sync assumes it.
-- Disk/ISO paths point to `/var/lib/libvirt/images/` — **nothing is downloaded
-  by this scaffold**; Phase 2 supplies the official pfSense CE ISO.
+- Virtio disk/NICs are pinned to bus-0 slots 7/4/5/6: pfSense's trimmed
+  kernel enumerates no virtio/e1000 devices behind the q35 PCIe root ports
+  (see build log, 2026-12-14).
+- Disk/ISO paths point to `/var/lib/libvirt/images/`, including the remastered
+  unattended ISO `pfSense-CE-2.7.2-unattended.iso`. The lab uses pfSense CE
+  **2.7.2** (not 2.9.x, which required a Netgate Store account; the deviation
+  is recorded in `docs/en/03-build-log.md`).
 
-Apply (Phase 1–2 only, reviewed first): `virsh define domain-fw1.xml`.
+## Lab state (2026-12-15)
+
+- FW1/FW2 are installed with base configs (restored via the GUI; both GUIs
+  answered HTTP 200 on the LAN). Details: `docs/en/03-build-log.md`.
+- No snapshots have been taken yet, and the host network (bridges/shims/
+  nft/iptables) was ephemeral and lost on the 2026-12-15 reboot — the libvirt
+  domains persisted but were shut off. Recovery is tracked in issues #9–#12
+  and #13/#14; persist host setup via the repo scripts above.
+
+Define a domain from a template (already used for the FW1/FW2 installs):
+`virsh define domain-fw1.xml`.

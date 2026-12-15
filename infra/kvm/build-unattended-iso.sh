@@ -2,13 +2,21 @@
 # Build an unattended pfSense CE 2.7.2 installer ISO (for KVM lab installs).
 #
 # Method (documented in docs/*/03-build-log.md):
-#   1. Extract /etc/rc.local and /usr/libexec/bsdinstall/auto from the ISO.
+#   1. Extract /etc/rc.local, /usr/libexec/bsdinstall/auto and
+#      /boot/loader.conf from the ISO.
 #   2. Patch rc.local: skip copyright dialog, force IMODE=Install, reboot on
 #      completion. Patch auto: PARTMODE="Auto (UFS)", nonInteractive=YES,
 #      use `bsdinstall scriptedpart "$PARTITIONS"` instead of autopart.
-#   3. Replace scriptedpart with the fixed version from the FreeBSD 14.1
-#      boot-only ISO (works around FreeBSD bug 273723: empty fstab).
-#   4. Graft the three files back with growisofs.
+#      Patch loader.conf: serial console (boot_serial="YES",
+#      console="comconsole,vidconsole") plus virtio/e1000 module loads
+#      (virtio_load, virtio_pci_load, virtio_blk_load, if_vtnet_load,
+#      if_em_load) — pfSense's trimmed kernel does not auto-load them in
+#      the installer (no vtbd/vtnet/em devices without these).
+#   3. Replace scriptedpart with the FreeBSD 14.1 build from the 14.1
+#      boot-only ISO on the archive mirror (below): a FreeBSD 14.4 build
+#      fails on pfSense 2.7.2's FreeBSD 14.1 base ("Partitioning error");
+#      the 14.1 build also carries the FreeBSD bug 273723 empty-fstab fix.
+#   4. Graft the four files back with growisofs.
 #
 # Usage:
 #   ./build-unattended-iso.sh [source.iso] [output.iso]
