@@ -23,12 +23,15 @@ déclarés ici pour qu'un correcteur n'ait jamais à deviner.
   ressources (hôte ≥ 8 Go ; le lab VM complet exige 12–18 Go), ponts/snapshots
   scriptables, CARP documenté fonctionnel sur ponts Linux (macvtap évité).
   Mitigation : étapes de configuration pfSense identiques ; le rapport
-  déclare cet écart explicitement. *Point ouvert : confirmer avec
-  l'enseignant si VirtualBox est obligatoire.*
+  déclare cet écart explicitement. *Validé par l'enseignant : confirmé avec
+  l'enseignant le 2026-12-15 que l'architecture hybride est acceptable pour
+  le Sujet 8 (écart D1 validé).*
 - **D2 — Conteneur DNS au lieu d'AD.** Justification : le Sujet 8 teste la
   **continuité passerelle/DNS via la VIP**, que dnsmasq exerce pleinement.
   Les fonctions AD ne sont pas testées ; si nécessaire, démarrer la VM
-  Windows optionnelle.
+  Windows optionnelle. *Validé par l'enseignant : confirmé avec l'enseignant
+  le 2026-12-15 que l'architecture hybride est acceptable pour le Sujet 8
+  (écart D2 validé).*
 
 Si un enseignant exige littéralement des VM VirtualBox pour une ligne, la VM
 correspondante peut être rajoutée (les images sont le seul coût lourd) sans

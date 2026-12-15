@@ -196,19 +196,25 @@ passée qu'avec cette preuve liée à son issue/PR.
 ## 6. Décisions ouvertes / blocages (pour l'utilisateur / l'instructeur)
 
 1. **Confirmation par l'instructeur des écarts d'équivalence KVM/conteneurs
-   (#17).** Les écarts D1 (KVM au lieu de VirtualBox) et D2 (conteneur dnsmasq
-   au lieu d'une VM AD/DNS), ainsi que les satellites en conteneurs en général
-   (`docs/fr/04-equivalence-matrix.md`), exigent une signature explicite de
-   l'instructeur. D'ici là, le labo est construit selon la conception mais la
-   *revendication d'équivalence* reste ouverte ; en cas de refus, les VM
-   satellites concernées devront être réajoutées (cœur HA et plan d'adressage
-   inchangés).
-2. **Approche d'automatisation root (#12).** Choisir la voie bootstrap unique
-   et relue : p. ex. script `sudo` lancé par l'opérateur, entrée `sudoers`
-   sans mot de passe limitée aux scripts nommés, ou unité
-   systemd — le dialogue polkit graphique (`pkexec`) étant retiré du chemin de
-   construction. C'est une décision de sécurité du propriétaire de l'hôte, pas
-   un détail documentaire.
+   (#17) — résolue/approuvée le 2026-12-15.** Les écarts D1 (KVM au lieu de
+   VirtualBox) et D2 (conteneur dnsmasq au lieu d'une VM AD/DNS), ainsi que
+   les satellites en conteneurs en général
+   (`docs/fr/04-equivalence-matrix.md`), ont été confirmés avec l'instructeur
+   le 2026-12-15 comme acceptables pour le Sujet 8 : l'architecture hybride
+   (VM pfSense KVM/libvirt + services satellites conteneurisés au lieu de VM
+   VirtualBox/Windows/AD/Elastic littérales) est acceptée. La
+   *revendication d'équivalence* est donc close sur cette base ; la
+   construction des conteneurs satellites eux-mêmes reste un travail
+   d'implémentation au titre de #17.
+2. **Approche d'automatisation root (#12) — choisie le 2026-12-15 ;
+   implémentation en attente/en parallèle.** La configuration privilégiée de
+   l'hôte passe par un seul point d'entrée relu et sans argument,
+   `infra/kvm/root-bootstrap.sh`, autorisé uniquement via le fichier
+   `sudoers` à périmètre limité `/etc/sudoers.d/90-pfsense-ha-lab`
+   permettant ce seul script exact (aucun `NOPASSWD:ALL`, aucun dialogue
+   polkit graphique `pkexec` dans le chemin de construction). L'implémentation
+   du script et du `sudoers` est en attente/en cours en parallèle ; le présent
+   point consigne la décision, pas encore son implémentation.
 3. **Portée d'E08 et d'Elastic (#26 et matrice).** Confirmer si la sensibilité
    temporelle E08 et une pile Elastic complète sont dans le périmètre, des
    objectifs bonus, ou dé-scopés. Par défaut jusqu'à décision : E08 P2/bonus,
