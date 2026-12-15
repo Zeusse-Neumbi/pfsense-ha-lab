@@ -78,10 +78,15 @@ The head commit of a PR may merge only when **all** of these hold:
 2. the `CodeRabbit` check is `Finished`/success — not neutral, skipped,
    rate-limited, paused, or cancelled;
 3. `coderabbitai[bot]` has submitted an `APPROVED` review on that head
-   commit — verify the approving review's author login is exactly
-   `coderabbitai[bot]` on the current head SHA before merging; an approval
-   from any other identity does not count (any new push dismisses it and
-   spends review allowance);
+   commit — verify via the REST reviews endpoint
+   (`gh api repos/Zeusse-Neumbi/pfsense-ha-lab/pulls/<N>/reviews`) that a
+   review has `user.login` exactly `coderabbitai[bot]`, `state` exactly
+   `APPROVED`, and `commit_id` exactly the current head SHA before
+   merging; an approval from any other identity does not count (any new
+   push dismisses it and spends review allowance). Do not compare
+   `gh pr view --json reviews` output instead: that GraphQL query exposes
+   `author.login` (`coderabbitai`, without `[bot]`), which never equals
+   the REST `user.login`;
 4. all review conversation threads are resolved; and
 5. the branch is up to date with `main`, with no admin bypass.
 
@@ -178,12 +183,16 @@ and branch protection live outside the repo:
    approvals on new pushes, require conversation resolution, and apply
    the rules to administrators too (no admin bypass). Branch protection
    cannot pin the approver's identity (an approval from anyone satisfies
-   it), so the merge procedure must additionally verify — e.g. with
-   `gh pr view <N> --json reviews` — that an `APPROVED` review by
-   `coderabbitai[bot]` exists on the current head SHA immediately before
-   merging; use a ruleset/code-owner rule pinning the approver identity
-   too, if available. Because this is a solo-author repo, the effective
-   approver is `coderabbitai[bot]`.
+   it), so the merge procedure must additionally verify — via the REST
+   reviews endpoint
+   (`gh api repos/Zeusse-Neumbi/pfsense-ha-lab/pulls/<N>/reviews`),
+   comparing `user.login` (`coderabbitai[bot]`), `state` (`APPROVED`) and
+   `commit_id` (the current head SHA) — that such an approval exists on
+   the current head SHA immediately before merging (`gh pr view --json
+   reviews` reports the GraphQL `author.login`, `coderabbitai`, and is not
+   comparable); use a ruleset/code-owner rule pinning the approver
+   identity too, if available. Because this is a solo-author repo, the
+   effective approver is `coderabbitai[bot]`.
 3. Merge this configuration through a normal PR, then open (or push to) a
    PR and watch the `CodeRabbit` check. Comment `@coderabbitai configuration`
    on the PR to print the resolved configuration CodeRabbit actually used,
@@ -214,7 +223,8 @@ coderabbit config validate                                             # if the 
 mkdir -p /tmp/opencode && curl -fsSL https://coderabbit.ai/integrations/schema.v2.json -o /tmp/opencode/schema.v2.json
 python3 -c 'import json,yaml,jsonschema; jsonschema.validate(yaml.safe_load(open(".coderabbit.yaml")), json.load(open("/tmp/opencode/schema.v2.json")))'
 gh pr checks <N>                                                       # check states on the head commit
-gh pr view <N> --json reviews,reviewDecision,statusCheckRollup         # bot APPROVED review on head?
+gh pr view <N> --json headRefOid --jq .headRefOid                      # current head SHA
+gh api repos/Zeusse-Neumbi/pfsense-ha-lab/pulls/<N>/reviews --jq '.[] | select(.user.login == "coderabbitai[bot]" and .state == "APPROVED") | .commit_id'  # bot APPROVED commit_id(s): must include the head SHA (REST user.login; not gh pr view author.login)
 gh api repos/Zeusse-Neumbi/pfsense-ha-lab/branches/main/protection     # required checks + approvals
 ```
 

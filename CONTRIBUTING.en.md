@@ -103,9 +103,21 @@ make check   # i18n pairing, XML sanity, hygiene, evidence, scripts, python
 ```
 
 `make check` is fully offline (no downloads, no VMs). It needs `shellcheck`
-(`sudo apt install shellcheck` on Debian/Ubuntu) and `ruff`
-(`pip install ruff==0.12.0`, the version CI pins; `make check-python` fails
-without it); CI installs both. Run the individual targets
+(`sudo apt install shellcheck` on Debian/Ubuntu) and `ruff` 0.12.0 (the
+version CI pins; `make check-python` fails without it). Install Ruff in an
+isolated environment so it is on `PATH` for `make check` — a system
+`pip install ruff==0.12.0` fails on externally-managed environments such
+as Ubuntu 24.04:
+
+```bash
+pipx install --spec 'ruff==0.12.0' ruff
+# or, with a virtualenv that stays on PATH for the checks:
+python3 -m venv ~/.venvs/ruff-0.12.0
+~/.venvs/ruff-0.12.0/bin/pip install ruff==0.12.0
+export PATH="$HOME/.venvs/ruff-0.12.0/bin:$PATH"
+```
+
+CI installs both tools itself. Run the individual targets
 (`make check-i18n`, `make check-xml`, `make check-hygiene`,
 `make check-evidence`, `make check-scripts`, `make check-python`) to
 isolate a failure, and `python3 -m unittest discover -s tools/tests -v`

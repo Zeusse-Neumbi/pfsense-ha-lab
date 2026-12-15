@@ -92,10 +92,15 @@ conditions sont réunies :
 2. le contrôle `CodeRabbit` est `Finished`/succès — et non neutre,
    ignoré, limité par le quota, en pause ou annulé ;
 3. `coderabbitai[bot]` a soumis une revue `APPROVED` sur ce commit de
-   tête — vérifier que le login de l'auteur de la revue d'approbation est
-   exactement `coderabbitai[bot]` sur le SHA de tête courant avant de
+   tête — vérifier via l'endpoint REST des revues
+   (`gh api repos/Zeusse-Neumbi/pfsense-ha-lab/pulls/<N>/reviews`) qu'une
+   revue a `user.login` exactement `coderabbitai[bot]`, `state` exactement
+   `APPROVED` et `commit_id` exactement le SHA de tête courant avant de
    fusionner ; une approbation d'une autre identité ne compte pas (tout
-   nouveau push la révoque et consomme du quota de revue) ;
+   nouveau push la révoque et consomme du quota de revue). Ne comparez pas
+   la sortie de `gh pr view --json reviews` : cette requête GraphQL expose
+   `author.login` (`coderabbitai`, sans `[bot]`), qui n'est jamais égal au
+   `user.login` REST ;
 4. tous les fils de conversation de relecture sont résolus ; et
 5. la branche est à jour par rapport à `main`, sans contournement
    administrateur.
@@ -207,11 +212,15 @@ application et la protection de branche sont hors du dépôt :
    conversations, et appliquer les règles aux administrateurs aussi (pas
    de contournement administrateur). La protection de branche ne peut pas
    imposer l'identité de l'approbateur (l'approbation de quiconque la
-   satisfait) : la procédure de fusion doit donc vérifier en plus — par
-   exemple avec `gh pr view <N> --json reviews` — qu'une revue `APPROVED`
-   de `coderabbitai[bot]` existe sur le SHA de tête courant juste avant la
-   fusion ; utiliser aussi, si disponible, un règlement (ruleset) ou une
-   règle de code-owner imposant l'identité de l'approbateur. Ce dépôt
+   satisfait) : la procédure de fusion doit donc vérifier en plus — via
+   l'endpoint REST des revues
+   (`gh api repos/Zeusse-Neumbi/pfsense-ha-lab/pulls/<N>/reviews`), en
+   comparant `user.login` (`coderabbitai[bot]`), `state` (`APPROVED`) et
+   `commit_id` (le SHA de tête courant) — qu'une telle approbation existe
+   sur le SHA de tête courant juste avant la fusion (`gh pr view --json
+   reviews` rapporte le `author.login` GraphQL, `coderabbitai`, non
+   comparable) ; utiliser aussi, si disponible, un règlement (ruleset) ou
+   une règle de code-owner imposant l'identité de l'approbateur. Ce dépôt
    ayant un seul auteur, l'approbateur effectif est `coderabbitai[bot]`.
 3. Fusionner cette configuration par une PR normale, puis ouvrir (ou
    pousser sur) une PR et suivre le contrôle `CodeRabbit`. Commenter
@@ -247,7 +256,8 @@ coderabbit config validate                                             # si la C
 mkdir -p /tmp/opencode && curl -fsSL https://coderabbit.ai/integrations/schema.v2.json -o /tmp/opencode/schema.v2.json
 python3 -c 'import json,yaml,jsonschema; jsonschema.validate(yaml.safe_load(open(".coderabbit.yaml")), json.load(open("/tmp/opencode/schema.v2.json")))'
 gh pr checks <N>                                                       # états des contrôles sur le commit de tête
-gh pr view <N> --json reviews,reviewDecision,statusCheckRollup         # revue APPROVED du robot sur la tête ?
+gh pr view <N> --json headRefOid --jq .headRefOid                      # SHA de tête courant
+gh api repos/Zeusse-Neumbi/pfsense-ha-lab/pulls/<N>/reviews --jq '.[] | select(.user.login == "coderabbitai[bot]" and .state == "APPROVED") | .commit_id'  # commit_id APPROVED du robot : doit inclure le SHA de tête (user.login REST ; pas author.login de gh pr view)
 gh api repos/Zeusse-Neumbi/pfsense-ha-lab/branches/main/protection     # contrôles requis + approbations
 ```
 

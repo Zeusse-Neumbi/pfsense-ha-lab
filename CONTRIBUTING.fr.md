@@ -121,9 +121,22 @@ make check   # appairage i18n, XML, hygiène, preuves, scripts, python
 
 `make check` est entièrement hors ligne (aucun téléchargement, aucune VM).
 Il requiert `shellcheck` (`sudo apt install shellcheck` sur
-Debian/Ubuntu) et `ruff` (`pip install ruff==0.12.0`, la version épinglée
-par la CI ; `make check-python` échoue sans lui) ; la CI installe les deux.
-Lancez les cibles individuelles (`make check-i18n`,
+Debian/Ubuntu) et `ruff` 0.12.0 (la version épinglée par la CI ;
+`make check-python` échoue sans lui). Installez Ruff dans un environnement
+isolé afin qu'il soit sur le `PATH` pour `make check` — un
+`pip install ruff==0.12.0` système échoue sur les environnements gérés
+externement tels qu'Ubuntu 24.04 :
+
+```bash
+pipx install --spec 'ruff==0.12.0' ruff
+# ou, avec un environnement virtuel qui reste sur le PATH pour les contrôles :
+python3 -m venv ~/.venvs/ruff-0.12.0
+~/.venvs/ruff-0.12.0/bin/pip install ruff==0.12.0
+export PATH="$HOME/.venvs/ruff-0.12.0/bin:$PATH"
+```
+
+La CI installe les deux outils elle-même. Lancez les cibles individuelles
+(`make check-i18n`,
 `make check-xml`, `make check-hygiene`, `make check-evidence`,
 `make check-scripts`, `make check-python`) pour isoler un échec, et
 `python3 -m unittest discover -s tools/tests -v` pour la suite de tests

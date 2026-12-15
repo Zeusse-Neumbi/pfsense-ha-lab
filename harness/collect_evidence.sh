@@ -15,12 +15,17 @@
 # Artifacts already inside the run directory are recorded in place;
 # artifacts elsewhere are copied into the run directory by basename.
 # Refuses to overwrite an existing run or artifact file, and refuses an
-# artifact recorded as metadata.json. Metadata is validated against hashes
-# computed from the source files before the run directory is touched, the
-# run is staged in a unique temporary directory next to its destination,
-# and published by an atomic rename (or, when the run directory already
-# holds in-place artifacts, by exclusive file creation with metadata.json
-# last). Staging is removed on failure, so a failed collection leaves no
+# artifact recorded as metadata.json. A per-run lock serializes collectors
+# from artifact planning through publication and rollback, so a losing
+# collector never removes artifacts another collector published. Metadata
+# is validated against hashes computed from the source files before the
+# run directory is touched, the run is staged in a unique temporary
+# directory outside results/raw but on the same filesystem, and published
+# by an atomic rename (or, when the run directory already holds in-place
+# artifacts, by exclusive file creation with metadata.json last). The live
+# run is validated before publication is committed; on failure staging,
+# metadata.json and copies made by this invocation are removed
+# (pre-existing artifacts are preserved), so a failed collection leaves no
 # partial run and stays eligible for retry.
 set -euo pipefail
 
@@ -80,6 +85,8 @@ if [[ -e "$DIR/metadata.json" ]]; then
 fi
 
 python3 - "$ROOT" "$DIR" "$EXP" "$RUN" "$@" <<'PY'
+import atexit
+import fcntl
 import hashlib
 import importlib.util
 import json
@@ -105,6 +112,57 @@ for env_name in ("ARTIFACT_PATHS", "ARTIFACT_PATH"):
 if not artifact_args:
     print("collect_evidence: at least one artifact path argument is required", file=sys.stderr)
     sys.exit(1)
+
+# Per-run lock: serialize collectors for this run-id from artifact planning
+# through publication and rollback. The lock file lives beside results/raw
+# (never inside a run directory) and is held until interpreter exit
+# (atexit), which runs after the publication finally-block rollback below,
+# so a losing collector cannot delete artifacts another collector has
+# published. After acquiring the lock, re-check that the path still names
+# the inode we locked: if a previous holder unlinked it on release, retry
+# with the new file instead of proceeding on an unlinked inode.
+results_dir = run_dir.parent.parent
+results_dir.mkdir(parents=True, exist_ok=True)
+lock_path = results_dir / f".{run}.lock"
+lock_fd = None
+while lock_fd is None:
+    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    try:
+        linked = os.stat(lock_path)
+    except FileNotFoundError:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+        continue
+    opened_stat = os.fstat(fd)
+    if (linked.st_dev, linked.st_ino) == (opened_stat.st_dev, opened_stat.st_ino):
+        lock_fd = fd
+    else:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+
+
+def _release_run_lock() -> None:
+    global lock_fd
+    if lock_fd is None:
+        return
+    fd = lock_fd
+    lock_fd = None
+    try:
+        linked = os.stat(lock_path)
+        opened_stat = os.fstat(fd)
+        if (linked.st_dev, linked.st_ino) == (opened_stat.st_dev, opened_stat.st_ino):
+            lock_path.unlink(missing_ok=True)
+    except OSError:
+        pass
+    finally:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
+
+
+atexit.register(_release_run_lock)
 
 if run_dir.joinpath("metadata.json").exists():
     print(f"Refusing to overwrite existing run: {run_dir}", file=sys.stderr)
@@ -236,9 +294,16 @@ if errors:
 
 raw_dir = run_dir.parent
 raw_dir.mkdir(parents=True, exist_ok=True)
-staging = Path(tempfile.mkdtemp(prefix=f".{run}.tmp-", dir=str(raw_dir)))
+# Stage outside results/raw (in its parent directory, i.e. results/) but on
+# the same filesystem, so the atomic rename below still works while a
+# concurrent validation of results/raw never sees (and rejects) the
+# temporary staging directory, and a failed collection stays retryable.
+staging_parent = run_dir.parent.parent
+staging_parent.mkdir(parents=True, exist_ok=True)
+staging = Path(tempfile.mkdtemp(prefix=f".{run}.tmp-", dir=str(staging_parent)))
 copied: list[Path] = []
 wrote_metadata = False
+renamed = False
 published = False
 try:
     for source, _dest, recorded in planned:
@@ -273,6 +338,18 @@ try:
         with out.open("x", encoding="utf-8") as handle:
             wrote_metadata = True
             handle.write(json.dumps(meta, indent=2) + "\n")
+        # Validate the live run (in-place files may have changed since
+        # their staged hashes were computed) inside the rollback scope,
+        # before committing publication. On failure the finally block
+        # removes metadata.json and the copies made by this invocation
+        # only, preserving pre-existing artifacts and leaving the run
+        # eligible for retry.
+        errors = module.validate_metadata(meta, run_dir_name=run, run_dir=run_dir)
+        if errors:
+            print("collect_evidence: live run would not validate:", file=sys.stderr)
+            for error in errors:
+                print(f"  - {error}", file=sys.stderr)
+            sys.exit(1)
         published = True
     else:
         # Atomic publish: rename fails if a concurrent collector already
@@ -282,8 +359,19 @@ try:
             sys.exit(1)
         os.rename(staging, run_dir)
         staging = None  # the staged path now is the run directory
-        published = True
+        renamed = True
         out = run_dir / "metadata.json"
+        # Validate the live (renamed) run inside the rollback scope before
+        # committing publication; on failure the finally block removes the
+        # directory this invocation renamed into place, leaving the run-id
+        # eligible for retry.
+        errors = module.validate_metadata(meta, run_dir_name=run, run_dir=run_dir)
+        if errors:
+            print("collect_evidence: live run would not validate:", file=sys.stderr)
+            for error in errors:
+                print(f"  - {error}", file=sys.stderr)
+            sys.exit(1)
+        published = True
 except SystemExit:
     raise
 except FileExistsError as exc:
@@ -296,11 +384,15 @@ finally:
     if not published:
         # Roll back only files this invocation created in a pre-existing
         # run directory; a staged (unpublished) run is simply removed, so
-        # the run-id stays eligible for a retry.
+        # the run-id stays eligible for a retry. A run directory renamed
+        # into place by this invocation (but not yet validated live) is
+        # removed whole; pre-existing artifacts are never touched.
         for created in copied:
             created.unlink(missing_ok=True)
         if wrote_metadata:
             (run_dir / "metadata.json").unlink(missing_ok=True)
+        if renamed:
+            shutil.rmtree(run_dir, ignore_errors=True)
     if staging is not None:
         shutil.rmtree(staging, ignore_errors=True)
 

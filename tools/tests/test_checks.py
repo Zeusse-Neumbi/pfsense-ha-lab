@@ -828,6 +828,44 @@ class TestCheckPrMetadata(unittest.TestCase):
         )
         self.assertEqual(check_pr_metadata.validate("fix: x", body), [])
 
+    def test_four_space_pseudo_closer_does_not_close_fence(self):
+        body = (
+            "## Linked issue\n\nCloses #3\n\n"
+            "```markdown\n## Summary\n\nexample\n\n"
+            "    ```\n"
+            "## Verification\n\nexample\n```\n"
+        )
+        errors = check_pr_metadata.validate("fix: x", body)
+        self.assertTrue(any("Summary" in e for e in errors), errors)
+        self.assertTrue(any("Verification" in e for e in errors), errors)
+
+    def test_four_space_pseudo_opener_does_not_open_fence(self):
+        body = (
+            "## Linked issue\n\nCloses #3\n\n"
+            "    ```markdown\n"
+            "## Summary\n\nreal text\n\n"
+            "## Verification\n\nran make check\n"
+            "    ```\n"
+        )
+        self.assertEqual(check_pr_metadata.validate("fix: x", body), [])
+
+    def test_comment_markers_inside_inline_code_do_not_hide_sections(self):
+        body = (
+            "## Linked issue\n\nCloses #3\n\n"
+            "## Summary\n\nHandle `<!--` markers and ``x --> y`` spans.\n\n"
+            "## Verification\n\nran make check\n"
+        )
+        self.assertEqual(check_pr_metadata.validate("fix: x", body), [])
+
+    def test_real_unterminated_comment_outside_code_still_hides_sections(self):
+        body = (
+            "## Linked issue\n\nCloses #3\n\n"
+            "## Summary\n\ntext <!-- TODO: fill in\n\n"
+            "## Verification\n\nran make check\n"
+        )
+        errors = check_pr_metadata.validate("fix: x", body)
+        self.assertTrue(any("Verification" in e for e in errors), errors)
+
     def test_issue_inside_comment_or_fence_in_section_fails(self):
         body = (
             "## Linked issue\n\n<!-- Closes #3 -->\n\n"

@@ -35,15 +35,21 @@ déduit `started_utc` du run-id, valide les métadonnées avec
 `tools/check_evidence.py` et refuse d'écraser un run existant. Un artefact
 enregistré sous le nom `metadata.json` est refusé. Les métadonnées prévues
 sont validées par rapport aux hash calculés depuis les fichiers sources
-avant que le répertoire de run ne soit touché ; le run est ensuite préparé
-dans un répertoire temporaire unique à côté de sa destination et publié
-par un renommage atomique (lorsque le répertoire de run contient déjà des
+avant que le répertoire de run ne soit touché ; un verrou par run
+sérialise les collecteurs d'un même run-id, de la planification des
+artefacts à la publication et au rollback, de sorte qu'un collecteur qui
+perd la course laisse intacts un run publié et ses artefacts ; le run est
+ensuite préparé dans un répertoire temporaire unique hors de
+`results/raw` mais sur le même système de fichiers et publié par un
+renommage atomique (lorsque le répertoire de run contient déjà des
 artefacts sur place, les copies externes sont créées exclusivement et
-`metadata.json` est écrit en dernier). En cas d'échec, le répertoire
-temporaire — et tout fichier copié par cette invocation dans un répertoire
-de run préexistant — est supprimé : aucun run partiel ne subsiste et le
-même run-id peut être réessayé ; des collecteurs concurrents pour un même
-run-id ne peuvent pas écraser le run de l'autre.
+`metadata.json` est écrit en dernier). Le run réel est validé avant que la
+publication ne soit confirmée. En cas d'échec, le répertoire temporaire,
+`metadata.json` et tout fichier copié par cette invocation dans un
+répertoire de run préexistant sont supprimés (les artefacts préexistants
+sont préservés) : aucun run partiel ne subsiste et le même run-id peut
+être réessayé ; des collecteurs concurrents pour un même run-id ne
+peuvent pas écraser le run de l'autre.
 
 ## Contrat de métadonnées
 

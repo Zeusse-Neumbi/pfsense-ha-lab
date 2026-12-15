@@ -51,28 +51,78 @@ VERIFICATION_HINT = (
 )
 
 _HEADING_RE = re.compile(r"^##\s+(.+?)\s*$")
-_FENCE_OPEN_RE = re.compile(r"^[ \t]*(`{3,}|~{3,})(.*)$")
-_FENCE_CLOSE_RE = re.compile(r"^[ \t]*(`{3,}|~{3,})[ \t]*$")
+# CommonMark: a fenced block may be indented by at most three spaces; a
+# line indented by four or more spaces is ordinary (indented-code) content,
+# not a fence opener/closer.
+_FENCE_OPEN_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+_FENCE_CLOSE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})[ \t]*$")
+
+
+def _code_span_end(text: str, start: int, run_len: int) -> int | None:
+    """End index (exclusive) of the code span opened at ``start``.
+
+    ``start`` points at a run of ``run_len`` backticks. The span closes on
+    the next backtick run of exactly the same length; returns None when no
+    such run exists on this fragment (the backticks are then literal text).
+    """
+    index = start + run_len
+    while True:
+        opening = text.find("`", index)
+        if opening == -1:
+            return None
+        end = opening
+        while end < len(text) and text[end] == "`":
+            end += 1
+        if end - opening == run_len:
+            return end
+        index = end
 
 
 def _strip_inline_comments(text: str) -> tuple[str, bool]:
     """Strip HTML comments from one line fragment.
 
     Returns the visible text and whether an unterminated comment is still
-    open at the end of the fragment.
+    open at the end of the fragment. Inline code spans are recognised
+    before comment delimiters, scan-order aware, so a literal ``<!--`` or
+    ``-->`` inside backticks is preserved as visible text instead of
+    opening/closing a comment.
     """
     visible: list[str] = []
-    rest = text
-    while True:
-        start = rest.find("<!--")
-        if start == -1:
-            visible.append(rest)
-            return "".join(visible), False
-        visible.append(rest[:start])
-        end = rest.find("-->", start + 4)
-        if end == -1:
-            return "".join(visible), True
-        rest = rest[end + 3:]
+    index = 0
+    while index < len(text):
+        if text.startswith("<!--", index):
+            end = text.find("-->", index + 4)
+            if end == -1:
+                return "".join(visible), True
+            index = end + 3
+            continue
+        char = text[index]
+        if char == "\\" and index + 1 < len(text) and text[index + 1] in "`\\":
+            visible.append(text[index : index + 2])
+            index += 2
+            continue
+        if char == "`":
+            end = index
+            while end < len(text) and text[end] == "`":
+                end += 1
+            span_end = _code_span_end(text, index, end - index)
+            if span_end is not None:
+                visible.append(text[index:span_end])
+                index = span_end
+            else:
+                visible.append(text[index:end])
+                index = end
+            continue
+        # Plain text up to the next special token (comment opener or
+        # backtick); comment closers and other text are literal here.
+        next_special = len(text)
+        for token in ("<!--", "`"):
+            found = text.find(token, index + 1)
+            if found != -1:
+                next_special = min(next_special, found)
+        visible.append(text[index:next_special])
+        index = next_special
+    return "".join(visible), False
 
 
 def _scan_lines(body: str, *, remove_comments: bool, mask_fences: bool) -> list[str]:

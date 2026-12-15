@@ -33,14 +33,19 @@ otherwise `HEAD`), derives `started_utc` from the run-id, validates the
 metadata with `tools/check_evidence.py`, and refuses to overwrite an
 existing run. An artifact recorded as `metadata.json` is refused. The
 planned metadata is validated against hashes computed from the source
-files before the run directory is touched; the run is then staged in a
-unique temporary directory next to its destination and published by an
-atomic rename (when the run directory already holds in-place artifacts,
+files before the run directory is touched; a per-run lock serializes
+collectors for one run-id from artifact planning through publication and
+rollback, so a losing collector leaves a published run and its artifacts
+intact; the run is then staged in a unique temporary directory outside
+`results/raw` but on the same filesystem and published by an atomic
+rename (when the run directory already holds in-place artifacts,
 external copies are created exclusively and `metadata.json` is written
-last). On failure the staging directory — and any file this invocation
-copied into a pre-existing run directory — is removed, so no partial run
-is left behind and the same run-id can be retried; concurrent collectors
-for one run-id cannot overwrite each other's run.
+last). The live run is validated before publication is committed. On
+failure the staging directory, `metadata.json`, and any file this
+invocation copied into a pre-existing run directory are removed
+(pre-existing artifacts are preserved), so no partial run is left behind
+and the same run-id can be retried; concurrent collectors for one
+run-id cannot overwrite each other's run.
 
 ## Metadata contract
 

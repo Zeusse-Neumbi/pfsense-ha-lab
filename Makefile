@@ -27,7 +27,7 @@ check-scripts: ## bash -n + shellcheck (required) on all tracked *.sh files
 	echo "check-scripts: OK ($$(printf '%s\n' "$$scripts" | wc -l) scripts)"
 
 check-python: ## Ruff (required; CI pins ruff==0.12.0) + Python check test-suite
-	@command -v ruff >/dev/null 2>&1 || { echo "check-python: ruff is required (pip install ruff==0.12.0)"; exit 1; }
+	@command -v ruff >/dev/null 2>&1 || { echo "check-python: ruff 0.12.0 is required (install it isolated via pipx or a venv on PATH; see CONTRIBUTING.en.md)"; exit 1; }
 	ruff check tools
 	python3 -m unittest discover -s tools/tests -v
 
