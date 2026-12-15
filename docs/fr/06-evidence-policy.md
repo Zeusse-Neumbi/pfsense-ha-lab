@@ -21,8 +21,18 @@ début en UTC, l'expérience (`e01`…`e08`, en minuscules dans le run-id,
 sur deux chiffres. Exemple : `20261212T120000Z-e03-r01`. Le nom du
 répertoire doit égaler le `run_id` de son `metadata.json`, et
 `experiment_id` doit correspondre à l'expérience encodée dans le run-id.
-`harness/collect_evidence.sh <E0X> <run-id>` crée le squelette et refuse
-d'écraser un run existant.
+L'horodatage du run-id doit être un moment UTC calendaire réel et égaler
+`started_utc` (RFC 3339 strict, normalisé en UTC).
+
+`harness/collect_evidence.sh <E0X> <run-id> <artifact> [artifact...]` crée
+le répertoire de run et un `metadata.json` valide au regard du schéma, en
+copiant les artefacts qui ne sont pas déjà dans le répertoire de run et en
+enregistrant pour chacun son SHA-256 et sa taille en octets. Il exige les
+variables d'environnement `HYPOTHESIS`, `OPERATOR`, `PFSENSE_VERSION`,
+`CONFIG_SHA256_FW1`, `CONFIG_SHA256_FW2` (hexadécimal de 64 caractères) et
+`SNAPSHOT` (`NOTES` optionnel, `GIT_COMMIT` surchargeable, sinon `HEAD`),
+déduit `started_utc` du run-id, valide les métadonnées avec
+`tools/check_evidence.py` et refuse d'écraser un run existant.
 
 ## Contrat de métadonnées
 
@@ -34,22 +44,26 @@ Chaque répertoire de run contient un `metadata.json`, validé par rapport à
 | `run_id` | run-id ci-dessus ; doit égaler le nom du répertoire |
 | `experiment_id` | l'un de `E01`…`E08` ; doit correspondre au run-id |
 | `hypothesis` | par exemple `H1`, ou `H0-baseline` pour la condition témoin |
-| `started_utc` | début du run, date-heure RFC 3339 en UTC |
-| `operator` | qui a exécuté l'expérience |
-| `git_commit` | commit auquel correspondent le harness et la documentation |
-| `snapshot` | snapshot restauré avant le run (par ex. `ha-working`) |
-| `pfsense_version` | version de pfSense testée |
+| `started_utc` | début du run, date-heure RFC 3339 stricte ; normalisée en UTC, elle doit égaler l'horodatage du run-id |
+| `operator` | qui a exécuté l'expérience (non vide) |
+| `git_commit` | commit auquel correspondent le harness et la documentation (hexadécimal minuscule, 7 à 40 caractères) |
+| `snapshot` | snapshot restauré avant le run (par ex. `ha-working`, non vide) |
+| `pfsense_version` | version de pfSense testée (non vide) |
 | `config_sha256` | objet avec `fw1` et `fw2`, chacun un SHA-256 hexadécimal de 64 caractères du `config.xml` de ce nœud — des hash uniquement, jamais la configuration |
 | `notes` | texte libre ; les corrections référencent ici le run remplacé |
-| `artifacts` | tableau d'objets `{path, sha256}` (entier `bytes` optionnel) : chaque artefact du run avec son SHA-256 |
+| `artifacts` | tableau non vide (`minItems: 1`) d'objets `{path, sha256}` (entier `bytes` optionnel) : chaque artefact du run avec son SHA-256 ; les chemins sont relatifs au répertoire de run, sans chemin absolu, segment `..` ni doublon |
 
 Des propriétés supplémentaires sont autorisées partout pour la
 compatibilité ascendante (tout nouveau champ doit être documenté lors de la
 prochaine révision du schéma).
 
 `python3 tools/check_evidence.py` est un validateur autonome, limité à la
-bibliothèque standard, pour ce schéma ; il s'exécute dans `make check`. Un
-magasin vide (seul `results/raw/.gitkeep`) est accepté.
+bibliothèque standard, pour ce schéma ; il s'exécute dans `make check`. Il
+vérifie aussi le SHA-256 (et `bytes`, lorsqu'il est déclaré) de chaque
+artefact présent sous le répertoire de run ou suivi par git ; les captures
+ignorées par git, absentes du disque et de git, ne sont contrôlées qu'au
+niveau du format du hash. Un magasin vide (seul `results/raw/.gitkeep`) est
+accepté.
 
 ## Règle append-only
 
@@ -57,12 +71,16 @@ magasin vide (seul `results/raw/.gitkeep`) est accepté.
   supprimez jamais un fichier sous `results/raw/<run-id>/` une fois
   commité. Remplacez un run par un nouveau run-id et référencez l'ancien
   dans `notes`.
-- La CI l'applique avec `tools/check_evidence_policy.py`, qui compare
-  `results/raw/` à la base de la PR (ou au commit `main` précédent lors
-  d'un push) : toute suppression/modification/renommage d'un chemin
-  préexistant fait échouer, et les ajouts ne sont autorisés que dans un
-  nouveau répertoire de run comportant un `metadata.json` valide au regard
-  du schéma.
+- La CI l'applique avec `tools/check_evidence_policy.py` en mode strict
+  (`--strict` / `EVIDENCE_REQUIRE_BASE=1`, de sorte qu'une base non nulle
+  irrésoluble fait échouer), qui compare `results/raw/` à la base de la PR
+  via son merge-base (trois points, `--merge-base`, pour les pull requests)
+  ou au commit `main` précédent lors d'un push : toute
+  suppression/modification/renommage d'un chemin préexistant fait échouer
+  (les copies/renommages sont jugés sur leur destination), et les ajouts ne
+  sont autorisés que dans un nouveau répertoire de run comportant un
+  `metadata.json` valide au regard du schéma. `results/raw/.gitkeep` peut
+  être ajouté ou mis à jour librement.
 
 ## Hash des artefacts et captures
 

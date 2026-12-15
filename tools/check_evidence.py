@@ -4,31 +4,47 @@
 The contract is results/metadata.schema.json (JSON Schema draft 2020-12).
 This is a self-contained, stdlib-only implementation of that schema so the
 check runs offline with no third-party packages: if the schema changes, this
-validator must change with it (the unit tests pin the shared behaviour).
+validator must change with it (the unit tests pin the shared behaviour,
+including a drift test against the schema constants).
 
 Rules enforced here:
   - every directory under results/raw/ is a run directory whose name equals
     the metadata run_id and matches the run-id pattern;
+  - the run-id timestamp is a real UTC calendar time and equals started_utc
+    (strict RFC 3339, normalized to UTC: offsets are accepted, a space
+    separator or invalid calendar date is not);
   - experiment_id (E01..E08) matches the experiment encoded in the run_id;
-  - all required fields are present with the right types; config_sha256
-    requires fw1/fw2 64-hex lowercase hashes; every artifact requires a
-    path and a 64-hex sha256 (bytes, when present, is a non-negative int);
-  - started_utc parses as a date-time;
+  - all required fields are present with the right types; operator,
+    git_commit, snapshot and pfsense_version (and hypothesis) are non-empty;
+    git_commit is 7-40 lowercase hex chars; config_sha256 requires fw1/fw2
+    64-hex lowercase hashes; artifacts has at least one entry, each artifact
+    requires a relative path (no absolute paths, no '..' segments, no
+    duplicates) and a 64-hex sha256 (bytes, when present, is a non-negative
+    int);
+  - when an artifact file exists under the run directory (or is tracked in
+    git), its actual SHA-256 (and bytes, when declared) must match the
+    declared values; gitignored captures absent from disk/git are allowed
+    with only their hash format checked;
   - additional properties are allowed (forward compatibility).
 
 An empty store (only results/raw/.gitkeep) passes. Exit 1 on any failure.
 """
+import hashlib
 import json
 import re
+import subprocess
 import sys
-from datetime import datetime
-from pathlib import Path
+from datetime import datetime, timezone
+from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parent.parent
 RAW_DIRNAME = Path("results") / "raw"
 
-RUN_ID_RE = re.compile(r"^[0-9]{8}T[0-9]{6}Z-e0[1-8]-r[0-9]{2}$")
+RUN_ID_PATTERN = r"^[0-9]{8}T[0-9]{6}Z-e0[1-8]-r[0-9]{2}$"
+RUN_ID_RE = re.compile(RUN_ID_PATTERN)
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+GIT_COMMIT_PATTERN = r"^[0-9a-f]{7,40}$"
+GIT_COMMIT_RE = re.compile(GIT_COMMIT_PATTERN)
 EXPERIMENTS = tuple(f"E{i:02d}" for i in range(1, 9))
 REQUIRED_FIELDS = (
     "run_id",
@@ -43,7 +59,7 @@ REQUIRED_FIELDS = (
     "notes",
     "artifacts",
 )
-# Plain string fields (type string in the schema). hypothesis needs length > 0.
+# Plain string fields (type string in the schema).
 STRING_FIELDS = (
     "run_id",
     "hypothesis",
@@ -54,27 +70,70 @@ STRING_FIELDS = (
     "pfsense_version",
     "notes",
 )
+# String fields that must be non-empty (after stripping whitespace).
+NON_EMPTY_STRING_FIELDS = (
+    "hypothesis",
+    "operator",
+    "git_commit",
+    "snapshot",
+    "pfsense_version",
+)
+
+_RFC3339_RE = re.compile(
+    r"^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})"
+    r"(\.\d+)?([Zz]|[+-]\d{2}:\d{2})$"
+)
 
 
 def _is_int(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
-def _parse_datetime(value: str) -> bool:
-    """True if value parses as an ISO-8601 date-time (JSON Schema date-time)."""
-    text = value.strip()
-    if not text:
-        return False
-    # calendar date must be valid (e.g. reject month 13) and a 'T' separator
-    # must be present between date and time, per RFC 3339.
-    if "T" not in text and " " not in text:
-        return False
-    candidate = text[:-1] + "+00:00" if text.endswith(("Z", "z")) else text
+def parse_run_id_timestamp(run_id: str) -> datetime | None:
+    """Parse the YYYYMMDDTHHMMSSZ prefix of a run_id as a real UTC time."""
+    if not RUN_ID_RE.match(run_id):
+        return None
+    try:
+        parsed = datetime.strptime(run_id[:16], "%Y%m%dT%H%M%SZ")
+    except ValueError:
+        return None
+    return parsed.replace(tzinfo=timezone.utc)
+
+
+def _parse_rfc3339_utc(value: str) -> datetime | None:
+    """Parse a strict RFC 3339 date-time, normalized to UTC, or None.
+
+    Rejects a space separator, missing offset, and invalid calendar
+    dates/times (month 13, Feb 30, hour 24, ...). No surrounding
+    whitespace is tolerated.
+    """
+    match = _RFC3339_RE.match(value)
+    if not match:
+        return None
+    candidate = value
+    if candidate.endswith(("Z", "z")):
+        candidate = candidate[:-1] + "+00:00"
     try:
         parsed = datetime.fromisoformat(candidate)
     except ValueError:
-        return False
-    return parsed.tzinfo is not None
+        return None
+    if parsed.tzinfo is None:
+        return None
+    # Reject impossible field values that fromisoformat might roll over
+    # (defensive: the regex already constrains the shape).
+    try:
+        datetime(
+            int(match.group(1)), int(match.group(2)), int(match.group(3)),
+            int(match.group(4)), int(match.group(5)), int(match.group(6)),
+        )
+    except ValueError:
+        return None
+    return parsed.astimezone(timezone.utc)
+
+
+def _parse_datetime(value: str) -> bool:
+    """True if value is a strict RFC 3339 date-time with an offset."""
+    return _parse_rfc3339_utc(value) is not None
 
 
 def experiment_from_run_id(run_id: str) -> str | None:
@@ -85,8 +144,110 @@ def experiment_from_run_id(run_id: str) -> str | None:
     return match.group(1).upper()
 
 
-def validate_metadata(data: object, run_dir_name: str | None = None) -> list[str]:
-    """Validate one parsed metadata object. Returns a list of errors."""
+def _artifact_path_problem(path: str) -> str | None:
+    """Return an error fragment if an artifact path is unsafe, else None."""
+    if path.startswith(("/", "\\")) or re.match(r"^[A-Za-z]:[\\/]", path):
+        return "must be a relative path (absolute paths are forbidden)"
+    parts = [seg for seg in re.split(r"[/\\]", path) if seg not in ("", ".")]
+    if ".." in parts:
+        return "must not contain '..' segments (path traversal is forbidden)"
+    if PurePosixPath(path).is_absolute():
+        return "must be a relative path (absolute paths are forbidden)"
+    return None
+
+
+def _sha256_and_size(data: bytes) -> tuple[str, int]:
+    return hashlib.sha256(data).hexdigest(), len(data)
+
+
+def _git_blob_bytes(run_dir: Path, rel_path: str) -> bytes | None:
+    """Bytes of a tracked/committed artifact from git, or None if absent.
+
+    Only used when the file is not on disk but is tracked/committed under
+    the run directory, so a declared hash can still be verified.
+    """
+    # Repository root is results/raw/<run-id>/metadata.json -> parents[3]
+    # relative to the run dir is results/, parents[1] is the repo root.
+    repo_root = run_dir.parent.parent.parent
+    tracked = subprocess.run(
+        ["git", "-C", str(repo_root), "ls-files", "--error-unmatch", "--", rel_path],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    committed = subprocess.run(
+        ["git", "-C", str(repo_root), "rev-parse", "--verify", "--quiet", "HEAD"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if tracked.returncode != 0 and committed.returncode != 0:
+        return None
+    # rel_path here is relative to the run dir; build the repo-relative path.
+    try:
+        run_rel = run_dir.relative_to(repo_root)
+    except ValueError:
+        return None
+    repo_rel = (run_rel / rel_path).as_posix()
+    result = subprocess.run(
+        ["git", "-C", str(repo_root), "show", f"HEAD:{repo_rel}"],
+        capture_output=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        return None
+    return result.stdout
+
+
+def _verify_artifact_files(
+    artifacts: list, run_dir: Path, err) -> None:
+    """Verify sha256/bytes for artifacts present on disk (or tracked)."""
+    for index, artifact in enumerate(artifacts):
+        if not isinstance(artifact, dict):
+            continue
+        rel = artifact.get("path")
+        if not isinstance(rel, str) or not rel or _artifact_path_problem(rel):
+            continue
+        declared_sha = artifact.get("sha256")
+        if not isinstance(declared_sha, str) or not HEX64_RE.match(declared_sha):
+            continue
+        candidate = run_dir / rel
+        data: bytes | None = None
+        if candidate.is_file():
+            try:
+                data = candidate.read_bytes()
+            except OSError:
+                continue
+        else:
+            data = _git_blob_bytes(run_dir, rel)
+            if data is None:
+                continue  # gitignored/absent capture: format check only
+        actual_sha, actual_size = _sha256_and_size(data)
+        where = f"artifacts[{index}]"
+        if actual_sha != declared_sha:
+            err(
+                f"{where}.sha256 does not match the file on disk "
+                f"({rel!r}: declared {declared_sha}, actual {actual_sha})"
+            )
+        if "bytes" in artifact and _is_int(artifact["bytes"]):
+            if artifact["bytes"] != actual_size:
+                err(
+                    f"{where}.bytes does not match the file on disk "
+                    f"({rel!r}: declared {artifact['bytes']}, "
+                    f"actual {actual_size})"
+                )
+
+
+def validate_metadata(
+    data: object,
+    run_dir_name: str | None = None,
+    run_dir: Path | None = None,
+) -> list[str]:
+    """Validate one parsed metadata object. Returns a list of errors.
+
+    When run_dir is given, artifact files present under it are also
+    hash-verified against their declared sha256/bytes.
+    """
     label = run_dir_name or (data.get("run_id") if isinstance(data, dict) else None) or "<metadata>"
     errors: list[str] = []
 
@@ -104,10 +265,13 @@ def validate_metadata(data: object, run_dir_name: str | None = None) -> list[str
         if field in data and not isinstance(data[field], str):
             err(f"field '{field}' must be a string")
 
-    if isinstance(data.get("hypothesis"), str) and not data["hypothesis"].strip():
-        err("field 'hypothesis' must be a non-empty string")
+    for field in NON_EMPTY_STRING_FIELDS:
+        value = data.get(field)
+        if isinstance(value, str) and not value.strip():
+            err(f"field '{field}' must be a non-empty string")
 
     run_id = data.get("run_id")
+    run_ts: datetime | None = None
     if isinstance(run_id, str):
         if not RUN_ID_RE.match(run_id):
             err(
@@ -115,6 +279,13 @@ def validate_metadata(data: object, run_dir_name: str | None = None) -> list[str
                 "^[0-9]{8}T[0-9]{6}Z-e0[1-8]-r[0-9]{2}$ "
                 f"(e.g. 20261212T120000Z-e03-r01), got {run_id!r}"
             )
+        else:
+            run_ts = parse_run_id_timestamp(run_id)
+            if run_ts is None:
+                err(
+                    "field 'run_id' timestamp must be a real UTC calendar "
+                    f"time (YYYYMMDDTHHMMSSZ), got {run_id[:16]!r}"
+                )
         if run_dir_name is not None and run_id != run_dir_name:
             err(f"directory name {run_dir_name!r} does not equal run_id {run_id!r}")
 
@@ -131,8 +302,25 @@ def validate_metadata(data: object, run_dir_name: str | None = None) -> list[str
                 )
 
     started = data.get("started_utc")
-    if isinstance(started, str) and not _parse_datetime(started):
-        err(f"field 'started_utc' must be a date-time string, got {started!r}")
+    if isinstance(started, str):
+        started_dt = _parse_rfc3339_utc(started)
+        if started_dt is None:
+            err(
+                "field 'started_utc' must be a strict RFC 3339 date-time "
+                f"with offset (e.g. 2026-12-12T12:00:00Z), got {started!r}"
+            )
+        elif run_ts is not None and started_dt != run_ts:
+            err(
+                "field 'started_utc' must equal the run_id timestamp "
+                f"(run_id {run_id!r} is {run_ts.strftime('%Y-%m-%dT%H:%M:%SZ')}, "
+                f"started_utc normalized to UTC is "
+                f"{started_dt.strftime('%Y-%m-%dT%H:%M:%SZ')})"
+            )
+
+    git_commit = data.get("git_commit")
+    if isinstance(git_commit, str) and git_commit.strip():
+        if not GIT_COMMIT_RE.fullmatch(git_commit):
+            err("field 'git_commit' must be 7-40 lowercase hex characters")
 
     config = data.get("config_sha256")
     if "config_sha256" in data:
@@ -150,6 +338,9 @@ def validate_metadata(data: object, run_dir_name: str | None = None) -> list[str
         if not isinstance(artifacts, list):
             err("field 'artifacts' must be an array")
         else:
+            if len(artifacts) < 1:
+                err("field 'artifacts' must contain at least one artifact (minItems 1)")
+            seen_paths: set[str] = set()
             for index, artifact in enumerate(artifacts):
                 where = f"artifacts[{index}]"
                 if not isinstance(artifact, dict):
@@ -159,6 +350,13 @@ def validate_metadata(data: object, run_dir_name: str | None = None) -> list[str
                     err(f"{where} missing required 'path'")
                 elif not isinstance(artifact["path"], str) or not artifact["path"]:
                     err(f"{where}.path must be a non-empty string")
+                else:
+                    problem = _artifact_path_problem(artifact["path"])
+                    if problem:
+                        err(f"{where}.path {problem}")
+                    if artifact["path"] in seen_paths:
+                        err(f"{where}.path is a duplicate artifact path {artifact['path']!r}")
+                    seen_paths.add(artifact["path"])
                 if "sha256" not in artifact:
                     err(f"{where} missing required 'sha256'")
                 elif not isinstance(artifact["sha256"], str) or not HEX64_RE.match(
@@ -169,12 +367,14 @@ def validate_metadata(data: object, run_dir_name: str | None = None) -> list[str
                     not _is_int(artifact["bytes"]) or artifact["bytes"] < 0
                 ):
                     err(f"{where}.bytes must be a non-negative integer")
+            if run_dir is not None:
+                _verify_artifact_files(artifacts, run_dir, err)
 
     return errors
 
 
 def validate_metadata_file(path: Path, run_dir_name: str | None = None) -> list[str]:
-    """Validate one metadata.json file on disk."""
+    """Validate one metadata.json file on disk (including artifact hashes)."""
     name = run_dir_name or path.parent.name
     try:
         text = path.read_text(encoding="utf-8")
@@ -184,7 +384,7 @@ def validate_metadata_file(path: Path, run_dir_name: str | None = None) -> list[
         data = json.loads(text)
     except json.JSONDecodeError as exc:
         return [f"{name}: metadata.json is not valid JSON: {exc}"]
-    return validate_metadata(data, run_dir_name=name)
+    return validate_metadata(data, run_dir_name=name, run_dir=path.parent)
 
 
 def run_dirs(raw_dir: Path) -> list[Path]:

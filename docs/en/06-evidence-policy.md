@@ -20,8 +20,18 @@ experiment (`e01`…`e08`, lowercase in the run-id, uppercase `E01`…`E08` in
 metadata), and a two-digit repetition number. Example:
 `20261212T120000Z-e03-r01`. The directory name must equal the `run_id` inside
 its `metadata.json`, and `experiment_id` must match the experiment encoded in
-the run-id. `harness/collect_evidence.sh <E0X> <run-id>` creates the skeleton
-and refuses to overwrite an existing run.
+the run-id. The run-id timestamp must be a real UTC calendar time and must
+equal `started_utc` (strict RFC 3339, normalized to UTC).
+
+`harness/collect_evidence.sh <E0X> <run-id> <artifact> [artifact...]` creates
+the run directory and a schema-valid `metadata.json`, copying artifacts that
+are not already inside the run directory and recording each artifact's
+SHA-256 and byte size. It requires `HYPOTHESIS`, `OPERATOR`,
+`PFSENSE_VERSION`, `CONFIG_SHA256_FW1`, `CONFIG_SHA256_FW2` (64-hex) and
+`SNAPSHOT` in the environment (`NOTES` optional, `GIT_COMMIT` overridable,
+otherwise `HEAD`), derives `started_utc` from the run-id, validates the
+metadata with `tools/check_evidence.py`, and refuses to overwrite an
+existing run.
 
 ## Metadata contract
 
@@ -33,20 +43,23 @@ Every run directory contains `metadata.json`, validated against
 | `run_id` | run-id above; must equal the directory name |
 | `experiment_id` | one of `E01`…`E08`; must match the run-id |
 | `hypothesis` | e.g. `H1`, or `H0-baseline` for the control condition |
-| `started_utc` | run start, RFC 3339 date-time in UTC |
-| `operator` | who ran the experiment |
-| `git_commit` | commit the harness/docs correspond to |
-| `snapshot` | VM snapshot restored before the run (e.g. `ha-working`) |
-| `pfsense_version` | pfSense version under test |
+| `started_utc` | run start, strict RFC 3339 date-time; normalized to UTC it must equal the run-id timestamp |
+| `operator` | who ran the experiment (non-empty) |
+| `git_commit` | commit the harness/docs correspond to (7–40 lowercase hex) |
+| `snapshot` | VM snapshot restored before the run (e.g. `ha-working`, non-empty) |
+| `pfsense_version` | pfSense version under test (non-empty) |
 | `config_sha256` | object with `fw1` and `fw2`, each a 64-hex SHA-256 of that node's `config.xml` — hashes only, never the config |
 | `notes` | free text; corrections reference the superseded run here |
-| `artifacts` | array of `{path, sha256}` objects (optional `bytes` integer): every artefact of the run with its SHA-256 |
+| `artifacts` | non-empty array (`minItems: 1`) of `{path, sha256}` objects (optional `bytes` integer): every artefact of the run with its SHA-256; paths are relative to the run directory, with no absolute paths, `..` segments, or duplicates |
 
 Additional properties are allowed everywhere for forward compatibility (new
 fields must still be documented when the schema is next revised).
 
 `python3 tools/check_evidence.py` is a self-contained, stdlib-only validator
-for this schema and runs as part of `make check`. An empty store (only
+for this schema and runs as part of `make check`. It also verifies the
+SHA-256 (and `bytes`, when declared) of every artifact file present under
+the run directory or tracked in git; gitignored captures absent from disk
+and git are checked for hash format only. An empty store (only
 `results/raw/.gitkeep`) passes.
 
 ## Append-only rule
@@ -54,11 +67,14 @@ for this schema and runs as part of `make check`. An empty store (only
 - Existing runs are immutable: never edit, rename, or delete any file under
   `results/raw/<run-id>/` once committed. Supersede a run with a new run-id
   and reference the old one in `notes`.
-- CI enforces this with `tools/check_evidence_policy.py`, which diffs
-  `results/raw/` against the PR base (or the previous `main` commit on
-  push): any deletion/modification/rename of a pre-existing path fails, and
-  additions are allowed only inside a new run directory that includes a
-  schema-valid `metadata.json`.
+- CI enforces this with `tools/check_evidence_policy.py` in strict mode
+  (`--strict` / `EVIDENCE_REQUIRE_BASE=1`, so an unresolvable non-zero base
+  fails closed), which diffs `results/raw/` against the PR base via its
+  merge-base (three-dot, `--merge-base`, for pull requests) or the previous
+  `main` commit on push: any deletion/modification/rename of a pre-existing
+  path fails (copies/renames are judged by their destination), and additions
+  are allowed only inside a new run directory that includes a schema-valid
+  `metadata.json`. `results/raw/.gitkeep` may be added or updated freely.
 
 ## Artifact hashing and captures
 

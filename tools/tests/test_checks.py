@@ -3,13 +3,16 @@
 Run: python3 -m unittest discover -s tools/tests -v
 """
 import contextlib
+import hashlib
 import importlib.util
 import io
 import json
+import os
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 TOOLS_DIR = Path(__file__).resolve().parents[1]
 
@@ -26,9 +29,13 @@ check_evidence = _load_tool("check_evidence")
 check_evidence_policy = _load_tool("check_evidence_policy")
 check_hygiene = _load_tool("check_hygiene")
 check_pr_metadata = _load_tool("check_pr_metadata")
+check_i18n = _load_tool("check_i18n")
+check_repo = _load_tool("check_repo")
 
 HEX64 = "a" * 64
 VALID_RUN_ID = "20261212T120000Z-e03-r01"
+PING_LOG_BYTES = b"log\n"
+PING_LOG_SHA256 = hashlib.sha256(PING_LOG_BYTES).hexdigest()
 
 
 def valid_metadata(**overrides):
@@ -43,7 +50,9 @@ def valid_metadata(**overrides):
         "pfsense_version": "2.7.2",
         "config_sha256": {"fw1": HEX64, "fw2": "b" * 64},
         "notes": "",
-        "artifacts": [{"path": "ping.log", "sha256": "c" * 64, "bytes": 42}],
+        "artifacts": [
+            {"path": "ping.log", "sha256": PING_LOG_SHA256, "bytes": len(PING_LOG_BYTES)}
+        ],
     }
     data.update(overrides)
     return data
@@ -127,6 +136,103 @@ class TestCheckEvidence(unittest.TestCase):
         )
         self.assertTrue(any("does not equal" in e for e in errors), errors)
 
+    def test_fabricated_run_id_timestamp_fails(self):
+        # Month 13 / day 40 match the regex shape but are not real dates.
+        errors = check_evidence.validate_metadata(
+            valid_metadata(run_id="20261340T120000Z-e03-r01")
+        )
+        self.assertTrue(any("run_id" in e and "calendar" in e for e in errors), errors)
+        errors = check_evidence.validate_metadata(
+            valid_metadata(run_id="20260230T120000Z-e03-r01")
+        )
+        self.assertTrue(any("calendar" in e for e in errors), errors)
+
+    def test_started_utc_mismatch_with_run_id_fails(self):
+        errors = check_evidence.validate_metadata(
+            valid_metadata(started_utc="2026-12-12T13:00:00Z")
+        )
+        self.assertTrue(any("started_utc" in e and "run_id" in e for e in errors), errors)
+
+    def test_started_utc_offset_normalizes_to_run_id(self):
+        data = valid_metadata(started_utc="2026-12-12T14:00:00+02:00")
+        self.assertEqual(check_evidence.validate_metadata(data), [])
+
+    def test_started_utc_space_separator_and_invalid_date_fail(self):
+        for bad in ("2026-12-12 12:00:00Z", "2026-13-12T12:00:00Z",
+                    "2026-12-12T25:00:00Z", " 2026-12-12T12:00:00Z",
+                    "2026-12-12T12:00:00"):
+            errors = check_evidence.validate_metadata(valid_metadata(started_utc=bad))
+            self.assertTrue(any("started_utc" in e for e in errors), (bad, errors))
+
+    def test_empty_operator_git_snapshot_pfsense_fail(self):
+        for field in ("operator", "git_commit", "snapshot", "pfsense_version"):
+            errors = check_evidence.validate_metadata(valid_metadata(**{field: "  "}))
+            self.assertTrue(any(field in e for e in errors), (field, errors))
+
+    def test_git_commit_pattern(self):
+        for bad in ("abc", "xyz1234", "g" * 7, "a" * 41, "0123abc\n"):
+            errors = check_evidence.validate_metadata(valid_metadata(git_commit=bad))
+            self.assertTrue(any("git_commit" in e for e in errors), (bad, errors))
+        self.assertEqual(
+            check_evidence.validate_metadata(valid_metadata(git_commit="a" * 40)), []
+        )
+
+    def test_empty_artifacts_fails(self):
+        errors = check_evidence.validate_metadata(valid_metadata(artifacts=[]))
+        self.assertTrue(any("artifacts" in e for e in errors), errors)
+
+    def test_duplicate_artifact_paths_fail(self):
+        artifact = {"path": "ping.log", "sha256": "c" * 64}
+        errors = check_evidence.validate_metadata(
+            valid_metadata(artifacts=[artifact, dict(artifact)])
+        )
+        self.assertTrue(any("duplicate" in e for e in errors), errors)
+
+    def test_absolute_and_traversal_artifact_paths_fail(self):
+        for bad_path in ("/etc/passwd", "../evil.log", "a/../../evil.log",
+                         "..\\evil.log", "sub/../..//evil.log"):
+            errors = check_evidence.validate_metadata(
+                valid_metadata(artifacts=[{"path": bad_path, "sha256": "c" * 64}])
+            )
+            self.assertTrue(any("artifacts[0].path" in e for e in errors), (bad_path, errors))
+
+    def test_artifact_hash_mismatch_on_disk_fails_and_match_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run_dir = write_run(root, VALID_RUN_ID, valid_metadata())
+            # Artifact absent from disk (gitignored capture): format only.
+            errors, _ = check_evidence.check_root(root)
+            self.assertEqual(errors, [])
+            # Present but tampered: declared hash no longer matches.
+            (run_dir / "ping.log").write_bytes(b"tampered\n")
+            errors, _ = check_evidence.check_root(root)
+            self.assertTrue(any("sha256" in e for e in errors), errors)
+            self.assertTrue(any("bytes" in e for e in errors), errors)
+            # Present and matching: passes.
+            (run_dir / "ping.log").write_bytes(PING_LOG_BYTES)
+            errors, _ = check_evidence.check_root(root)
+            self.assertEqual(errors, [])
+
+    def test_schema_constants_match_validator(self):
+        schema_path = (
+            Path(__file__).resolve().parents[2] / "results" / "metadata.schema.json"
+        )
+        schema = json.loads(schema_path.read_text(encoding="utf-8"))
+        self.assertEqual(list(check_evidence.REQUIRED_FIELDS), schema["required"])
+        self.assertEqual(
+            check_evidence.RUN_ID_RE.pattern,
+            schema["properties"]["run_id"]["pattern"],
+        )
+        self.assertEqual(
+            list(check_evidence.EXPERIMENTS),
+            schema["properties"]["experiment_id"]["enum"],
+        )
+        self.assertEqual(
+            check_evidence.GIT_COMMIT_RE.pattern,
+            schema["properties"]["git_commit"]["pattern"],
+        )
+        self.assertEqual(schema["properties"]["artifacts"]["minItems"], 1)
+
     def test_empty_store_passes(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -148,7 +254,8 @@ class TestCheckEvidence(unittest.TestCase):
                 root,
                 "20261212T130000Z-e01-r01",
                 valid_metadata(run_id="20261212T130000Z-e01-r01",
-                               experiment_id="E03"),
+                               experiment_id="E03",
+                               started_utc="2026-12-12T13:00:00Z"),
             )
             errors, count = check_evidence.check_root(root)
             self.assertEqual(count, 2)
@@ -207,6 +314,56 @@ class TestCheckEvidencePolicyPure(unittest.TestCase):
             changes, set(), {VALID_RUN_ID: []}
         )
         self.assertEqual(errors, [])
+
+    def test_copy_into_existing_run_fails(self):
+        changes = [
+            (
+                "C100",
+                "captures/outside.log",
+                f"results/raw/{VALID_RUN_ID}/copied.log",
+            )
+        ]
+        errors = check_evidence_policy.evaluate_changes(
+            changes, {VALID_RUN_ID}, {}
+        )
+        self.assertTrue(any("existing run" in e for e in errors), errors)
+
+    def test_copy_into_new_run_passes_with_valid_metadata(self):
+        new_run = "20261213T120000Z-e01-r01"
+        changes = [
+            ("C100", "captures/outside.log", f"results/raw/{new_run}/copied.log"),
+            ("A", f"results/raw/{new_run}/metadata.json", None),
+        ]
+        errors = check_evidence_policy.evaluate_changes(
+            changes, set(), {new_run: []}
+        )
+        self.assertEqual(errors, [])
+
+    def test_rename_into_existing_run_fails_and_rename_of_existing_fails(self):
+        into_existing = [
+            ("R100", "notes.txt", f"results/raw/{VALID_RUN_ID}/moved.log")
+        ]
+        errors = check_evidence_policy.evaluate_changes(
+            into_existing, {VALID_RUN_ID}, {}
+        )
+        self.assertTrue(any("existing run" in e for e in errors), errors)
+        from_existing = [
+            (
+                "R100",
+                f"results/raw/{VALID_RUN_ID}/a.log",
+                "results/raw/20261213T120000Z-e01-r01/a.log",
+            )
+        ]
+        errors = check_evidence_policy.evaluate_changes(from_existing, {VALID_RUN_ID}, {})
+        self.assertTrue(any("rename of existing" in e for e in errors), errors)
+
+    def test_gitkeep_add_and_update_allowed(self):
+        for changes in (
+            [("A", "results/raw/.gitkeep", None)],
+            [("M", "results/raw/.gitkeep", None)],
+        ):
+            errors = check_evidence_policy.evaluate_changes(changes, set(), {})
+            self.assertEqual(errors, [], changes)
 
 
 def _git(root: Path, *args: str) -> None:
@@ -271,7 +428,8 @@ class TestCheckEvidencePolicyGit(unittest.TestCase):
             write_run(
                 root,
                 new_run,
-                valid_metadata(run_id=new_run, experiment_id="E01"),
+                valid_metadata(run_id=new_run, experiment_id="E01",
+                               started_utc="2026-12-13T12:00:00Z"),
             )
             _commit_all(root, "new run")
             self.assertEqual(self._policy_exit(root, base), 0)
@@ -281,10 +439,91 @@ class TestCheckEvidencePolicyGit(unittest.TestCase):
             root = Path(tmp) / "repo"
             base = _make_repo(root)
             new_run = "20261213T120000Z-e01-r01"
-            write_run(root, new_run, valid_metadata(run_id=new_run,
-                                                     experiment_id="E02"))
+            write_run(root, new_run, valid_metadata(
+                run_id=new_run, experiment_id="E02",
+                started_utc="2026-12-13T12:00:00Z"))
             _commit_all(root, "bad run")
             self.assertEqual(self._policy_exit(root, base), 1)
+
+    def test_strict_invalid_ref_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "repo"
+            _make_repo(root)
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(
+                    check_evidence_policy.main(
+                        ["--root", str(root), "--strict", "no-such-ref-xyz"]
+                    ),
+                    1,
+                )
+                # Non-strict keeps the local-use skip for a bogus ref.
+                self.assertEqual(
+                    check_evidence_policy.main(
+                        ["--root", str(root), "no-such-ref-xyz"]
+                    ),
+                    0,
+                )
+                # Strict still skips the all-zero first-push base.
+                self.assertEqual(
+                    check_evidence_policy.main(
+                        ["--root", str(root), "--strict", "0" * 40]
+                    ),
+                    0,
+                )
+
+    def test_env_require_base_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "repo"
+            _make_repo(root)
+            with mock.patch.dict(os.environ, {"EVIDENCE_REQUIRE_BASE": "1"}):
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(
+                        check_evidence_policy.main(
+                            ["--root", str(root), "no-such-ref-xyz"]
+                        ),
+                        1,
+                    )
+
+    def test_merge_base_pr_semantics(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "repo"
+            base = _make_repo(root)
+            _git(root, "branch", "-M", "main")
+            _git(root, "checkout", "-qb", "feature")
+            new_run = "20261213T120000Z-e01-r01"
+            write_run(
+                root,
+                new_run,
+                valid_metadata(run_id=new_run, experiment_id="E01",
+                               started_utc="2026-12-13T12:00:00Z"),
+            )
+            _commit_all(root, "feature run")
+            _git(root, "checkout", "-q", "main")
+            write_run(
+                root,
+                "20261214T120000Z-e02-r01",
+                valid_metadata(run_id="20261214T120000Z-e02-r01",
+                               experiment_id="E02",
+                               started_utc="2026-12-14T12:00:00Z"),
+            )
+            _commit_all(root, "main run")
+            main_tip = subprocess.check_output(
+                ["git", "-C", str(root), "rev-parse", "HEAD"], text=True
+            ).strip()
+            _git(root, "checkout", "-q", "feature")
+            with contextlib.redirect_stdout(io.StringIO()):
+                # Two-dot vs the advanced main tip sees the main-only run
+                # as deleted; three-dot (merge-base) does not.
+                self.assertEqual(
+                    check_evidence_policy.main(["--root", str(root), main_tip]), 1
+                )
+                self.assertEqual(
+                    check_evidence_policy.main(
+                        ["--root", str(root), "--strict", "--merge-base", main_tip]
+                    ),
+                    0,
+                )
+            self.assertNotEqual(base, main_tip)
 
     def test_no_base_ref_skips_gracefully(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -307,6 +546,12 @@ class TestCheckHygiene(unittest.TestCase):
         forbidden = [
             "fw1/config.xml",
             "fw1/config.xml.bak",
+            "fw1/CONFIG.XML",
+            "FW1/Config.Xml.Bak",
+            "backups/fw1-config.xml",
+            "backups/FW1-CONFIG.XML",
+            "snapshots/fw1-base.xml",
+            "snapshots/FW2-BASE.XML",
             "images/disk.qcow2",
             "iso/pfSense.iso",
             "disk.img",
@@ -315,8 +560,12 @@ class TestCheckHygiene(unittest.TestCase):
             "results/raw/x/capture.pcap",
             "results/raw/x/capture.PCAPNG",
             "infra/ansible/vault.yml",
+            "infra/ansible/vault.yaml",
+            "infra/ansible/VAULT.YAML",
             ".env",
             "infra/docker/.env",
+            ".env.production",
+            "app/.ENV.STAGING",
             "secrets.env.local",
         ]
         for path in forbidden:
@@ -332,6 +581,8 @@ class TestCheckHygiene(unittest.TestCase):
             "results/metadata.schema.json",
             "infra/ansible/inventory.example.ini",
             "docs/en/06-evidence-policy.md",
+            "infra/kvm/domain-fw1.xml",
+            "infra/kvm/domain-fw2.xml",
         ]
         for path in allowed:
             self.assertIsNone(check_hygiene.forbidden_reason(path), path)
@@ -341,12 +592,22 @@ class TestCheckHygiene(unittest.TestCase):
         # a token/key literal that check_hygiene would flag.
         gh_token = "gh" + "p_" + "A" * 36
         aws_key = "AK" + "IA" + "B" * 16
+        aws_temp_key = "AS" + "IA" + "C" * 16
         private_key = "-----BEGIN " + "RSA PRIVATE KEY-----"
         self.assertIn("GitHub token (ghp_)", check_hygiene.find_secrets(gh_token))
         self.assertIn("AWS access key ID", check_hygiene.find_secrets(aws_key))
+        self.assertIn("AWS access key ID", check_hygiene.find_secrets(aws_temp_key))
         self.assertIn(
             "private key block", check_hygiene.find_secrets(private_key)
         )
+        for prefix in ("github_pat_", "gho_", "ghu_", "ghs_", "ghr_"):
+            token = "gh" + prefix[2:] + "D" * 36 if prefix != "github_pat_" else "github" + "_pat_" + "D" * 36
+            found = check_hygiene.find_secrets(token)
+            self.assertTrue(any("GitHub" in name for name in found), (prefix, found))
+        slack = "x" + "oxb-" + "1234567890-abcdefghij"
+        self.assertIn("Slack token", check_hygiene.find_secrets(slack))
+        jwt = "ey" + "J" + "A" * 20 + "." + "ey" + "J" + "B" * 20 + "." + "C" * 20
+        self.assertIn("JWT", check_hygiene.find_secrets(jwt))
 
     def test_clean_text_has_no_secrets(self):
         text = "config.xml hashes only; see docs/en/06-evidence-policy.md\n"
@@ -367,6 +628,29 @@ class TestCheckHygiene(unittest.TestCase):
             )
             self.assertTrue(any("disk.qcow2" in e for e in errors), errors)
             self.assertTrue(any("notes.txt" in e for e in errors), errors)
+
+    def test_binary_and_utf16_files_are_scanned_not_skipped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "results" / "raw").mkdir(parents=True)
+            token = "gh" + "p_" + "Z" * 30
+            # Invalid UTF-8 / latin-1 bytes around an ASCII token.
+            (root / "blob.bin").write_bytes(b"\xff\xfe\x00" + token.encode() + b"\x80\x81")
+            # UTF-16LE-encoded token.
+            (root / "utf16.txt").write_bytes(token.encode("utf-16"))
+            errors = check_hygiene.check_root(
+                root, tracked=["blob.bin", "utf16.txt"]
+            )
+            self.assertTrue(any("blob.bin" in e for e in errors), errors)
+            self.assertTrue(any("utf16.txt" in e for e in errors), errors)
+
+    def test_tracked_files_fails_closed_outside_repo(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with self.assertRaises(RuntimeError):
+                check_hygiene.tracked_files(root)
+            errors = check_hygiene.check_root(root)
+            self.assertTrue(any("fail closed" in e for e in errors), errors)
 
 
 class TestCheckPrMetadata(unittest.TestCase):
@@ -389,6 +673,13 @@ class TestCheckPrMetadata(unittest.TestCase):
             "feat(harness): add steady-state gate",
             "experiment(e03): protocolise power-off failover",
             "docs: fix address table",
+            "perf: speed up collector",
+            "style: reformat harness",
+            "revert: revert broken collector",
+            "test: cover hygiene",
+            "ci: pin actions",
+            "build: pin ruff",
+            "refactor: split validators",
         ):
             self.assertEqual(
                 check_pr_metadata.validate(title, self.VALID_BODY), [], title
@@ -411,6 +702,170 @@ class TestCheckPrMetadata(unittest.TestCase):
     def test_empty_title_and_body_fail(self):
         errors = check_pr_metadata.validate(None, None)
         self.assertGreaterEqual(len(errors), 2)
+
+    def test_empty_sections_outside_comments_and_fences_fail(self):
+        body = (
+            "## Linked issue\n\nCloses #3\n\n"
+            "## Summary\n\n<!-- TODO: fill in -->\n\n"
+            "## Verification\n\n```text\n## Summary is only fenced here\n```\n"
+        )
+        errors = check_pr_metadata.validate("fix: x", body)
+        self.assertTrue(any("Summary" in e and "empty" in e for e in errors), errors)
+        self.assertTrue(
+            any("Verification" in e and "empty" in e for e in errors), errors
+        )
+
+    def test_fenced_headings_do_not_count(self):
+        body = (
+            "## Linked issue\n\nCloses #3\n\n"
+            "```markdown\n## Summary\n\nfenced text\n\n"
+            "## Verification\n\nfenced text\n```\n"
+        )
+        errors = check_pr_metadata.validate("fix: x", body)
+        self.assertTrue(any("Summary" in e for e in errors), errors)
+        self.assertTrue(any("Verification" in e for e in errors), errors)
+
+    def test_issue_outside_linked_issue_section_fails(self):
+        body = (
+            "## Linked issue\n\nsee the tracker\n\n"
+            "## Summary\n\nCloses #3 in prose\n\n"
+            "## Verification\n\nran make check\n"
+        )
+        errors = check_pr_metadata.validate("fix: x", body)
+        self.assertTrue(any("linked issue" in e.lower() for e in errors), errors)
+
+    def test_lowercase_linked_issue_keyword_passes(self):
+        for keyword in ("closes", "fixes", "resolves", "refs", "CLOSES", "Refs"):
+            body = self.VALID_BODY.replace("Closes #3", f"{keyword} #3")
+            self.assertEqual(
+                check_pr_metadata.validate("fix: x", body), [], keyword
+            )
+
+    def test_issue_inside_comment_or_fence_in_section_fails(self):
+        body = (
+            "## Linked issue\n\n<!-- Closes #3 -->\n\n"
+            "## Summary\n\ntext\n\n## Verification\n\ntext\n"
+        )
+        errors = check_pr_metadata.validate("fix: x", body)
+        self.assertTrue(any("linked issue" in e.lower() for e in errors), errors)
+
+
+def _write_minimal_i18n_root(root: Path) -> None:
+    pairs = [
+        "README.md",
+        "README.fr.md",
+        "report/main.en.md",
+        "report/main.fr.md",
+        "results/README.en.md",
+        "results/README.fr.md",
+        "CONTRIBUTING.en.md",
+        "CONTRIBUTING.fr.md",
+        "infra/kvm/README.en.md",
+        "infra/kvm/README.fr.md",
+        "infra/kvm/golden/README.en.md",
+        "infra/kvm/golden/README.fr.md",
+        "infra/kvm/provision/README.en.md",
+        "infra/kvm/provision/README.fr.md",
+    ]
+    for rel in pairs:
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("x\n", encoding="utf-8")
+    (root / "docs" / "en").mkdir(parents=True, exist_ok=True)
+    (root / "docs" / "fr").mkdir(parents=True, exist_ok=True)
+
+
+class TestCheckI18n(unittest.TestCase):
+    def test_minimal_valid_root_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_minimal_i18n_root(root)
+            self.assertEqual(check_i18n.check_root(root), [])
+
+    def test_nested_infra_orphans_fail(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_minimal_i18n_root(root)
+            (root / "infra/kvm/golden/README.fr.md").unlink()
+            errors = check_i18n.check_root(root)
+            self.assertTrue(any("golden" in e for e in errors), errors)
+            # Restore, then orphan the provision twin instead.
+            (root / "infra/kvm/golden/README.fr.md").write_text("x\n", encoding="utf-8")
+            (root / "infra/kvm/provision/README.en.md").unlink()
+            errors = check_i18n.check_root(root)
+            self.assertTrue(any("provision" in e for e in errors), errors)
+
+    def test_deleting_both_required_twins_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_minimal_i18n_root(root)
+            (root / "report/main.en.md").unlink()
+            (root / "report/main.fr.md").unlink()
+            errors = check_i18n.check_root(root)
+            self.assertTrue(any("required pair" in e for e in errors), errors)
+            (root / "README.md").unlink()
+            (root / "README.fr.md").unlink()
+            errors = check_i18n.check_root(root)
+            self.assertGreaterEqual(
+                sum("required pair" in e for e in errors), 2, errors
+            )
+
+
+class TestCheckRepoDomainXml(unittest.TestCase):
+    def _template_text(self, filename: str) -> str:
+        path = (
+            Path(__file__).resolve().parents[2] / "infra" / "kvm" / filename
+        )
+        return path.read_text(encoding="utf-8")
+
+    def _validate_mutated(self, filename: str, mutated: str) -> list[str]:
+        expectation = check_repo.DOMAIN_EXPECTATIONS[filename]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / filename
+            path.write_text(mutated, encoding="utf-8")
+            return check_repo.validate_domain_xml(path, expectation)
+
+    def test_real_templates_pass(self):
+        for filename, expectation in check_repo.DOMAIN_EXPECTATIONS.items():
+            self.assertEqual(
+                self._validate_mutated(filename, self._template_text(filename)),
+                [],
+                filename,
+            )
+
+    def test_wrong_name_fails(self):
+        text = self._template_text("domain-fw1.xml").replace(
+            "<name>fw1</name>", "<name>fw9</name>"
+        )
+        errors = self._validate_mutated("domain-fw1.xml", text)
+        self.assertTrue(any("name" in e for e in errors), errors)
+
+    def test_bridge_order_and_mac_mismatch_fail(self):
+        text = self._template_text("domain-fw1.xml")
+        swapped = text.replace("br-cloud", "br-swap-tmp").replace(
+            "br-lan", "br-cloud"
+        ).replace("br-swap-tmp", "br-lan")
+        errors = self._validate_mutated("domain-fw1.xml", swapped)
+        self.assertTrue(any("bridge" in e for e in errors), errors)
+        bad_mac = text.replace("52:54:00:20:01:02", "52:54:00:20:01:99")
+        errors = self._validate_mutated("domain-fw1.xml", bad_mac)
+        self.assertTrue(any("MAC" in e for e in errors), errors)
+
+    def test_disk_and_nic_slots_fail(self):
+        text = self._template_text("domain-fw2.xml")
+        bad_disk = text.replace("slot='7'", "slot='8'")
+        errors = self._validate_mutated("domain-fw2.xml", bad_disk)
+        self.assertTrue(any("virtio disk" in e for e in errors), errors)
+        bad_nic = text.replace("slot='5'", "slot='9'")
+        errors = self._validate_mutated("domain-fw2.xml", bad_nic)
+        self.assertTrue(any("interface 2" in e for e in errors), errors)
+
+    def test_missing_serial_fails(self):
+        text = self._template_text("domain-fw1.xml").replace(
+            "<serial type='pty'/>", ""
+        )
+        errors = self._validate_mutated("domain-fw1.xml", text)
+        self.assertTrue(any("serial" in e for e in errors), errors)
 
 
 if __name__ == "__main__":

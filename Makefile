@@ -18,15 +18,17 @@ check-hygiene: ## Fail on tracked secrets/configs/images/captures; require resul
 check-evidence: ## Validate every results/raw run against metadata.schema.json
 	python3 tools/check_evidence.py
 
-check-scripts: ## bash -n + shellcheck (required, e.g. apt install shellcheck) on shell scripts
+check-scripts: ## bash -n + shellcheck (required) on all tracked *.sh files
 	@command -v shellcheck >/dev/null 2>&1 || { echo "check-scripts: shellcheck is required (sudo apt install shellcheck)"; exit 1; }
-	@scripts=$$(find harness infra -name '*.sh' -type f | sort); \
+	@scripts=$$(git ls-files '*.sh' | sort); \
+	if [ -z "$$scripts" ]; then echo "check-scripts: no tracked *.sh files found"; exit 1; fi; \
 	for s in $$scripts; do echo "bash -n $$s"; bash -n "$$s" || exit 1; done; \
 	for s in $$scripts; do echo "shellcheck $$s"; shellcheck "$$s" || exit 1; done; \
 	echo "check-scripts: OK ($$(printf '%s\n' "$$scripts" | wc -l) scripts)"
 
-check-python: ## Ruff (when available; CI installs it) + Python check test-suite
-	@if command -v ruff >/dev/null 2>&1; then ruff check tools; else echo "check-python: ruff not found, skipping (pip install ruff)"; fi
+check-python: ## Ruff (required; CI pins ruff==0.12.0) + Python check test-suite
+	@command -v ruff >/dev/null 2>&1 || { echo "check-python: ruff is required (pip install ruff==0.12.0)"; exit 1; }
+	ruff check tools
 	python3 -m unittest discover -s tools/tests -v
 
 experiments: ## List experiment protocols E01-E08

@@ -14,7 +14,7 @@ Closes #
 
 ## Checklist
 
-- [ ] Bilingual twins updated if human-facing docs changed (every `.en.md` has its `.fr.md` twin)
+- [ ] Bilingual twins updated if human-facing docs changed (path-based EN/FR twins, e.g. `docs/en/...` <-> `docs/fr/...`, `README.md` <-> `README.fr.md`, `report/main.en.md` <-> `report/main.fr.md`)
 - [ ] `make check` run locally and passing
 - [ ] Evidence is append-only: no existing `results/raw/` run edited, renamed, or deleted
 - [ ] No secrets, `config.xml`, ISO, qcow2, or other forbidden artefacts committed
