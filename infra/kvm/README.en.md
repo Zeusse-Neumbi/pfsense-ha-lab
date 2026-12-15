@@ -9,6 +9,7 @@
 | `host-bridges.sh` | Persistent host network via NetworkManager. **Check-only by default** (prints planned commands, changes nothing; `--help` prints usage). `--apply` requires root + `LAB_CONFIRM=YES`; creates/updates `lab-br-lan`/`lab-br-sync`/`lab-br-cloud` + `lab-lan-shim`/`lab-cloud-shim` (autoconnect, STP/multicast-snooping off, `br-sync` address-free), persists `ip_forward`, and verifies the result |
 | `root-bootstrap.sh` | Single reviewed root entrypoint (no arguments accepted): installs missing host packages, runs `host-bridges.sh --apply`, persists forwarding, verifies; logs to `/var/log/pfsense-ha-lab-bootstrap.log`. The only passwordless-sudo path (scoped sudoers, no args) — see the host-network runbook |
 | `cloud-nat.nft` | nftables masquerade for the cloud segment (host NAT via `cloud-shim`) |
+| `provision/` | Reconstructed provisioning helpers (image staging, unattended serial install, GUI config download/restore/base-config generation, SSH runner); see `provision/README.en.md` |
 
 ## Non-negotiable template choices (see research protocol)
 
