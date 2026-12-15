@@ -3,21 +3,29 @@
 Run: python3 -m unittest discover -s tools/tests -v
 """
 import contextlib
+import importlib.util
 import io
 import json
 import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 TOOLS_DIR = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(TOOLS_DIR))
 
-import check_evidence
-import check_evidence_policy
-import check_hygiene
-import check_pr_metadata
+
+def _load_tool(name: str):
+    spec = importlib.util.spec_from_file_location(name, TOOLS_DIR / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
+check_evidence = _load_tool("check_evidence")
+check_evidence_policy = _load_tool("check_evidence_policy")
+check_hygiene = _load_tool("check_hygiene")
+check_pr_metadata = _load_tool("check_pr_metadata")
 
 HEX64 = "a" * 64
 VALID_RUN_ID = "20261212T120000Z-e03-r01"
