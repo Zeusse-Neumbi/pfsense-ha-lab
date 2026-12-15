@@ -1,6 +1,8 @@
 ---
 # Phase 8 only — the scaffold installs nothing.
 # Install with: ansible-galaxy collection install -r requirements.yml
+# Pinned exactly to 0.8.0: the tested/installed version available from
+# Ansible Galaxy for this lab (0.9.0 was not available there).
 collections:
   - name: pfsensible.core
-    version: ">=0.9.0"
+    version: "0.8.0"

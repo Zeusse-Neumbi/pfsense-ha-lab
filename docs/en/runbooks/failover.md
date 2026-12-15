@@ -16,8 +16,8 @@ it is not retained across reboots, maintenance mode is.
 ## Unplanned failover
 
 ```bash
-virsh destroy fw1     # simulated power loss (experiments E03/E04)
-virsh start fw1       # failback: FW1 preempts to MASTER
+virsh -c qemu:///system destroy fw1     # simulated power loss (experiments E03/E04)
+virsh -c qemu:///system start fw1       # failback: FW1 preempts to MASTER
 ```
 
 Watch continuous pings from the client container throughout. If FW1 returns

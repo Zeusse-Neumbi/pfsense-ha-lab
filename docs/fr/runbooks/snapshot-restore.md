@@ -13,10 +13,15 @@ Points de contrôle canoniques (snapshots libvirt/qcow2) :
 | `ha-working-pfsync-off` | Dérivé de `ha-working`, pfsync désactivé (ablation E04) |
 
 ```bash
-virsh snapshot-list fw1
-virsh snapshot-create-as fw1 ha-working "CARP up, FW1 MASTER"
-virsh snapshot-revert fw1 ha-working   # restauration à un instant donné
+virsh -c qemu:///system snapshot-list fw1
+virsh -c qemu:///system snapshot-create-as fw1 ha-working "CARP up, FW1 MASTER"
+virsh -c qemu:///system snapshot-revert fw1 ha-working   # restauration à un instant donné
 ```
+
+> Remarque : pour un utilisateur non-root, un `virsh` nu utilise par défaut
+> `qemu:///session` et n'affiche aucun domaine système ; les domaines du lab
+> sont sur `qemu:///system`, donc toujours passer `-c qemu:///system` (ou
+> définir `LIBVIRT_DEFAULT_URI=qemu:///system`).
 
 Règles : snapshot seulement depuis un état connu ; restaurer `ha-working`
 avant chaque run d'expérience ; un snapshot n'est pas une sauvegarde —
