@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3
 """Restore a pfSense config.xml through the GUI backup/restore page.
 
 Reconstructed from the Dec 15 helper that lived in /tmp and was lost on
@@ -18,11 +18,21 @@ make_base_config.py) and never commit it.
 
 Examples:
     export PFSENSE_PASSWORD='...'
-    python3 pfrestore.py https://10.10.20.252 \
+    /usr/bin/python3 pfrestore.py https://10.10.20.252 \
         ~/.local/share/pfsense-ha-lab/configs/fw1-base.xml
-    python3 pfrestore.py https://10.10.20.253 \
+    /usr/bin/python3 pfrestore.py https://10.10.20.253 \
         ~/.local/share/pfsense-ha-lab/configs/fw2-base.xml
+
+Success criteria (HTTP < 400 alone is *not* enough — pfSense error
+pages are often HTTP 200): the response must contain an explicit
+success/reboot-after-restore indication and no error indication, or,
+when the wording is ambiguous, a follow-up config download must
+canonically match the restored file (see ``classify_restore_response``
+and the ``--verify-download``/``--no-verify-download`` options).
+Timeouts and ambiguous responses return non-zero.
 """
+
+from __future__ import annotations
 
 import argparse
 import getpass
@@ -35,6 +45,108 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 CSRF_RE = re.compile(r'__csrf_magic[^>]*value="([^"]+)"')
+
+# Explicit restore-success wording vs. error wording. pfSense returns
+# HTTP 200 for both, so status alone proves nothing.
+SUCCESS_PATTERNS = (
+    r"successfully restored",
+    r"restored successfully",
+    r"configuration (was )?restored",
+    r"configuration .*?\brestored\b",
+    r"config(uration)? .*success",
+    r"restore successful",
+    r"restore .* (complete|successful)",
+    r"successfully applied",
+    r"applied successfully",
+)
+ERROR_PATTERNS = (
+    r"an error occurred",
+    r"error occurred",
+    r"failed to restore",
+    r"restore failed",
+    r"invalid (config|configuration|csrf|input)",
+    r"csrf.*(invalid|failed|mismatch)",
+    r"authentication failed",
+    r"permission denied",
+    r"unauthori[sz]ed",
+    r"no config(uration)? file",
+    r"error:\s*\S",
+)
+
+
+def positive_int(value: str) -> int:
+    """argparse type: an integer strictly greater than zero."""
+    try:
+        number = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"invalid integer value: {value}") from None
+    if number <= 0:
+        raise argparse.ArgumentTypeError(f"value must be positive: {value}")
+    return number
+
+
+def ensure_private_parent(path: Path) -> None:
+    """Create ``path.parent`` (and missing ancestors) with mode 0700."""
+    missing = []
+    cursor = path.parent
+    while not cursor.exists():
+        missing.append(cursor)
+        if cursor.parent == cursor:
+            break
+        cursor = cursor.parent
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    for directory in missing:
+        directory.chmod(0o700)
+
+
+def write_private(path: Path, data: bytes) -> None:
+    """Write ``data`` mode 0600 from creation (``fchmod`` before writing)."""
+    ensure_private_parent(path)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+        view = memoryview(data)
+        while view:
+            written = os.write(fd, view)
+            if written == 0:
+                raise OSError(f"short write to {path}")
+            view = view[written:]
+    finally:
+        os.close(fd)
+
+
+def strip_html(html: str) -> str:
+    text = re.sub(r"<[^>]+>", " ", html)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def classify_restore_response(html: str, status_code: int) -> tuple[str, str]:
+    """Classify a restore POST response.
+
+    Returns ``("success", reason)``, ``("error", reason)`` or
+    ``("ambiguous", reason)``. ``ambiguous`` must be resolved by the
+    caller with a verification download (or treated as failure);
+    it is never success on its own.
+    """
+    if status_code >= 400:
+        return "error", f"HTTP {status_code}"
+    text = strip_html(html).lower()
+    if "usernamefld" in html:
+        return "error", "response is still the login form (login failed)"
+    success_hit = next(
+        (pat for pat in SUCCESS_PATTERNS if re.search(pat, text)), None
+    )
+    error_hit = next(
+        (pat for pat in ERROR_PATTERNS if re.search(pat, text)), None
+    )
+    # Note: a bare "reboot" mention does NOT count as success — every
+    # pfSense page carries a Reboot nav link. Ambiguous responses fall
+    # through to the verification-download path in main().
+    if error_hit is not None:
+        return "error", f"error wording matched /{error_hit}/"
+    if success_hit is not None:
+        return "success", f"success wording matched /{success_hit}/"
+    return "ambiguous", "no explicit success or error wording in response"
 
 
 def resolve_password(parser: argparse.ArgumentParser) -> str:
@@ -77,7 +189,7 @@ def login(session, base: str, username: str, password: str, timeout: int) -> Non
     page = session.get(base + "/index.php", timeout=timeout)
     page.raise_for_status()
     csrf = extract_csrf(page.text, "login page")
-    session.post(
+    response = session.post(
         base + "/index.php",
         data={
             "usernamefld": username,
@@ -87,13 +199,50 @@ def login(session, base: str, username: str, password: str, timeout: int) -> Non
         },
         timeout=timeout,
     )
+    response.raise_for_status()
+    if "usernamefld" in getattr(response, "text", ""):
+        raise RuntimeError(
+            "login failed (still on the login form); "
+            "check PFSENSE_USER/PFSENSE_PASSWORD"
+        )
 
 
 def backup_csrf(session, base: str, timeout: int) -> str:
     """Fetch a fresh CSRF token from the backup/restore page."""
     page = session.get(base + "/diag_backup.php", timeout=timeout)
     page.raise_for_status()
+    if "usernamefld" in page.text:
+        raise RuntimeError(
+            "login failed (diag_backup.php still shows the login form); "
+            "check PFSENSE_USER/PFSENSE_PASSWORD"
+        )
     return extract_csrf(page.text, "diag_backup.php")
+
+
+def download_config_bytes(session, base: str, timeout: int) -> bytes:
+    """Download the node's current config.xml (verification path)."""
+    csrf = backup_csrf(session, base, timeout)
+    response = session.post(
+        base + "/diag_backup.php",
+        data={
+            "__csrf_magic": csrf,
+            "download": "Download configuration as XML",
+            "backuparea": "",
+            "restorearea": "",
+            "conffile": "",
+        },
+        timeout=timeout,
+    )
+    response.raise_for_status()
+    body = response.content
+    if not body.lstrip().startswith(b"<?xml"):
+        raise RuntimeError("verification download is not an XML config")
+    return body
+
+
+def canonical_xml(data: bytes) -> str:
+    """Canonical form of an XML document for semantic comparison."""
+    return ET.canonicalize(data.decode("utf-8", errors="replace"))
 
 
 def is_inside(path: Path, directory: Path) -> bool:
@@ -147,9 +296,29 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--timeout",
-        type=int,
+        type=positive_int,
         default=60,
         help="HTTP timeout in seconds (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--verify-download",
+        dest="verify_download",
+        action="store_true",
+        default=True,
+        help=(
+            "when the restore response has no explicit success "
+            "wording, re-download the config and require a canonical "
+            "XML match with the restored file (default: on)"
+        ),
+    )
+    parser.add_argument(
+        "--no-verify-download",
+        dest="verify_download",
+        action="store_false",
+        help=(
+            "do not use the verification download; ambiguous "
+            "responses then fail instead of succeeding"
+        ),
     )
     parser.add_argument(
         "--ca-file",
@@ -173,6 +342,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     base = args.base.rstrip("/")
+    if is_inside(args.config, REPO_ROOT):
+        parser.error(
+            "config file is inside the repository; pfSense configs "
+            "contain secrets and must be kept outside it "
+            f"(e.g. ~/.local/share/pfsense-ha-lab/configs/): {args.config}"
+        )
     if not args.config.is_file():
         parser.error(f"config file not found: {args.config}")
     if args.ca_file is not None and not args.ca_file.is_file():
@@ -233,14 +408,60 @@ def main(argv: list[str] | None = None) -> int:
     )
     report_keywords(response.text)
     if args.response_html is not None:
-        args.response_html.parent.mkdir(parents=True, exist_ok=True)
-        args.response_html.write_text(response.text, encoding="utf-8")
-        args.response_html.chmod(0o600)
+        write_private(
+            args.response_html, response.text.encode("utf-8")
+        )
         print(f"saved response HTML to {args.response_html}")
-    if response.status_code >= 400:
-        print("error: restore POST failed (HTTP >= 400)", file=sys.stderr)
+
+    # HTTP < 400 alone is NOT success (pfSense error pages return 200).
+    outcome, reason = classify_restore_response(
+        response.text, response.status_code
+    )
+    print(f"restore outcome: {outcome} ({reason})")
+    if outcome == "success":
+        print(
+            "restore confirmed by explicit success wording; "
+            "reboot the node if the GUI asks for it"
+        )
+        return 0
+    if outcome == "error":
+        print(f"error: restore failed: {reason}", file=sys.stderr)
         return 1
-    return 0
+
+    # Ambiguous: only a verification download that canonically matches
+    # the restored file (robust confirmation) may turn this into
+    # success. Timeouts/errors here are failures, never success.
+    if not args.verify_download:
+        print(
+            "error: ambiguous restore response and "
+            "--no-verify-download given; refusing to report success",
+            file=sys.stderr,
+        )
+        return 1
+    try:
+        downloaded = download_config_bytes(session, base, args.timeout)
+        local_canonical = canonical_xml(args.config.read_bytes())
+        downloaded_canonical = canonical_xml(downloaded)
+    except Exception as exc:  # timeouts/request errors must not succeed
+        print(
+            f"error: ambiguous restore response and verification "
+            f"download failed: {exc}",
+            file=sys.stderr,
+        )
+        return 1
+    if downloaded_canonical == local_canonical:
+        print(
+            "restore confirmed by verification download "
+            "(canonical XML matches the restored config); "
+            "reboot the node if the GUI asks for it"
+        )
+        return 0
+    print(
+        "error: ambiguous restore response and verification download "
+        "does not match the restored config; refusing to report success",
+        file=sys.stderr,
+    )
+    return 1
 
 
 if __name__ == "__main__":

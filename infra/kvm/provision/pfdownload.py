@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3
 """Download a pfSense config.xml from the GUI backup page.
 
 Reconstructed from the Dec 15 helper that lived in /tmp and was lost on
@@ -18,10 +18,12 @@ config is a secret: it is written outside the repository by default
 
 Examples:
     export PFSENSE_PASSWORD='...'
-    python3 pfdownload.py https://10.10.20.252
-    python3 pfdownload.py https://10.10.20.253 \
+    /usr/bin/python3 pfdownload.py https://10.10.20.252
+    /usr/bin/python3 pfdownload.py https://10.10.20.253 \
         --output ~/.local/share/pfsense-ha-lab/configs/fw2-config.xml
 """
+
+from __future__ import annotations
 
 import argparse
 import getpass
@@ -38,6 +40,52 @@ STATE_DIR = Path(
     os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")
 ) / "pfsense-ha-lab"
 CSRF_RE = re.compile(r'__csrf_magic[^>]*value="([^"]+)"')
+
+
+def positive_int(value: str) -> int:
+    """argparse type: an integer strictly greater than zero."""
+    try:
+        number = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"invalid integer value: {value}") from None
+    if number <= 0:
+        raise argparse.ArgumentTypeError(f"value must be positive: {value}")
+    return number
+
+
+def ensure_private_parent(path: Path) -> None:
+    """Create ``path.parent`` (and missing ancestors) with mode 0700."""
+    missing = []
+    cursor = path.parent
+    while not cursor.exists():
+        missing.append(cursor)
+        if cursor.parent == cursor:
+            break
+        cursor = cursor.parent
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    for directory in missing:
+        directory.chmod(0o700)
+
+
+def write_private(path: Path, data: bytes) -> None:
+    """Write ``data`` to ``path`` mode 0600 from the moment of creation.
+
+    Uses ``os.open(..., 0o600)`` + ``fchmod`` *before* writing so a
+    pre-existing file never keeps a wider mode during the write, and a
+    partial-write loop so no bytes are silently dropped.
+    """
+    ensure_private_parent(path)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+        view = memoryview(data)
+        while view:
+            written = os.write(fd, view)
+            if written == 0:
+                raise OSError(f"short write to {path}")
+            view = view[written:]
+    finally:
+        os.close(fd)
 
 
 def resolve_password(parser: argparse.ArgumentParser) -> str:
@@ -80,7 +128,7 @@ def login(session, base: str, username: str, password: str, timeout: int) -> Non
     page = session.get(base + "/index.php", timeout=timeout)
     page.raise_for_status()
     csrf = extract_csrf(page.text, "login page")
-    session.post(
+    response = session.post(
         base + "/index.php",
         data={
             "usernamefld": username,
@@ -90,12 +138,23 @@ def login(session, base: str, username: str, password: str, timeout: int) -> Non
         },
         timeout=timeout,
     )
+    response.raise_for_status()
+    if "usernamefld" in getattr(response, "text", ""):
+        raise RuntimeError(
+            "login failed (still on the login form); "
+            "check PFSENSE_USER/PFSENSE_PASSWORD"
+        )
 
 
 def backup_csrf(session, base: str, timeout: int) -> str:
     """Fetch a fresh CSRF token from the backup/restore page."""
     page = session.get(base + "/diag_backup.php", timeout=timeout)
     page.raise_for_status()
+    if "usernamefld" in page.text:
+        raise RuntimeError(
+            "login failed (diag_backup.php still shows the login form); "
+            "check PFSENSE_USER/PFSENSE_PASSWORD"
+        )
     return extract_csrf(page.text, "diag_backup.php")
 
 
@@ -149,7 +208,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--timeout",
-        type=int,
+        type=positive_int,
         default=30,
         help="HTTP timeout in seconds (default: %(default)s)",
     )
@@ -220,9 +279,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 1
 
-    output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_bytes(body)
-    output.chmod(0o600)
+    write_private(output, body)
     digest = hashlib.sha256(body).hexdigest()
     print(f"download status {response.status_code} bytes {len(body)}")
     print(f"saved {output} sha256={digest}")

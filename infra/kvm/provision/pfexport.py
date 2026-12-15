@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3
 """Probe the pfSense GUI backup page (diagnostic counterpart of pfdownload).
 
 Reconstructed from the Dec 15 helper that lived in /tmp and was lost on
@@ -19,9 +19,11 @@ Secrets come from ``PFSENSE_USER`` (default ``admin``) and
 
 Examples:
     export PFSENSE_PASSWORD='...'
-    python3 pfexport.py https://10.10.20.252
-    python3 pfexport.py https://10.10.20.252 --save-html-dir /tmp/pf-export
+    /usr/bin/python3 pfexport.py https://10.10.20.252
+    /usr/bin/python3 pfexport.py https://10.10.20.252 --save-html-dir /tmp/pf-export
 """
+
+from __future__ import annotations
 
 import argparse
 import getpass
@@ -33,6 +35,47 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 CSRF_RE = re.compile(r'__csrf_magic[^>]*value="([^"]+)"')
+
+
+def positive_int(value: str) -> int:
+    """argparse type: an integer strictly greater than zero."""
+    try:
+        number = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"invalid integer value: {value}") from None
+    if number <= 0:
+        raise argparse.ArgumentTypeError(f"value must be positive: {value}")
+    return number
+
+
+def ensure_private_parent(path: Path) -> None:
+    """Create ``path.parent`` (and missing ancestors) with mode 0700."""
+    missing = []
+    cursor = path.parent
+    while not cursor.exists():
+        missing.append(cursor)
+        if cursor.parent == cursor:
+            break
+        cursor = cursor.parent
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    for directory in missing:
+        directory.chmod(0o700)
+
+
+def write_private(path: Path, data: bytes) -> None:
+    """Write ``data`` mode 0600 from creation (``fchmod`` before writing)."""
+    ensure_private_parent(path)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+        view = memoryview(data)
+        while view:
+            written = os.write(fd, view)
+            if written == 0:
+                raise OSError(f"short write to {path}")
+            view = view[written:]
+    finally:
+        os.close(fd)
 
 
 def resolve_password(parser: argparse.ArgumentParser) -> str:
@@ -80,10 +123,8 @@ def is_inside(path: Path, directory: Path) -> bool:
 
 
 def save_html(path: Path, text: str) -> None:
-    """Save a debug page outside the repo with mode 0600."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
-    path.chmod(0o600)
+    """Save a debug page outside the repo with mode 0600 from creation."""
+    write_private(path, text.encode("utf-8"))
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -112,7 +153,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--timeout",
-        type=int,
+        type=positive_int,
         default=15,
         help="HTTP timeout in seconds (default: %(default)s)",
     )
@@ -174,11 +215,30 @@ def main(argv: list[str] | None = None) -> int:
             },
             timeout=args.timeout,
         )
+        after_login.raise_for_status()
         print(f"after login: {after_login.status_code} {after_login.url}")
         backup_page = session.get(
             base + "/diag_backup.php", timeout=args.timeout
         )
         backup_page.raise_for_status()
+        if "usernamefld" in backup_page.text:
+            # Still on the login form: authentication failed. Never
+            # report success (or dump "backup" fields) in this case.
+            print(
+                "error: login failed (backup page still shows the "
+                "login form / usernamefld); check "
+                "PFSENSE_USER/PFSENSE_PASSWORD",
+                file=sys.stderr,
+            )
+            if args.save_html_dir is not None:
+                save_html(
+                    args.save_html_dir / "pf-after-login.html",
+                    after_login.text,
+                )
+                save_html(
+                    args.save_html_dir / "pf-backup.html", backup_page.text
+                )
+            return 1
     except (requests.RequestException, RuntimeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

@@ -48,16 +48,27 @@ in the scoped sudoers drop-in `/etc/sudoers.d/90-pfsense-ha-lab`
 (documented here, installed once by hand as root):
 
 ```
-nkz ALL=(root) NOPASSWD: "/home/nkz/Projects/Projet SSR/pfsense-ha-lab/infra/kvm/root-bootstrap.sh"
+nkz ALL=(root) NOPASSWD: "/home/nkz/Projects/Projet SSR/pfsense-ha-lab/infra/kvm/root-bootstrap.sh" ""
 ```
+
+The trailing `""` is load-bearing: in sudoers it restricts the
+command to **zero arguments** (no-args constraint), exactly matching
+the installed `/etc/sudoers.d/90-pfsense-ha-lab` rule. Without it,
+sudoers would allow that path *with any arguments*; the script's own
+refusal of every argument (exit 2) is defence-in-depth on top of the
+sudoers restriction, not a substitute for it.
 
 Security tradeoff, stated plainly:
 
 - There is **no `NOPASSWD:ALL`** and no arbitrary-command passwordless
-  sudo. Only that one reviewed script path may run passwordlessly, and
-  the script itself **refuses every argument** (exit 2) and requires
-  EUID 0, so the passwordless route cannot be steered into other
-  behaviour. No graphical privilege-escalation helper is used anywhere.
+  sudo. Only that one reviewed script path, with no arguments, may
+  run passwordlessly, and the script itself **refuses every argument**
+  (exit 2) and requires EUID 0, so the passwordless route cannot be
+  steered into other behaviour. No graphical privilege-escalation
+  helper is used anywhere. The bootstrap also serialises itself with
+  `flock -n /run/lock/pfsense-ha-lab.lock` (as does a standalone
+  `host-bridges.sh --apply`; re-entry from the bootstrap is recognised
+  and does not re-lock), so concurrent runs cannot race apt/NetworkManager.
 - The tradeoff is real: anyone able to act as user `nkz` on this host
   can run that script as root without a password prompt. The mitigation
   is procedural — the script is reviewed like code (via PRs) before it
@@ -129,7 +140,14 @@ virsh -c qemu:///system domiflist fw1
 > is running.
 
 `host-bridges.sh --apply` (and therefore the bootstrap) already runs
-these checks and exits non-zero on any mismatch.
+these checks and exits non-zero on any mismatch. In `--apply` mode it
+polls up to ~15 s for NetworkManager to settle instead of checking
+immediately, and asserts the *persistent profile* properties
+(`bridge.stp`/`bridge.multicast-snooping` = no, macvlan
+parent/mode=`bridge`/`tap=no`, IPv4 addresses/methods, autoconnect =
+yes) in addition to the live device state — so a profile cannot pass
+on live state alone while being wrong after a reboot. Check (dry-run)
+mode remains non-mutating and does not run this verification.
 
 ## Reboot persistence expectation
 

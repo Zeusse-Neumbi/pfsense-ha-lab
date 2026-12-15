@@ -28,14 +28,27 @@ APPLY=0
 usage() {
   echo "Usage: $0 [--apply] [--src-dir DIR] [--img-dir DIR] [--disk-size SIZE]"
   echo "Check-only by default; --apply requires LAB_CONFIRM=YES and root."
+  echo "Options taking a value require it present and not starting with '--'."
+}
+
+require_value() {
+  # $1 = option name; value is $2 (may be unset under set -u, hence ${2:-}).
+  if [[ -z "${2:-}" || "${2:-}" == --* ]]; then
+    echo "error: $1 requires a value argument" >&2
+    usage >&2
+    exit 2
+  fi
 }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --apply) APPLY=1 ;;
-    --src-dir) SRC_DIR="$2"; shift ;;
-    --img-dir) IMG_DIR="$2"; shift ;;
-    --disk-size) DISK_SIZE="$2"; shift ;;
+    --src-dir) require_value "$1" "${2:-}"; SRC_DIR="$2"; shift ;;
+    --src-dir=*) require_value --src-dir "${1#--src-dir=}"; SRC_DIR="${1#--src-dir=}" ;;
+    --img-dir) require_value "$1" "${2:-}"; IMG_DIR="$2"; shift ;;
+    --img-dir=*) require_value --img-dir "${1#--img-dir=}"; IMG_DIR="${1#--img-dir=}" ;;
+    --disk-size) require_value "$1" "${2:-}"; DISK_SIZE="$2"; shift ;;
+    --disk-size=*) require_value --disk-size "${1#--disk-size=}"; DISK_SIZE="${1#--disk-size=}" ;;
     -h|--help) usage; exit 0 ;;
     *) echo "unknown argument: $1" >&2; usage >&2; exit 2 ;;
   esac
@@ -61,18 +74,51 @@ if [[ "$APPLY" == "1" && "$(id -u)" != "0" ]]; then
 fi
 if [[ "$APPLY" == "1" ]]; then
   command -v qemu-img >/dev/null || { echo "missing tool: qemu-img" >&2; exit 1; }
+  # The unattended ISO is required for install_fw.py; build it BEFORE
+  # staging (../build-unattended-iso.sh). Fail fast, before copying
+  # anything, rather than warning and exiting 0 with an unusable stage.
+  if [[ ! -f "$SRC_DIR/pfSense-CE-2.7.2-unattended.iso" ]]; then
+    echo "error: unattended ISO not found (build it first with ../build-unattended-iso.sh): $SRC_DIR/pfSense-CE-2.7.2-unattended.iso" >&2
+    exit 1
+  fi
 fi
+
+# True if $1 (a destination ISO path) is attached to a domain that is
+# not shut off (running/paused/crashed/...). Read-only virsh probes;
+# when virsh/the system URI is unreachable this simply reports false.
+iso_attached_to_running_domain() {
+  local dest="$1" dom state hits
+  command -v virsh >/dev/null 2>&1 || return 1
+  for dom in fw1 fw2; do
+    state="$(virsh -c qemu:///system domstate "$dom" 2>/dev/null || true)"
+    [[ -n "$state" && "$state" != "shut off" ]] || continue
+    hits="$(virsh -c qemu:///system domblklist "$dom" --details 2>/dev/null | awk -v d="$dest" '$NF == d { n++ } END { print n + 0 }')"
+    [[ "$hits" != "0" ]] && return 0
+  done
+  return 1
+}
 
 run mkdir -p "$IMG_DIR"
 
 # ISOs: copy the stock and unattended installers when present (the
-# unattended one is built by ../build-unattended-iso.sh). Skip missing
-# sources with a warning instead of failing the whole staging.
+# unattended one is built by ../build-unattended-iso.sh; --apply already
+# failed above if it is missing). A missing stock ISO is skipped with a
+# warning. Never truncate a destination ISO in place (`cp -f` would
+# corrupt it under a running guest): refuse when it is attached to a
+# non-shut-off domain, otherwise copy to a temp file in the same
+# directory and atomically rename it over the destination.
 for iso in pfSense-CE-2.7.2-RELEASE-amd64.iso pfSense-CE-2.7.2-unattended.iso; do
+  dest_iso="$IMG_DIR/$iso"
   if [[ -f "$SRC_DIR/$iso" ]]; then
-    run cp -f "$SRC_DIR/$iso" "$IMG_DIR/$iso"
-    run chown root:libvirt-qemu "$IMG_DIR/$iso"
-    run chmod 644 "$IMG_DIR/$iso"
+    if iso_attached_to_running_domain "$dest_iso"; then
+      echo "error: refusing to stage $iso: $dest_iso is attached to a running (non-shut-off) fw1/fw2 domain; shut the domain(s) off first" >&2
+      exit 1
+    fi
+    tmp_iso="$dest_iso.tmp.$$"
+    run cp -f "$SRC_DIR/$iso" "$tmp_iso"
+    run chown root:libvirt-qemu "$tmp_iso"
+    run chmod 644 "$tmp_iso"
+    run mv -f "$tmp_iso" "$dest_iso"
   else
     echo "warning: source ISO not found, skipping: $SRC_DIR/$iso" >&2
   fi

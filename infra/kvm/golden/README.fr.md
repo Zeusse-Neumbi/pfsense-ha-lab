@@ -33,20 +33,23 @@ de `config.xml` dans le dépôt Git.
   WAN 10.10.10.12/24, LAN 10.10.20.253/24, SYNC 172.16.20.2/30.
   L'ordre des NIC est identique sur les deux domaines : WAN
   (`br-cloud`), LAN (`br-lan`), SYNC (`br-sync`).
-- Python 3.10+ accessible via `python3`. Deux paquets tiers sont
+- Python 3.10+ exécuté via **`/usr/bin/python3`** (le shebang du script) :
+  sur cet hôte, un `python3` nu peut résoudre vers
+  `/opt/SageMath/bin/python3`, sans paramiko, alors que les paquets apt
+  sont visibles par `/usr/bin/python3`. Deux paquets tiers sont
   importés paresseusement, seulement là où ils servent : `requests`
   pour `export-configs` et `paramiko` pour la partie SSH de
   `verify` (installer par ex.
   `sudo apt install python3-requests python3-paramiko` ou
-  `python3 -m pip install --user requests paramiko`). Tout le reste
-  est la bibliothèque standard.
+  `/usr/bin/python3 -m pip install --user requests paramiko`). Tout le
+  reste est la bibliothèque standard.
 
 ## Variables d'environnement (aucun secret dans Git, aucun sur la ligne de commande)
 
 | Variable | Signification |
 |---|---|
 | `PFSENSE_USER` | Utilisateur GUI/SSH (défaut : `admin`) |
-| `PFSENSE_PASSWORD` | Mot de passe GUI/SSH. Requis pour `export-configs` ; `verify` n'exécute ses contrôles SSH que s'il est défini. Ne jamais le passer en argument CLI (historique shell / liste des processus), ne jamais le committer. Jusqu'à son changement, c'est le mot de passe par défaut de l'installateur. |
+| `PFSENSE_PASSWORD` | Mot de passe GUI/SSH. Requis pour `export-configs` ; `verify` n'exécute ses contrôles SSH que s'il est défini (sinon `[SKIP]` et code 2, sauf `--allow-skip-ssh`). Ne jamais le passer en argument CLI (historique shell / liste des processus), ne jamais le committer. Jusqu'à son changement, c'est le mot de passe par défaut de l'installateur. |
 | `PFSENSE_HA_ALLOW_BACKUP_IN_REPO=1` | Dérogation exceptionnelle autorisant `export-configs` à écrire dans un arbre de travail Git. Désactivée par défaut ; voir « Emplacement des sauvegardes » ci-dessous. |
 
 ```bash
@@ -58,10 +61,13 @@ export PFSENSE_PASSWORD='…'   # depuis votre coffre de secrets, pas depuis Git
 Depuis la racine du dépôt :
 
 ```bash
-python3 infra/kvm/golden/golden.py start            # vérifie les liens, démarre les VM, attend les GUI (~180 s)
-python3 infra/kvm/golden/golden.py verify           # contrôles stricts, résumé PASS/FAIL
-python3 infra/kvm/golden/golden.py export-configs   # sauvegardes privées config.xml + SHA-256
-python3 infra/kvm/golden/golden.py snapshot         # arrêt gracieux, snapshots dorés, VM laissées éteintes
+/usr/bin/python3 infra/kvm/golden/golden.py start            # vérifie les liens, démarre les VM, attend les GUI (~180 s)
+/usr/bin/python3 infra/kvm/golden/golden.py verify           # contrôles stricts, résumé PASS/FAIL/SKIP
+/usr/bin/python3 infra/kvm/golden/golden.py export-configs   # sauvegardes privées config.xml + SHA-256
+/usr/bin/python3 infra/kvm/golden/golden.py snapshot         # arrêt gracieux, snapshots dorés, VM laissées éteintes
+# TLS GUI : non vérifié (avertissement explicite) sauf --ca-file CA.pem
+# (avant ou après la sous-commande) ; clés SSH : RejectPolicy sauf
+# amorçage ssh-keyscan/OpenSSH ou `verify --auto-add-host-key`.
 ```
 
 ### `start`
@@ -71,30 +77,38 @@ Vérifie que `br-cloud`, `br-lan`, `br-sync`, `cloud-shim` et
 à #9 / `host-bridges.sh`), démarre `fw1`/`fw2` avec
 `virsh -c qemu:///system start` s'ils sont éteints (les VM déjà en
 marche sont laissées telles quelles), puis attend jusqu'à
-`--timeout` secondes (défaut 180) que `https://10.10.20.252/` et
-`https://10.10.20.253/` répondent HTTP 200 (TLS non vérifié — les
-GUI du lab utilisent des certificats auto-signés). C'est la seule
-sous-commande qui change l'état d'alimentation des VM, hors l'arrêt
-dans `snapshot`.
+`--timeout` secondes (défaut 180, doit être positif) que
+`https://10.10.20.252/` et `https://10.10.20.253/` répondent HTTP 200.
+Le TLS est **non vérifié par défaut, avec un avertissement explicite**
+(les GUI du lab utilisent des certificats auto-signés) ; passer
+`--ca-file <bundle>` pour vérifier. C'est la seule sous-commande qui
+change l'état d'alimentation des VM, hors l'arrêt dans `snapshot`.
 
 ### `verify`
 
 Lecture seule. Affiche une ligne `[PASS]`/`[FAIL]`/`[SKIP]` par
-contrôle et un résumé final ; code de sortie non nul dès qu'un
-contrôle échoue :
+contrôle et un résumé final ; code de sortie 1 dès qu'un contrôle
+échoue, et **2 si les contrôles SSH sont sautés sans
+`--allow-skip-ssh`** :
 
 - les deux domaines sont `running` (`virsh domstate`) ;
 - les sources NIC de `virsh domiflist` sont exactement
   `br-cloud`, `br-lan`, `br-sync` dans cet ordre (WAN/LAN/SYNC) ;
 - les deux GUI répondent HTTP 200 ;
 - `ping` atteint 10.10.20.252 et 10.10.20.253 ;
-- si `PFSENSE_PASSWORD` est défini : SSH (paramiko, clé hôte TOFU
-  dans ce réseau de lab de confiance) vers les deux nœuds, avec
-  vérification de `vtnet0` = 10.10.10.11/.12, `vtnet1` =
+- si `PFSENSE_PASSWORD` est défini : SSH (paramiko) vers les deux
+  nœuds, avec vérification de `vtnet0` = 10.10.10.11/.12, `vtnet1` =
   10.10.20.252/.253, `vtnet2` = 172.16.20.1/.2 et du hostname
-  `fw1`/`fw2` (un FQDN de type `fw1.lab.local` est accepté). Sans
-  mot de passe, ces deux contrôles sont `[SKIP]` et le résultat est
-  *partiel*.
+  `fw1`/`fw2` (un FQDN de type `fw1.lab.local` est accepté). Les clés
+  hôte sont vérifiées contre `~/.ssh/known_hosts` par défaut
+  (**RejectPolicy**) — les amorcer d'abord avec
+  `ssh-keyscan -H 10.10.20.252 >> ~/.ssh/known_hosts` (et `.253`) ou une
+  connexion OpenSSH, ou passer le flag TOFU explicite
+  `verify --auto-add-host-key` au premier contact. Sans mot de passe,
+  ces deux contrôles sont `[SKIP]`, le résumé est `verify: SKIP ...`
+  et le code de sortie est **2**, sauf `--allow-skip-ssh` qui accepte
+  le résultat partiel (`verify: PASS (partial: SSH skipped,
+  --allow-skip-ssh)`, code 0).
 
 ### `export-configs`
 
@@ -108,9 +122,14 @@ sur FW2 ne laisse donc aucune sauvegarde à moitié.
 
 Emplacement des sauvegardes et politique de secrets :
 
-- Par défaut : `~/.local/share/pfsense-ha-lab/backups/<horodatage UTC>/`
-  (ex. `20261215T123456Z/`), créé en mode `0700` ; chaque fichier
-  est `0600`. `--backup-dir PATH` remplace le répertoire.
+- Par défaut : `$XDG_DATA_HOME/pfsense-ha-lab/backups/<horodatage UTC>/`
+  (c.-à-d. `~/.local/share/pfsense-ha-lab/backups/...` si
+  `XDG_DATA_HOME` est absent ; ex. `20261215T123456Z/`), créé en mode
+  `0700` ; chaque fichier est écrit atomiquement (temporaire dans le
+  même répertoire + renommage) en mode `0600`. Ce sont des `config.xml`
+  **en clair**, protégés par ces modes, non chiffrés.
+  `--backup-dir PATH` remplace le répertoire. Le TLS GUI est non
+  vérifié sauf `--ca-file` (avertissement explicite).
 - L'écriture dans un arbre de travail Git est **refusée par
   défaut** (contrôle avant toute connexion), même avec
   `--backup-dir` ; définir `PFSENSE_HA_ALLOW_BACKUP_IN_REPO=1`
@@ -153,15 +172,23 @@ Retour à un point de contrôle doré :
 
 ```bash
 virsh -c qemu:///system snapshot-list fw1
-virsh -c qemu:///system snapshot-revert fw1 fw-clean   # et la même chose sur fw2
-python3 infra/kvm/golden/golden.py start
+virsh -c qemu:///system shutdown fw1    # éteindre les DEUX d'abord, attendre 'shut off'
+virsh -c qemu:///system shutdown fw2
+virsh -c qemu:///system snapshot-revert fw1 fw-clean   # point de paire : les DEUX nœuds
+virsh -c qemu:///system snapshot-revert fw2 fw-clean
+/usr/bin/python3 infra/kvm/golden/golden.py start
 ```
 
 ### `status`
 
-Résumé informatif, lecture seule : liens hôte, état des domaines,
-ponts NIC, noms de snapshots, joignabilité des GUI. Contrairement à
-`verify`, il n'échoue pas sur des VM éteintes.
+Résumé lecture seule : liens hôte, état des domaines, ponts NIC, noms
+de snapshots, joignabilité des GUI. Il reste en lecture seule mais
+n'est plus silencieusement vert : liens hôte manquants, domaines non
+définis, erreurs NIC/snapshots, ou une VM **en marche** dont la GUI est
+injoignable sont signalés `status: PARTIAL (...)` avec **code 1**. La
+GUI injoignable d'une VM éteinte est l'état final doré attendu et est
+signalée comme telle (pas un problème), donc `status` après
+`snapshot` sort toujours en 0. Utiliser `verify` pour la porte stricte.
 
 ## Sorties attendues pour le journal de bord
 
@@ -181,6 +208,12 @@ export-configs: OK, backup directory ~/.local/share/pfsense-ha-lab/backups/20261
   fw1-clean, fw-clean   (snapshot-list fw1)
   fw2-clean, fw-clean   (snapshot-list fw2)
 ```
+
+Sans `PFSENSE_PASSWORD`, `verify` affiche plutôt
+`verify: 8 PASS, 0 FAIL, 2 SKIP (10 checks)` suivi de
+`verify: SKIP (...)` et **sort avec le code 2** ; ajouter
+`verify --allow-skip-ssh` pour accepter ce résultat partiel comme
+`verify: PASS (partial: SSH skipped, --allow-skip-ssh)` (code 0).
 
 ## Ce qui est et n'est pas automatisé
 
@@ -202,7 +235,8 @@ HA (CARP, pfsync, synchronisation XMLRPC) — jalons ultérieurs.
 | `start` : « required host bridges/shims are missing » | Réseau hôte persistant (#9) pas encore appliqué ; voir Prérequis. |
 | Délai dépassé en attente des GUI dans `start` | Invité encore en démarrage (réessayer), segment LAN coupé (`lan-shim`/`br-lan`, routes hôte), ou erreur sur la console invité (`virsh -c qemu:///system console fw1`). |
 | `verify` FAIL sur les ponts NIC | L'ordre/sources NIC du domaine a dérivé des `domain-fw*.xml` ; corriger la définition du domaine — l'ordre est contractuel pour la synchronisation XMLRPC ultérieure. |
-| Contrôles SSH `[SKIP]` | `PFSENSE_PASSWORD` non défini dans ce shell ; l'exporter pour les activer. |
-| Échec d'authentification SSH | Mauvais `PFSENSE_USER`/`PFSENSE_PASSWORD`, ou SSH non activé dans la configuration de base de l'invité. |
-| `paramiko`/`requests` absent | Installer selon les Prérequis ; `start`/`status` (et `verify` sans mot de passe) fonctionnent sans eux. |
+| Contrôles SSH `[SKIP]`, code 2 | `PFSENSE_PASSWORD` non défini dans ce shell ; l'exporter pour les activer, ou passer `verify --allow-skip-ssh` pour accepter le résultat partiel. |
+| Échec d'authentification SSH / rejet de clé | Mauvais `PFSENSE_USER`/`PFSENSE_PASSWORD`, SSH non activé dans la config de base, ou (RejectPolicy) clé du nœud absente de `~/.ssh/known_hosts` — l'amorcer avec `ssh-keyscan` ou passer `verify --auto-add-host-key` une fois. |
+| `paramiko`/`requests` absent | Installer selon les Prérequis et lancer avec `/usr/bin/python3` ; `start`/`status` fonctionnent sans eux. |
+| `status: PARTIAL`, code 1 | Lien(s) hôte manquant(s), domaine non défini, ou VM en marche dont la GUI est injoignable (voir `status`) ; la GUI d'une VM éteinte est attendue injoignable. |
 | « refusing to write … inside a git working tree » | Le répertoire de sauvegarde est dans le dépôt ; utiliser l'emplacement par défaut ou un chemin hors dépôt (voir la dérogation ci-dessus). |

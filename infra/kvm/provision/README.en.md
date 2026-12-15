@@ -33,42 +33,66 @@ existing disk (the original setup3 wiped fw1's disk unconditionally).
 
 | Script | Purpose | Needs |
 |---|---|---|
-| `stage-images.sh` | Copy the release/unattended ISOs from `infra/kvm/images/` into `/var/lib/libvirt/images/`, create the 12G `pfsense-ha-fw1/fw2.qcow2` disks if missing (never overwriting), fix `root:libvirt-qemu` ownership/modes. Check-only by default; `--apply` requires `LAB_CONFIRM=YES` and root. Consolidates `root-setup1/2/3.sh`. | `qemu-img` |
-| `install_fw.py` | Unattended install driver: optionally destroy (with `--force`)/undefine/redefine a domain from `../domain-<node>.xml`, start it, attach to the serial console with pexpect, answer the `Console type` prompt (`xterm`), and capture the log while polling `virsh domblkinfo fwX vda` allocation until `--install-timeout`. `--reuse-domain` only starts/captures an already-defined domain. | `pexpect`, `virsh` on `qemu:///system` (via `sg libvirt` by default; `--without-sg` to run virsh directly), unattended ISO staged (see `../build-unattended-iso.sh`) |
+| `stage-images.sh` | Copy the release/unattended ISOs from `infra/kvm/images/` into `/var/lib/libvirt/images/`, create the 12G `pfsense-ha-fw1/fw2.qcow2` disks if missing (never overwriting), fix `root:libvirt-qemu` ownership/modes. Check-only by default; `--apply` requires `LAB_CONFIRM=YES` and root **and fails if the unattended ISO is missing** (build it first — see flow below). Destination ISOs are never truncated in place: staging refuses an ISO attached to a running/non-shut-off domain, otherwise it copies to a temp file in the same directory and atomically renames. Consolidates `root-setup1/2/3.sh`. | `qemu-img` |
+| `install_fw.py` | Unattended install driver: optionally destroy (with `--force`, any non-`shut off` state)/undefine/redefine a domain from `../domain-<node>.xml`, start it, attach to the serial console with pexpect, answer the `Console type` prompt (`xterm`), and capture the log while polling `virsh domblkinfo fwX vda` allocation until `--install-timeout`. Returns 0 **only** if the prompt was seen, allocation grew past `--allocation-threshold`, and reboot/install progress was observed; prompt timeout, EOF/no growth, or timeout without reboot evidence return non-zero. Every virsh call has a timeout and destroy/undefine exit codes are checked. `--reuse-domain` only starts/captures an already-defined domain. | `pexpect`, `virsh` on `qemu:///system` (via `sg libvirt` by default; `--without-sg` to run virsh directly), unattended ISO staged (see `../build-unattended-iso.sh`) |
 | `make_base_config.py` | Generate per-node base configs from an exported FW1 `config.xml` (run `pfdownload.py` first): hostname `fw1`/`fw2`, domain `lab.local`, WAN `10.10.10.11`/`.12` /24 via gateway `10.10.10.1` (blockpriv/blockbogons/dhcphostname removed), LAN `10.10.20.252`/`.253` /24, OPT1=SYNC `172.16.20.1`/`.2` /30 enabled, DNS `1.1.1.1`/`8.8.8.8`, default gateway `WAN_GW`, SSH enabled. | — |
-| `pfexport.py` | Diagnostic probe (the recovered exploration script): log in to a GUI and list the `diag_backup.php` form field names/status. Use it to debug the field names `pfdownload.py`/`pfrestore.py` depend on. Does not print CSRF tokens; HTML dumps only with `--save-html-dir`. | `requests` |
-| `pfdownload.py` | Download `config.xml` from a node's GUI (`diag_backup.php` → “Download configuration as XML”) and save it outside the repo, mode `0600`, printing its SHA-256. | `requests` |
-| `pfrestore.py` | Restore a config on a node through the GUI multipart upload (`conffile`), then report the reboot/success/error keywords from the response. Reboot the node afterwards (`virsh -c qemu:///system reboot fwX`) when the GUI asks. | `requests` |
+| `pfexport.py` | Diagnostic probe (the recovered exploration script): log in to a GUI and list the `diag_backup.php` form field names/status. Fails (non-zero) if the login POST errors or the backup page still shows the login form (`usernamefld`). Does not print CSRF tokens; HTML dumps only with `--save-html-dir`. | `requests` |
+| `pfdownload.py` | Download `config.xml` from a node's GUI (`diag_backup.php` → “Download configuration as XML”) and save it outside the repo, mode `0600` from creation, printing its SHA-256. | `requests` |
+| `pfrestore.py` | Restore a config on a node through the GUI multipart upload (`conffile`). HTTP < 400 alone is **not** success (pfSense error pages return 200): the response must contain explicit success and no error wording, or — when ambiguous (default `--verify-download`) — a re-downloaded config must canonically match the restored file; ambiguous/timeout outcomes return non-zero (`--no-verify-download` disables the fallback and then ambiguous always fails). The config argument must be **outside the repo** (enforced). Reboot the node afterwards (`virsh -c qemu:///system reboot fwX`) when the GUI asks. | `requests` |
 | `pfssh.py` | Run one command on a node over SSH and exit with the remote status. Default command timeout 600 s (raised in-session for slow `pkg` runs); host keys are verified against `~/.ssh/known_hosts` unless `--auto-add-host-key` (lab TOFU) is passed. | `paramiko` |
 
 ## Typical flow (Dec 15, reconstructed)
 
+Run every Python helper with **`/usr/bin/python3`** (its shebang):
+on this host a bare `python3` may resolve to
+`/opt/SageMath/bin/python3`, which lacks the apt-installed
+`requests`/`paramiko`/`pexpect` that `/usr/bin/python3` sees
+(`sudo apt install python3-requests python3-paramiko python3-pexpect`).
+
 ```bash
-# 0. Host side (root): stage media/disks — check mode first
+# 0. Build the unattended ISO BEFORE staging (stage-images.sh --apply
+#    fails, non-zero, if it is missing), then stage media/disks as root
+#    (check mode first). Shut fw1/fw2 off first if an ISO is attached.
+infra/kvm/build-unattended-iso.sh          # writes infra/kvm/images/*unattended.iso
 infra/kvm/provision/stage-images.sh
 LAB_CONFIRM=YES sudo infra/kvm/provision/stage-images.sh --apply
-infra/kvm/build-unattended-iso.sh          # if the unattended ISO is stale
 
-# 1. Install both nodes from the unattended ISO (serial console)
-python3 infra/kvm/provision/install_fw.py fw1 --force
-python3 infra/kvm/provision/install_fw.py fw2 --force
+# 1. Install both nodes from the unattended ISO (serial console).
+#    Exit 0 means: prompt seen + allocation growth + reboot evidence.
+/usr/bin/python3 infra/kvm/provision/install_fw.py fw1 --force
+/usr/bin/python3 infra/kvm/provision/install_fw.py fw2 --force
 
 # 2. After first boot, export FW1's fresh config and derive base configs
 export PFSENSE_PASSWORD='...'              # never commit this; see below
-python3 infra/kvm/provision/pfdownload.py https://10.10.20.252
-python3 infra/kvm/provision/make_base_config.py \
+/usr/bin/python3 infra/kvm/provision/pfdownload.py https://10.10.20.252
+/usr/bin/python3 infra/kvm/provision/make_base_config.py \
     ~/.local/share/pfsense-ha-lab/configs/10.10.20.252-config.xml
 
-# 3. Restore each base config on its node, then reboot it
-python3 infra/kvm/provision/pfrestore.py https://10.10.20.252 \
+# 3. Restore each base config on its node, then reboot it.
+#    Success requires explicit success/no-error wording or a matching
+#    verification download (see pfrestore.py table row above).
+/usr/bin/python3 infra/kvm/provision/pfrestore.py https://10.10.20.252 \
     ~/.local/share/pfsense-ha-lab/configs/fw1-base.xml
-python3 infra/kvm/provision/pfrestore.py https://10.10.20.253 \
+/usr/bin/python3 infra/kvm/provision/pfrestore.py https://10.10.20.253 \
     ~/.local/share/pfsense-ha-lab/configs/fw2-base.xml
 sg libvirt -c "virsh -c qemu:///system reboot fw1"   # and fw2, if asked
 
-# 4. Verify over SSH, e.g. SYNC reachability (172.16.20.1 <-> .2)
-python3 infra/kvm/provision/pfssh.py 10.10.20.252 "ping -c2 -W2 172.16.20.2"
+# 4. First SSH contact: seed known_hosts (pfssh verifies by default,
+#    RejectPolicy), or use the explicit TOFU flag once:
+ssh-keyscan -H 10.10.20.252 >> ~/.ssh/known_hosts
+ssh-keyscan -H 10.10.20.253 >> ~/.ssh/known_hosts
+#    ...or, for that very first lab contact only:
+/usr/bin/python3 infra/kvm/provision/pfssh.py --auto-add-host-key 10.10.20.252 "ping -c2 -W2 172.16.20.2"
+
+# 5. Verify over SSH, e.g. SYNC reachability (172.16.20.1 <-> .2)
+/usr/bin/python3 infra/kvm/provision/pfssh.py 10.10.20.252 "ping -c2 -W2 172.16.20.2"
 ```
+
+First-connect note: `pfssh.py` (and `golden.py verify`) use
+RejectPolicy by default, so a freshly installed node whose key is not
+yet in `~/.ssh/known_hosts` fails loudly. Seed the key with
+`ssh-keyscan` (above), log in once with OpenSSH, or pass the explicit
+`--auto-add-host-key` flag for that first contact — never silently.
 
 ## Secrets policy (do not weaken)
 
@@ -83,8 +107,13 @@ python3 infra/kvm/provision/pfssh.py 10.10.20.252 "ping -c2 -W2 172.16.20.2"
   `make_base_config.py` write under
   `~/.local/share/pfsense-ha-lab/configs/` by default (honouring
   `XDG_DATA_HOME`), mode `0600`, and refuse output paths inside the
-  repository. `pfrestore.py` likewise expects its input kept outside
-  the repo. Only SHA-256 hashes of configs belong in run metadata.
+  repository. `pfrestore.py` likewise **refuses** a config argument
+  inside the repo (and `--response-html` inside the repo). Secret
+  files are created mode `0600` from the start (`os.open` +
+  `fchmod` before writing, parents `0700`) — no permissive window.
+  The files are plaintext locally protected by those modes (they are
+  not encrypted). Only SHA-256 hashes of configs belong in run
+  metadata.
 - **TLS:** the pfSense GUIs use self-signed certificates. The scripts
   disable verification by default (with a loud warning) for the lab;
   pass `--ca-file <bundle>` to verify instead.

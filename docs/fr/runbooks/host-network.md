@@ -55,17 +55,29 @@ seule entrée du drop-in sudoers restreint
 root, relu via le processus de revue du dépôt) :
 
 ```
-nkz ALL=(root) NOPASSWD: "/home/nkz/Projects/Projet SSR/pfsense-ha-lab/infra/kvm/root-bootstrap.sh"
+nkz ALL=(root) NOPASSWD: "/home/nkz/Projects/Projet SSR/pfsense-ha-lab/infra/kvm/root-bootstrap.sh" ""
 ```
+
+Le `""` final est essentiel : dans sudoers, il restreint la commande à
+**zéro argument** (contrainte sans argument), exactement comme la règle
+installée dans `/etc/sudoers.d/90-pfsense-ha-lab`. Sans lui, sudoers
+autoriserait ce chemin *avec n’importe quels arguments* ; le refus par
+le script de tout argument (exit 2) est une défense en profondeur en
+plus de la restriction sudoers, pas un substitut.
 
 Compromis de sécurité, dit clairement :
 
 - Il n’y a **aucun `NOPASSWD:ALL`** ni de sudo sans mot de passe pour
-  une commande arbitraire. Seul ce chemin de script relu peut s’exécuter
-  sans mot de passe, et le script lui-même **refuse tout argument**
-  (exit 2) et exige EUID 0 : la voie sans mot de passe ne peut donc pas
-  être détournée vers un autre comportement. Aucun outil graphique
-  d’élévation de privilèges n’est utilisé nulle part.
+  une commande arbitraire. Seul ce chemin de script relu, sans
+  argument, peut s’exécuter sans mot de passe, et le script lui-même
+  **refuse tout argument** (exit 2) et exige EUID 0 : la voie sans mot
+  de passe ne peut donc pas être détournée vers un autre comportement.
+  Aucun outil graphique d’élévation de privilèges n’est utilisé nulle
+  part. Le bootstrap se sérialise aussi avec
+  `flock -n /run/lock/pfsense-ha-lab.lock` (comme un
+  `host-bridges.sh --apply` autonome ; la réentrée depuis le bootstrap
+  est reconnue et ne re-verrouille pas), pour éviter les courses
+  apt/NetworkManager entre exécutions concurrentes.
 - Le compromis est réel : quiconque peut agir en tant qu’utilisateur
   `nkz` sur cet hôte peut exécuter ce script en root sans demande de
   mot de passe. La parade est procédurale — le script est relu comme du
@@ -138,7 +150,15 @@ virsh -c qemu:///system domiflist fw1
 > adresses des *périphériques* avec `ip -br addr` quand une VM tourne.
 
 `host-bridges.sh --apply` (et donc le bootstrap) exécute déjà ces
-vérifications et sort en erreur au premier écart.
+vérifications et sort en erreur au premier écart. En mode `--apply`,
+il sonde jusqu’à ~15 s la stabilisation de NetworkManager au lieu de
+vérifier immédiatement, et contrôle les propriétés *persistantes des
+profils* (`bridge.stp`/`bridge.multicast-snooping` = no, macvlan
+parent/mode=`bridge`/`tap=no`, adresses/méthodes IPv4, autoconnect =
+yes) en plus de l’état réel des périphériques — un profil ne peut donc
+pas passer sur le seul état réel tout en étant faux après redémarrage.
+Le mode vérification (simulation) reste sans mutation et n’exécute pas
+cette vérification.
 
 ## Persistance au redémarrage
 

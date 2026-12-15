@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3
 """Run one command on a pfSense node over SSH (paramiko).
 
 Reconstructed from the Dec 15 helper that lived in /tmp and was lost on
@@ -16,9 +16,15 @@ the old behaviour, now explicit.
 
 Examples:
     export PFSENSE_PASSWORD='...'
-    python3 pfssh.py 10.10.20.252 "ifconfig | grep -E '^[a-z]+[0-9]:|inet '"
-    python3 pfssh.py 10.10.20.252 ping -c2 -W2 172.16.20.2
-    python3 pfssh.py --auto-add-host-key 10.10.20.253 "ping -c2 -W2 172.16.20.1"
+    /usr/bin/python3 pfssh.py 10.10.20.252 "ifconfig | grep -E '^[a-z]+[0-9]:|inet '"
+    /usr/bin/python3 pfssh.py 10.10.20.252 ping -c2 -W2 172.16.20.2
+    /usr/bin/python3 pfssh.py --auto-add-host-key 10.10.20.253 "ping -c2 -W2 172.16.20.1"
+
+First connect (host key not in ~/.ssh/known_hosts yet): either seed it
+with ``ssh-keyscan -H 10.10.20.252 >> ~/.ssh/known_hosts`` (and .253),
+log in once with OpenSSH, or pass the explicit ``--auto-add-host-key``
+TOFU flag for that first lab contact. Without one of those the default
+RejectPolicy fails loudly instead of silently trusting a new key.
 
 Note: ``pkg install -y pfSense-pkg-sudo`` was attempted through this
 helper in the original session. It needs working DNS/Internet via the
@@ -26,10 +32,52 @@ WAN path, which is still unresolved (#13, sudo package #14) — see
 README.en.md in this directory.
 """
 
+from __future__ import annotations
+
 import argparse
 import getpass
 import os
 import sys
+import threading
+
+
+def positive_int(value: str) -> int:
+    """argparse type: an integer strictly greater than zero."""
+    try:
+        number = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"invalid integer value: {value}") from None
+    if number <= 0:
+        raise argparse.ArgumentTypeError(f"value must be positive: {value}")
+    return number
+
+
+def read_channels(stdout, stderr) -> tuple[bytes, bytes]:
+    """Drain stdout and stderr concurrently, then allow exit-status read.
+
+    Reading stdout to EOF before touching stderr deadlocks when the
+    remote command fills the stderr pipe buffer (and vice versa).
+    """
+    chunks: dict[str, bytes] = {}
+    errors: dict[str, BaseException] = {}
+
+    def drain(name: str, stream) -> None:
+        try:
+            chunks[name] = stream.read()
+        except BaseException as exc:  # noqa: BLE001 - re-raised in caller
+            errors[name] = exc
+
+    threads = [
+        threading.Thread(target=drain, args=("stdout", stdout)),
+        threading.Thread(target=drain, args=("stderr", stderr)),
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    if errors:
+        raise next(iter(errors.values()))
+    return chunks.get("stdout", b""), chunks.get("stderr", b"")
 
 
 def resolve_password(parser: argparse.ArgumentParser) -> str:
@@ -89,19 +137,19 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--port",
-        type=int,
+        type=positive_int,
         default=22,
         help="SSH port (default: %(default)s)",
     )
     parser.add_argument(
         "--timeout",
-        type=int,
+        type=positive_int,
         default=15,
         help="connection timeout in seconds (default: %(default)s)",
     )
     parser.add_argument(
         "--command-timeout",
-        type=int,
+        type=positive_int,
         default=600,
         help=(
             "remote command timeout in seconds (default: %(default)s; "
@@ -158,8 +206,9 @@ def main(argv: list[str] | None = None) -> int:
         _stdin, stdout, stderr = client.exec_command(
             command, timeout=args.command_timeout
         )
-        out_text = stdout.read().decode(errors="replace")
-        err_text = stderr.read().decode(errors="replace")
+        out_bytes, err_bytes = read_channels(stdout, stderr)
+        out_text = out_bytes.decode(errors="replace")
+        err_text = err_bytes.decode(errors="replace")
         status = stdout.channel.recv_exit_status()
     except Exception as exc:
         print(f"SSH COMMAND FAIL {args.host}: {exc}", file=sys.stderr)

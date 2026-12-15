@@ -36,42 +36,68 @@ condition).
 
 | Script | Rôle | Dépendances |
 |---|---|---|
-| `stage-images.sh` | Copie les ISO stock/unattended depuis `infra/kvm/images/` vers `/var/lib/libvirt/images/`, crée les disques 12G `pfsense-ha-fw1/fw2.qcow2` s’ils manquent (sans jamais écraser), corrige la propriété `root:libvirt-qemu` et les modes. Vérification seule par défaut ; `--apply` exige `LAB_CONFIRM=YES` et root. Consolide `root-setup1/2/3.sh`. | `qemu-img` |
-| `install_fw.py` | Pilote d’installation unattended : détruit/annule/redéfinit éventuellement un domaine depuis `../domain-<node>.xml` (avec `--force`), le démarre, s’attache à la console série via pexpect, répond au prompt `Console type` (`xterm`), et capture le journal tout en sondant l’allocation `virsh domblkinfo fwX vda` jusqu’à `--install-timeout`. `--reuse-domain` ne fait que démarrer/capturer un domaine déjà défini. | `pexpect`, `virsh` sur `qemu:///system` (via `sg libvirt` par défaut ; `--without-sg` pour virsh direct), ISO unattended préparée (voir `../build-unattended-iso.sh`) |
+| `stage-images.sh` | Copie les ISO stock/unattended depuis `infra/kvm/images/` vers `/var/lib/libvirt/images/`, crée les disques 12G `pfsense-ha-fw1/fw2.qcow2` s’ils manquent (sans jamais écraser), corrige la propriété `root:libvirt-qemu` et les modes. Vérification seule par défaut ; `--apply` exige `LAB_CONFIRM=YES` et root **et échoue si l’ISO unattended manque** (la construire d’abord — voir le flux ci-dessous). Une ISO de destination n’est jamais tronquée sur place : refus si elle est attachée à un domaine en marche/non éteint, sinon copie vers un fichier temporaire dans le même répertoire puis renommage atomique. Consolide `root-setup1/2/3.sh`. | `qemu-img` |
+| `install_fw.py` | Pilote d’installation unattended : détruit/annule/redéfinit éventuellement un domaine depuis `../domain-<node>.xml` (avec `--force`, tout état sauf `shut off`), le démarre, s’attache à la console série via pexpect, répond au prompt `Console type` (`xterm`), et capture le journal tout en sondant l’allocation `virsh domblkinfo fwX vda` jusqu’à `--install-timeout`. Retourne 0 **seulement** si le prompt a été vu, si l’allocation a crû au-delà de `--allocation-threshold` et si un redémarrage/progrès a été observé ; timeout de prompt, EOF/sans croissance, ou timeout sans preuve de redémarrage donnent un code non nul. Chaque appel virsh a un timeout et les codes de destroy/undefine sont vérifiés. `--reuse-domain` ne fait que démarrer/capturer un domaine déjà défini. | `pexpect`, `virsh` sur `qemu:///system` (via `sg libvirt` par défaut ; `--without-sg` pour virsh direct), ISO unattended préparée (voir `../build-unattended-iso.sh`) |
 | `make_base_config.py` | Génère les configs de base par nœud depuis un `config.xml` FW1 exporté (lancer d’abord `pfdownload.py`) : hostname `fw1`/`fw2`, domaine `lab.local`, WAN `10.10.10.11`/`.12` /24 via la passerelle `10.10.10.1` (blockpriv/blockbogons/dhcphostname retirés), LAN `10.10.20.252`/`.253` /24, OPT1=SYNC `172.16.20.1`/`.2` /30 activée, DNS `1.1.1.1`/`8.8.8.8`, passerelle par défaut `WAN_GW`, SSH activé. | — |
-| `pfexport.py` | Sonde de diagnostic (le script d’exploration retrouvé) : se connecte à une GUI et liste les noms de champs/statuts du formulaire `diag_backup.php`. Sert à déboguer les noms de champs dont dépendent `pfdownload.py`/`pfrestore.py`. N’affiche pas les jetons CSRF ; dumps HTML seulement avec `--save-html-dir`. | `requests` |
-| `pfdownload.py` | Télécharge le `config.xml` depuis la GUI d’un nœud (`diag_backup.php` → « Download configuration as XML »), l’enregistre hors du dépôt en mode `0600`, et affiche son SHA-256. | `requests` |
-| `pfrestore.py` | Restaure une config sur un nœud via l’envoi multipart GUI (`conffile`), puis rapporte les mots-clés reboot/success/error de la réponse. Redémarrer ensuite le nœud (`virsh -c qemu:///system reboot fwX`) si la GUI le demande. | `requests` |
+| `pfexport.py` | Sonde de diagnostic (le script d’exploration retrouvé) : se connecte à une GUI et liste les noms de champs/statuts du formulaire `diag_backup.php`. Échoue (code non nul) si le POST de login échoue ou si la page de backup montre encore le formulaire de login (`usernamefld`). Sert à déboguer les noms de champs dont dépendent `pfdownload.py`/`pfrestore.py`. N’affiche pas les jetons CSRF ; dumps HTML seulement avec `--save-html-dir`. | `requests` |
+| `pfdownload.py` | Télécharge le `config.xml` depuis la GUI d’un nœud (`diag_backup.php` → « Download configuration as XML »), l’enregistre hors du dépôt en mode `0600` dès la création, et affiche son SHA-256. | `requests` |
+| `pfrestore.py` | Restaure une config sur un nœud via l’envoi multipart GUI (`conffile`). Un HTTP < 400 seul ne suffit **pas** (les pages d’erreur pfSense renvoient 200) : la réponse doit contenir un succès explicite sans formulation d’erreur, ou — si ambigu (défaut `--verify-download`) — un config re-téléchargé doit correspondre canoniquement au fichier restauré ; les cas ambigu/timeout retournent un code non nul (`--no-verify-download` désactive le repli, et alors l’ambigu échoue toujours). L’argument config doit être **hors du dépôt** (contrôlé). Redémarrer ensuite le nœud (`virsh -c qemu:///system reboot fwX`) si la GUI le demande. | `requests` |
 | `pfssh.py` | Exécute une commande sur un nœud via SSH et sort avec le statut distant. Délai commande par défaut 600 s (relevé en session pour les `pkg` lents) ; les clés hôte sont vérifiées contre `~/.ssh/known_hosts` sauf si `--auto-add-host-key` (TOFU labo) est passé. | `paramiko` |
 
 ## Flux type (15 déc., reconstruit)
 
+Exécuter chaque helper Python avec **`/usr/bin/python3`** (son shebang) :
+sur cet hôte, un `python3` nu peut résoudre vers
+`/opt/SageMath/bin/python3`, sans les `requests`/`paramiko`/`pexpect`
+apt installés que voit `/usr/bin/python3`
+(`sudo apt install python3-requests python3-paramiko python3-pexpect`).
+
 ```bash
-# 0. Côté hôte (root) : préparer médias/disques — d’abord en vérification
+# 0. Construire l’ISO unattended AVANT la préparation (stage-images.sh
+#    --apply échoue, code non nul, si elle manque), puis préparer
+#    médias/disques en root (d’abord en vérification). Éteindre fw1/fw2
+#    d’abord si une ISO est attachée.
+infra/kvm/build-unattended-iso.sh          # écrit infra/kvm/images/*unattended.iso
 infra/kvm/provision/stage-images.sh
 LAB_CONFIRM=YES sudo infra/kvm/provision/stage-images.sh --apply
-infra/kvm/build-unattended-iso.sh          # si l’ISO unattended est périmée
 
-# 1. Installer les deux nœuds depuis l’ISO unattended (console série)
-python3 infra/kvm/provision/install_fw.py fw1 --force
-python3 infra/kvm/provision/install_fw.py fw2 --force
+# 1. Installer les deux nœuds depuis l’ISO unattended (console série).
+#    Code 0 signifie : prompt vu + croissance d’allocation + preuve de redémarrage.
+/usr/bin/python3 infra/kvm/provision/install_fw.py fw1 --force
+/usr/bin/python3 infra/kvm/provision/install_fw.py fw2 --force
 
 # 2. Après le premier démarrage, exporter la config fraîche de FW1 et dériver les configs de base
 export PFSENSE_PASSWORD='...'              # ne jamais le committer ; voir ci-dessous
-python3 infra/kvm/provision/pfdownload.py https://10.10.20.252
-python3 infra/kvm/provision/make_base_config.py \
+/usr/bin/python3 infra/kvm/provision/pfdownload.py https://10.10.20.252
+/usr/bin/python3 infra/kvm/provision/make_base_config.py \
     ~/.local/share/pfsense-ha-lab/configs/10.10.20.252-config.xml
 
-# 3. Restaurer chaque config de base sur son nœud, puis le redémarrer
-python3 infra/kvm/provision/pfrestore.py https://10.10.20.252 \
+# 3. Restaurer chaque config de base sur son nœud, puis le redémarrer.
+#    Le succès exige une formulation explicite succès/sans-erreur ou un
+#    téléchargement de vérification concordant (voir la ligne pfrestore.py ci-dessus).
+/usr/bin/python3 infra/kvm/provision/pfrestore.py https://10.10.20.252 \
     ~/.local/share/pfsense-ha-lab/configs/fw1-base.xml
-python3 infra/kvm/provision/pfrestore.py https://10.10.20.253 \
+/usr/bin/python3 infra/kvm/provision/pfrestore.py https://10.10.20.253 \
     ~/.local/share/pfsense-ha-lab/configs/fw2-base.xml
 sg libvirt -c "virsh -c qemu:///system reboot fw1"   # et fw2, si demandé
 
-# 4. Vérifier via SSH, p. ex. la joignabilité SYNC (172.16.20.1 <-> .2)
-python3 infra/kvm/provision/pfssh.py 10.10.20.252 "ping -c2 -W2 172.16.20.2"
+# 4. Premier contact SSH : amorcer known_hosts (pfssh vérifie par défaut,
+#    RejectPolicy), ou utiliser une fois le flag TOFU explicite :
+ssh-keyscan -H 10.10.20.252 >> ~/.ssh/known_hosts
+ssh-keyscan -H 10.10.20.253 >> ~/.ssh/known_hosts
+#    ...ou, pour ce tout premier contact labo seulement :
+/usr/bin/python3 infra/kvm/provision/pfssh.py --auto-add-host-key 10.10.20.252 "ping -c2 -W2 172.16.20.2"
+
+# 5. Vérifier via SSH, p. ex. la joignabilité SYNC (172.16.20.1 <-> .2)
+/usr/bin/python3 infra/kvm/provision/pfssh.py 10.10.20.252 "ping -c2 -W2 172.16.20.2"
 ```
+
+Note premier contact : `pfssh.py` (et `golden.py verify`) utilisent
+RejectPolicy par défaut, donc un nœud fraîchement installé dont la clé
+n’est pas encore dans `~/.ssh/known_hosts` échoue explicitement.
+Amorcer la clé avec `ssh-keyscan` (ci-dessus), se connecter une fois
+avec OpenSSH, ou passer le flag explicite `--auto-add-host-key` pour
+ce premier contact — jamais silencieusement.
 
 ## Politique de secrets (à ne pas affaiblir)
 
@@ -87,8 +113,12 @@ python3 infra/kvm/provision/pfssh.py 10.10.20.252 "ping -c2 -W2 172.16.20.2"
   `make_base_config.py` écrivent par défaut sous
   `~/.local/share/pfsense-ha-lab/configs/` (en respectant
   `XDG_DATA_HOME`), mode `0600`, et refusent tout chemin de sortie
-  dans le dépôt. `pfrestore.py` attend de même son entrée hors du
-  dépôt. Seuls les SHA-256 des configs appartiennent aux métadata
+  dans le dépôt. `pfrestore.py` **refuse** de même un argument config
+  (et un `--response-html`) dans le dépôt. Les fichiers secrets sont
+  créés en mode `0600` dès le départ (`os.open` + `fchmod` avant
+  l’écriture, parents `0700`) — aucune fenêtre permissive. Ce sont des
+  fichiers en clair, protégés localement par ces modes (ils ne sont pas
+  chiffrés). Seuls les SHA-256 des configs appartiennent aux métadata
   de run.
 - **TLS :** les GUI pfSense utilisent des certificats auto-signés.
   Les scripts désactivent la vérification par défaut (avec un

@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3
 """Generate per-node pfSense base configs from an exported FW1 config.
 
 Reconstructed from the Dec 15 helper that lived in /tmp and was lost on
@@ -20,13 +20,16 @@ committed. Refusing to write inside the repo enforces that. Only the
 output paths and SHA-256 hashes are printed.
 
 Examples:
-    python3 make_base_config.py ~/.local/share/pfsense-ha-lab/configs/fw1-config.xml
-    python3 make_base_config.py --source fw1-config.xml --node fw2 \
+    /usr/bin/python3 make_base_config.py ~/.local/share/pfsense-ha-lab/configs/fw1-config.xml
+    /usr/bin/python3 make_base_config.py --source fw1-config.xml --node fw2 \
         --output-dir ~/.local/share/pfsense-ha-lab/configs
 """
 
+from __future__ import annotations
+
 import argparse
 import hashlib
+import io
 import os
 import sys
 import xml.etree.ElementTree as ET
@@ -155,12 +158,48 @@ def make_node_config(
     return tree
 
 
+def ensure_private_parent(path: Path) -> None:
+    """Create ``path.parent`` (and missing ancestors) with mode 0700."""
+    missing = []
+    cursor = path.parent
+    while not cursor.exists():
+        missing.append(cursor)
+        if cursor.parent == cursor:
+            break
+        cursor = cursor.parent
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    for directory in missing:
+        directory.chmod(0o700)
+
+
+def write_private(path: Path, data: bytes) -> None:
+    """Write ``data`` mode 0600 from creation (``fchmod`` before writing)."""
+    ensure_private_parent(path)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+        view = memoryview(data)
+        while view:
+            written = os.write(fd, view)
+            if written == 0:
+                raise OSError(f"short write to {path}")
+            view = view[written:]
+    finally:
+        os.close(fd)
+
+
 def write_config(tree: ET.ElementTree, output: Path) -> str:
-    """Write a config tree with mode 0600; return its SHA-256 hex digest."""
-    output.parent.mkdir(parents=True, exist_ok=True)
-    tree.write(output, xml_declaration=True, encoding="UTF-8")
-    output.chmod(0o600)
-    return hashlib.sha256(output.read_bytes()).hexdigest()
+    """Write a config tree with mode 0600; return its SHA-256 hex digest.
+
+    Serializes in memory first, so the file is created 0600 and written
+    via :func:`write_private` with no permissive window (the previous
+    code wrote with the umask default and only chmodded afterwards).
+    """
+    buffer = io.BytesIO()
+    tree.write(buffer, xml_declaration=True, encoding="UTF-8")
+    data = buffer.getvalue()
+    write_private(output, data)
+    return hashlib.sha256(data).hexdigest()
 
 
 def build_parser() -> argparse.ArgumentParser:

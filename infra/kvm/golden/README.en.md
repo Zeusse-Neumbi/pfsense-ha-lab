@@ -31,19 +31,22 @@ and never writes a `config.xml` into the git repository.
   10.10.20.252/24, SYNC 172.16.20.1/30; FW2 = WAN 10.10.10.12/24, LAN
   10.10.20.253/24, SYNC 172.16.20.2/30. NIC order on both domains is
   WAN (`br-cloud`), LAN (`br-lan`), SYNC (`br-sync`).
-- Python 3.10+ available as `python3`. Two third-party packages are
-  imported lazily, only where needed: `requests` for `export-configs`
-  and `paramiko` for the SSH part of `verify` (install e.g.
-  `sudo apt install python3-requests python3-paramiko` or
-  `python3 -m pip install --user requests paramiko`). Everything else
-  is standard library.
+- Python 3.10+ run as **`/usr/bin/python3`** (the script's shebang):
+  on this host a bare `python3` may resolve to
+  `/opt/SageMath/bin/python3`, which lacks paramiko, while the
+  apt packages are visible to `/usr/bin/python3`. Two third-party
+  packages are imported lazily, only where needed: `requests` for
+  `export-configs` and `paramiko` for the SSH part of `verify`
+  (install e.g. `sudo apt install python3-requests python3-paramiko`
+  or `/usr/bin/python3 -m pip install --user requests paramiko`).
+  Everything else is standard library.
 
 ## Environment variables (no secrets in git, none on the CLI)
 
 | Variable | Meaning |
 |---|---|
 | `PFSENSE_USER` | GUI/SSH user (default: `admin`) |
-| `PFSENSE_PASSWORD` | GUI/SSH password. Required for `export-configs`; `verify` runs its SSH checks only when it is set. Never pass it as a CLI argument (shell history / process list), never commit it. Until it is changed it is the installer default. |
+| `PFSENSE_PASSWORD` | GUI/SSH password. Required for `export-configs`; `verify` runs its SSH checks only when it is set (otherwise they `[SKIP]` and `verify` exits 2 unless `--allow-skip-ssh` is passed). Never pass it as a CLI argument (shell history / process list), never commit it. Until it is changed it is the installer default. |
 | `PFSENSE_HA_ALLOW_BACKUP_IN_REPO=1` | Exceptional override that lets `export-configs` write inside a git working tree. Off by default; see "Backup location" below. |
 
 ```bash
@@ -55,10 +58,13 @@ export PFSENSE_PASSWORD='…'   # from your secret store, not from git
 From the repository root:
 
 ```bash
-python3 infra/kvm/golden/golden.py start            # check links, start VMs, wait for GUIs (~180 s)
-python3 infra/kvm/golden/golden.py verify           # strict checks, PASS/FAIL summary
-python3 infra/kvm/golden/golden.py export-configs   # private config.xml backups + SHA-256
-python3 infra/kvm/golden/golden.py snapshot         # graceful shutdown, golden snapshots, VMs left off
+/usr/bin/python3 infra/kvm/golden/golden.py start            # check links, start VMs, wait for GUIs (~180 s)
+/usr/bin/python3 infra/kvm/golden/golden.py verify           # strict checks, PASS/FAIL/SKIP summary
+/usr/bin/python3 infra/kvm/golden/golden.py export-configs   # private config.xml backups + SHA-256
+/usr/bin/python3 infra/kvm/golden/golden.py snapshot         # graceful shutdown, golden snapshots, VMs left off
+# GUI TLS: unverified (loud WARNING) unless --ca-file CA.pem is passed
+# (before or after the subcommand); SSH host keys: RejectPolicy unless
+# seeded via ssh-keyscan/OpenSSH or `verify --auto-add-host-key`.
 ```
 
 ### `start`
@@ -68,27 +74,36 @@ Verifies that `br-cloud`, `br-lan`, `br-sync`, `cloud-shim` and
 `host-bridges.sh`), starts `fw1`/`fw2` with
 `virsh -c qemu:///system start` if they are shut off (already-running
 VMs are left alone), then waits up to `--timeout` seconds (default
-180) for both `https://10.10.20.252/` and `https://10.10.20.253/` to
-answer HTTP 200 (unverified TLS — the lab GUIs use self-signed
-certificates). This is the only subcommand that changes VM power
-state, besides the shutdown inside `snapshot`.
+180, must be positive) for both `https://10.10.20.252/` and
+`https://10.10.20.253/` to answer HTTP 200. TLS is **unverified by
+default with a loud warning** (the lab GUIs use self-signed
+certificates); pass `--ca-file <bundle>` to verify instead. This is
+the only subcommand that changes VM power state, besides the shutdown
+inside `snapshot`.
 
 ### `verify`
 
 Read-only. Prints a `[PASS]`/`[FAIL]`/`[SKIP]` line per check and a
-final summary; exits non-zero if anything failed:
+final summary; exits non-zero (1) if anything failed, and **2 if SSH
+checks are skipped without `--allow-skip-ssh`**:
 
 - both domains are `running` (`virsh domstate`);
 - `virsh domiflist` NIC sources are exactly
   `br-cloud`, `br-lan`, `br-sync` in that order (WAN/LAN/SYNC);
 - both GUIs answer HTTP 200;
 - `ping` reaches 10.10.20.252 and 10.10.20.253;
-- if `PFSENSE_PASSWORD` is set: SSH (paramiko, host-key TOFU inside
-  this trusted lab network) into both nodes and assert
-  `vtnet0` = 10.10.10.11/.12, `vtnet1` = 10.10.20.252/.253,
+- if `PFSENSE_PASSWORD` is set: SSH (paramiko) into both nodes and
+  assert `vtnet0` = 10.10.10.11/.12, `vtnet1` = 10.10.20.252/.253,
   `vtnet2` = 172.16.20.1/.2 and hostname `fw1`/`fw2`
-  (a `fw1.lab.local`-style FQDN is accepted). Without the password
-  these two checks are reported as `[SKIP]` and the run is *partial*.
+  (a `fw1.lab.local`-style FQDN is accepted). Host keys are verified
+  against `~/.ssh/known_hosts` by default (**RejectPolicy**) — seed
+  them first with `ssh-keyscan -H 10.10.20.252 >> ~/.ssh/known_hosts`
+  (and `.253`) or an OpenSSH login, or pass the explicit
+  `verify --auto-add-host-key` TOFU flag for first contact. Without
+  the password these two checks are `[SKIP]`, the summary is
+  `verify: SKIP ...`, and the exit code is **2**, unless
+  `--allow-skip-ssh` accepts the partial result (then
+  `verify: PASS (partial: SSH skipped, --allow-skip-ssh)`, exit 0).
 
 ### `export-configs`
 
@@ -101,9 +116,14 @@ anything is written, so a failure on FW2 leaves no half backup.
 
 Backup location and secret policy:
 
-- Default: `~/.local/share/pfsense-ha-lab/backups/<UTC timestamp>/`
-  (e.g. `20261215T123456Z/`), created with mode `0700`; every file is
-  `0600`. `--backup-dir PATH` overrides the directory.
+- Default: `$XDG_DATA_HOME/pfsense-ha-lab/backups/<UTC timestamp>/`
+  (i.e. `~/.local/share/pfsense-ha-lab/backups/<UTC timestamp>/` when
+  `XDG_DATA_HOME` is unset; e.g. `20261215T123456Z/`), created with
+  mode `0700`; every file is written atomically (temp file in the same
+  directory + rename) mode `0600`. The backups are **plaintext**
+  `config.xml` files protected by those modes, not encrypted.
+  `--backup-dir PATH` overrides the directory. GUI TLS is unverified
+  unless `--ca-file` is given (loud warning).
 - Writing inside a git working tree is **refused by default**
   (checked before any login), even with `--backup-dir`; set
   `PFSENSE_HA_ALLOW_BACKUP_IN_REPO=1` only if you knowingly want that.
@@ -143,15 +163,23 @@ Rollback to a golden checkpoint:
 
 ```bash
 virsh -c qemu:///system snapshot-list fw1
-virsh -c qemu:///system snapshot-revert fw1 fw-clean   # and the same on fw2
-python3 infra/kvm/golden/golden.py start
+virsh -c qemu:///system shutdown fw1    # shut BOTH off first, wait for 'shut off'
+virsh -c qemu:///system shutdown fw2
+virsh -c qemu:///system snapshot-revert fw1 fw-clean   # pair checkpoint: BOTH nodes
+virsh -c qemu:///system snapshot-revert fw2 fw-clean
+/usr/bin/python3 infra/kvm/golden/golden.py start
 ```
 
 ### `status`
 
-Informational, read-only summary: host links, domain state, NIC
-bridges, snapshot names, GUI reachability. Unlike `verify` it does
-not fail on shut-off VMs.
+Read-only summary: host links, domain state, NIC bridges, snapshot
+names, GUI reachability. It stays read-only but is no longer silently
+green: missing host links, undefined domains, NIC/snapshot errors, or
+a *running* VM whose GUI is unreachable are labelled and reported as
+`status: PARTIAL (...)` with **exit 1**. A shut-off VM's unreachable
+GUI is the expected golden end-state and is labelled as such (not a
+problem), so `status` after `snapshot` still exits 0. Use `verify`
+for the strict gate.
 
 ## Expected output for the build log
 
@@ -171,6 +199,12 @@ export-configs: OK, backup directory ~/.local/share/pfsense-ha-lab/backups/20261
   fw2-clean, fw-clean   (snapshot-list fw2)
 ```
 
+Without `PFSENSE_PASSWORD`, `verify` instead prints
+`verify: 8 PASS, 0 FAIL, 2 SKIP (10 checks)` followed by
+`verify: SKIP (SSH checks skipped: ...)` and **exits 2**; add
+`verify --allow-skip-ssh` to accept that partial result as
+`verify: PASS (partial: SSH skipped, --allow-skip-ssh)` (exit 0).
+
 ## What is and is not automated
 
 Automated: bridge/shim *existence* checks, VM start/stop for the
@@ -189,7 +223,8 @@ any HA configuration (CARP, pfsync, XMLRPC sync) — later milestones.
 | `start`: "required host bridges/shims are missing" | Persistent host network (#9) not applied yet; see Prerequisites. |
 | GUI wait times out in `start` | Guest still booting (retry), LAN segment down (`lan-shim`/`br-lan`, host routes), or guest console shows an error (`virsh -c qemu:///system console fw1`). |
 | `verify` FAIL on NIC bridges | Domain NIC order/sources drifted from `domain-fw*.xml`; fix the domain definition — order is contractual for later XMLRPC sync. |
-| SSH checks `[SKIP]` | `PFSENSE_PASSWORD` unset in this shell; export it to enable them. |
-| SSH auth failure | Wrong `PFSENSE_USER`/`PFSENSE_PASSWORD`, or SSH not enabled in the guest base config. |
-| `paramiko`/`requests` missing | Install per Prerequisites; `start`/`status` (and `verify` without a password) work without them. |
+| SSH checks `[SKIP]`, exit 2 | `PFSENSE_PASSWORD` unset in this shell; export it to enable them, or pass `verify --allow-skip-ssh` to accept the partial result. |
+| SSH auth failure / host-key rejection | Wrong `PFSENSE_USER`/`PFSENSE_PASSWORD`, SSH not enabled in the guest base config, or (RejectPolicy) the node key is not in `~/.ssh/known_hosts` yet — seed it with `ssh-keyscan` or pass `verify --auto-add-host-key` once. |
+| `paramiko`/`requests` missing | Install per Prerequisites and run with `/usr/bin/python3`; `start`/`status` work without them. |
+| `status: PARTIAL`, exit 1 | Missing host link(s), an undefined domain, or a running VM whose GUI is unreachable (see the `status` section); a shut-off VM's GUI is expected to be unreachable. |
 | "refusing to write … inside a git working tree" | Backup dir is inside the repo; use the default location or a path outside it (see override above). |
