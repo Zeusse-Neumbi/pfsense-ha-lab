@@ -126,6 +126,17 @@ grep . /etc/sysctl.d/99-pfsense-ha-lab.conf
 virsh -c qemu:///system domiflist fw1
 ```
 
+> Observation (2026-12-15, exécution dorée M1) : avec toutes les VM
+> arrêtées, les ponts n’ont pas de porteuse (`NO-CARRIER`/`DOWN`) et les
+> shims macvlan peuvent se déclarer `unavailable`/`LOWERLAYERDOWN` sans
+> adresse `inet`, même si leurs profils définissent toujours les
+> adresses statiques ci-dessus. Démarrer une VM rétablit la porteuse
+> sur `br-lan`/`br-cloud` et NetworkManager reconnecte
+> automatiquement les deux shims avec `10.10.20.2/24` et
+> `10.10.10.1/24` (vérifié le 2026-12-15). Vérifiez donc les adresses
+> des *profils* avec `nmcli` quand les VM sont arrêtées, et les
+> adresses des *périphériques* avec `ip -br addr` quand une VM tourne.
+
 `host-bridges.sh --apply` (et donc le bootstrap) exécute déjà ces
 vérifications et sort en erreur au premier écart.
 
@@ -135,7 +146,8 @@ Après un redémarrage, NetworkManager reconnecte automatiquement les
 cinq profils `lab-*` (stockés sous
 `/etc/NetworkManager/system-connections/`), recréant
 `br-lan`/`br-sync`/`br-cloud` et les deux shims macvlan avec leurs
-adresses, et systemd applique
+adresses (sous réserve de la remarque sur la porteuse ci-dessus), et
+systemd applique
 `/etc/sysctl.d/99-pfsense-ha-lab.conf`. Relancer les commandes de
 vérification ci-dessus après chaque redémarrage, avant de démarrer les
 domaines. La persistance du *réseau* ne démarre pas les domaines
