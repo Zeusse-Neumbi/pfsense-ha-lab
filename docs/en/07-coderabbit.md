@@ -190,8 +190,14 @@ bootstrap step that makes that possible.
    trusted `main`/default branch and/or enable dashboard global overrides
    mirroring this file (`reviews.auto_approvals.enabled: true`,
    `reviews.fail_commit_status: true`,
+   `reviews.auto_approvals.max_merge_risk: low`,
    `reviews.auto_approvals.approve_on_skipped_review: false`,
-   `reviews.auto_approvals.allow_author_approval: false`). The global
+   `reviews.auto_approvals.allow_author_approval: false`). When the
+   Default branch is the configuration source, also leave "Allow
+   configuration changes from trusted PRs" **off** in the dashboard, so a
+   trusted PR cannot change `.coderabbit.yaml` (for example to remove the
+   merge-risk limit) and then be approved under its own weakened policy.
+   The global
    overrides are essential while `main` still carries the old file that
    disables approvals: a `main` source alone would then read a policy
    that can never approve, so the configuration PR could not obtain the
@@ -200,12 +206,22 @@ bootstrap step that makes that possible.
    later PRs weaken the policy they are judged against.
 2. **Verify a fresh approval before enforcing the merge rule.** Open or
    push a test PR (the configuration PR itself can serve, judged under
-   the step-1 dashboard policy), comment `@coderabbitai configuration`
-   to print the resolved configuration, `@coderabbitai full review` to
-   force a fresh review, and verify via the paginated REST reviews
-   endpoint (`gh api --paginate repos/Zeusse-Neumbi/pfsense-ha-lab/pulls/<N>/reviews`)
-   that `coderabbitai[bot]` submitted `APPROVED` on the exact current
-   head SHA. Until that is verified the approval gate is not active: do
+   the step-1 dashboard policy). Before requesting the review, record
+   the current head SHA and the latest existing `coderabbitai[bot]`
+   review (`submitted_at`/`id`) from the paginated REST reviews endpoint
+   (`gh api --paginate repos/Zeusse-Neumbi/pfsense-ha-lab/pulls/<N>/reviews`);
+   the requested review is the one submitted **after** that point.
+   Comment `@coderabbitai configuration` to print the resolved
+   configuration, `@coderabbitai full review` to force a fresh review,
+   wait for that requested review to finish, and verify via the same
+   paginated endpoint that a **new** review from `coderabbitai[bot]`
+   with state `APPROVED` and `commit_id` exactly the current head SHA
+   was submitted after the request (a later review `id`/`submitted_at`
+   than the one recorded beforehand). An approval that predates the
+   review request does not satisfy this check, even when it is for the
+   same head SHA — changing dashboard settings does not change the SHA,
+   so a pre-request approval proves nothing about the trusted policy.
+   Until that is verified the approval gate is not active: do
    not merge in reliance on it and do not turn on the branch-protection
    approval requirement; fix the plan/seat/permissions/source instead —
    never bypass, and never weaken the settings to obtain an approval.

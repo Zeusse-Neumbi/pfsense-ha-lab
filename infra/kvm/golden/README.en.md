@@ -48,6 +48,7 @@ and never writes a `config.xml` into the git repository.
 | `PFSENSE_USER` | GUI/SSH user (default: `admin`) |
 | `PFSENSE_PASSWORD` | GUI/SSH password. Required for `export-configs`; `verify` runs its SSH checks only when it is set (otherwise they `[SKIP]` and `verify` exits 2 unless `--allow-skip-ssh` is passed). Never pass it as a CLI argument (shell history / process list), never commit it. Until it is changed it is the installer default. |
 | `PFSENSE_HA_ALLOW_BACKUP_IN_REPO=1` | Exceptional override that lets `export-configs` write inside a git working tree. Off by default; see "Backup location" below. |
+| `REQUESTS_CA_BUNDLE` / `CURL_CA_BUNDLE` | CA bundle used to verify GUI TLS when `--ca-file` is omitted (`REQUESTS_CA_BUNDLE` first; must be an existing readable file, validated before any privileged request — an invalid value is rejected, never silently ignored). An explicit `--ca-file` wins over both. With neither, TLS is unverified (loud warning). |
 
 ```bash
 export PFSENSE_PASSWORD='…'   # from your secret store, not from git
@@ -62,8 +63,9 @@ From the repository root:
 /usr/bin/python3 infra/kvm/golden/golden.py verify           # strict checks, PASS/FAIL/SKIP summary
 /usr/bin/python3 infra/kvm/golden/golden.py export-configs   # private config.xml backups + SHA-256
 /usr/bin/python3 infra/kvm/golden/golden.py snapshot         # graceful shutdown, golden snapshots, VMs left off
-# GUI TLS: unverified (loud WARNING) unless --ca-file CA.pem is passed
-# (before or after the subcommand); SSH host keys: RejectPolicy unless
+# GUI TLS: unverified (loud WARNING) only when neither --ca-file CA.pem
+# (before or after the subcommand) nor a valid REQUESTS_CA_BUNDLE/
+# CURL_CA_BUNDLE bundle is given; SSH host keys: RejectPolicy unless
 # seeded via ssh-keyscan/OpenSSH or `verify --auto-add-host-key`.
 ```
 
@@ -77,7 +79,10 @@ VMs are left alone), then waits up to `--timeout` seconds (default
 180, must be positive) for both `https://10.10.20.252/` and
 `https://10.10.20.253/` to answer HTTP 200. TLS is **unverified by
 default with a loud warning** (the lab GUIs use self-signed
-certificates); pass `--ca-file <bundle>` to verify instead. This is
+certificates); pass `--ca-file <bundle>` to verify instead — or set
+a valid `REQUESTS_CA_BUNDLE`/`CURL_CA_BUNDLE` environment bundle,
+which is used when `--ca-file` is omitted (the flag wins when both
+are given). This is
 the only subcommand that changes VM power state, besides the shutdown
 inside `snapshot`.
 
@@ -125,8 +130,11 @@ Backup location and secret policy:
   mode `0700`; every file is written atomically (temp file in the same
   directory + rename) mode `0600`. The backups are **plaintext**
   `config.xml` files protected by those modes, not encrypted.
-  `--backup-dir PATH` overrides the directory. GUI TLS is unverified
-  unless `--ca-file` is given (loud warning).
+  `--backup-dir PATH` overrides the directory. GUI TLS is verified
+  against `--ca-file` when given, else against a validated
+  `REQUESTS_CA_BUNDLE`/`CURL_CA_BUNDLE` environment bundle (passed
+  as per-request `verify` on every login/download request); only
+  with neither is it unverified (loud warning).
 - Writing inside a git working tree is **refused by default**
   (checked before any login), even with `--backup-dir`; set
   `PFSENSE_HA_ALLOW_BACKUP_IN_REPO=1` only if you knowingly want that.

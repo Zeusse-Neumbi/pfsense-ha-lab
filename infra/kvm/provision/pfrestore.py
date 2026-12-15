@@ -40,13 +40,18 @@ data) appends afresh on download — regenerated content, not
 preserved configuration. The ambiguous-response readback downloads
 the node's full live config, which can contain secrets absent from
 the upload, so it runs **only over TLS-verified HTTPS** (an
-``https://`` base URL with ``--ca-file``): over an unverified
-session (the default self-signed lab GUI without ``--ca-file``, or
-plaintext ``http://``) an interceptor could compromise that
-readback's confidentiality and integrity, so an ambiguous response
-then fails *without* any download — pass ``--ca-file`` with a
-trusted bundle to enable the readback, or establish the node's
-state by another verified route. Explicit success, the
+``https://`` base URL with ``--ca-file`` or a validated
+``REQUESTS_CA_BUNDLE``/``CURL_CA_BUNDLE`` environment bundle): over
+an unverified session (the default self-signed lab GUI without
+either, or plaintext ``http://``) an interceptor could compromise
+that readback's confidentiality and integrity, so an ambiguous
+response then fails *without* any download — pass ``--ca-file`` or
+set a valid environment bundle to enable the readback, or
+establish the node's state by another verified route. The readback
+itself never follows a redirect automatically: only same-origin
+HTTPS redirects (same scheme/host/effective port as the base) are
+followed manually, and any cross-origin or downgraded redirect is
+refused. Explicit success, the
 full-restore reboot notice, and classified errors never fetch the
 live config. Timeouts and unresolved ambiguous responses return
 non-zero. A refusal does not undo an upload the node may already
@@ -73,19 +78,33 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 CSRF_RE = re.compile(r'__csrf_magic[^>]*value="([^"]+)"')
 
 # Explicit restore-success wording vs. error wording. pfSense returns
-# HTTP 200 for both, so status alone proves nothing.
+# HTTP 200 for both, so status alone proves nothing. Success patterns
+# must match only positive confirmations: a loose pattern such as
+# "configuration .*restored" also matches the failure text "The
+# configuration could not be restored (file upload error).", so
+# negated/indirect forms are excluded here and classified as errors
+# below (error patterns are checked before success patterns).
 SUCCESS_PATTERNS = (
     r"successfully restored",
     r"restored successfully",
-    r"configuration (was )?restored",
-    r"configuration .*?\brestored\b",
-    r"config(uration)? .*success",
-    r"restore successful",
-    r"restore .* (complete|successful)",
+    r"configuration (was|has been|is) (successfully )?restored\b",
+    r"configuration restored(?: successfully)?\b",
+    r"config(uration)? .*?\bsuccessfully\b",
+    r"config(uration)? .*?\bsuccessful\b",
+    r"restore successful\b",
+    r"restore (was|has been|is) (complete|completed|successful)\b",
+    r"restore (complete|completed|successful)\b",
     r"successfully applied",
     r"applied successfully",
 )
 ERROR_PATTERNS = (
+    r"could not be restored",
+    r"couldn't be restored",
+    r"cannot be restored",
+    r"\bnot (?:be )?restored\b",
+    r"file upload error",
+    r"\bunsuccessful",
+    r"\bnot successful\b",
     r"an error occurred",
     r"error occurred",
     r"failed to restore",
@@ -251,14 +270,53 @@ def _resolve_verify(session, verify: str | bool | None) -> str | bool:
     """Effective per-request ``verify`` for one GUI request.
 
     An explicit ``verify`` (``main`` passes the operator-selected
-    ``--ca-file`` bundle, or ``False`` when none was given) always
-    wins. Legacy callers that pass none fall back to the session's
-    own setting, then to the Requests default (``True``).
+    ``--ca-file`` bundle, else a validated environment bundle, else
+    ``False`` when neither was given) always wins. Legacy callers
+    that pass none fall back to the session's own setting, then to
+    the Requests default (``True``).
     """
     if verify is not None:
         return verify
     session_verify = getattr(session, "verify", True)
     return session_verify if isinstance(session_verify, (str, bool)) else True
+
+
+CA_ENV_VARS = ("REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE")
+
+
+def env_ca_bundle(environ=None) -> str | None:
+    """Validated CA bundle from the environment, or ``None``.
+
+    Mirrors Requests precedence (``REQUESTS_CA_BUNDLE`` before
+    ``CURL_CA_BUNDLE``): the first non-empty variable wins. A set
+    variable must point at an existing readable file — anything
+    else raises ``ValueError`` so an explicitly configured trust
+    bundle is never silently ignored in favour of unverified TLS.
+    """
+    env = os.environ if environ is None else environ
+    for name in CA_ENV_VARS:
+        value = env.get(name)
+        if not value:
+            continue
+        candidate = Path(value).expanduser()
+        if not candidate.is_file() or not os.access(candidate, os.R_OK):
+            raise ValueError(
+                f"{name} is set to {value!r} but is not an existing "
+                "readable file; fix it or unset it (refusing to "
+                "silently ignore an explicitly configured CA bundle)"
+            )
+        return str(candidate)
+    return None
+
+
+def resolve_ca_verify(ca_file: Path | None, environ=None) -> str | bool:
+    """Per-request ``verify``: explicit ``--ca-file`` wins, else a
+    validated environment bundle, else ``False`` (the historical
+    unverified lab behaviour, with a loud warning in ``main``)."""
+    if ca_file is not None:
+        return str(ca_file)
+    env_bundle = env_ca_bundle(environ)
+    return env_bundle if env_bundle is not None else False
 
 
 def login(
@@ -313,12 +371,152 @@ def backup_csrf(
     return extract_csrf(page.text, "diag_backup.php")
 
 
+REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
+
+
+def _effective_port(parsed) -> int | None:
+    try:
+        port = parsed.port
+    except ValueError:
+        return None
+    if port is not None:
+        return port
+    scheme = parsed.scheme.lower()
+    if scheme == "https":
+        return 443
+    if scheme == "http":
+        return 80
+    return None
+
+
+def _same_origin_https(url: str, base: str) -> bool:
+    """True only for an ``https`` URL on the base's host/effective port."""
+    try:
+        target = urllib.parse.urlparse(url)
+        origin = urllib.parse.urlparse(base)
+        target_port = _effective_port(target)
+        origin_port = _effective_port(origin)
+    except ValueError:
+        return False
+    if target.scheme.lower() != "https" or origin.scheme.lower() != "https":
+        return False
+    if target.username or target.password or origin.username or origin.password:
+        return False
+    if not target.hostname or not origin.hostname:
+        return False
+    return (
+        target_port is not None
+        and target_port == origin_port
+        and target.hostname.lower() == origin.hostname.lower()
+    )
+
+
+def _readback_request(
+    session,
+    base: str,
+    method: str,
+    url: str,
+    *,
+    data=None,
+    timeout: int,
+    verify: str | bool | None = None,
+):
+    """One readback request, following only same-origin HTTPS redirects.
+
+    Requests is never allowed to follow redirects itself
+    (``allow_redirects=False``): a redirect ``Location`` is resolved
+    against the current URL and followed manually only when it keeps
+    the base's HTTPS scheme, host, and effective port. Any
+    cross-origin or downgraded (``http``) redirect — or a redirect
+    without a ``Location`` — is refused, so readback bytes can only
+    ever come from the selected node over TLS. A 301/302/303 turns a
+    POST into a GET (dropping the body), per HTTP semantics;
+    307/308 preserve method and body.
+    """
+    current_method = method.upper()
+    current_url = url
+    current_data = data
+    for _hop in range(6):
+        resolved_verify = _resolve_verify(session, verify)
+        if current_method == "GET":
+            response = session.get(
+                current_url,
+                timeout=timeout,
+                verify=resolved_verify,
+                allow_redirects=False,
+            )
+        elif current_method == "POST":
+            response = session.post(
+                current_url,
+                data=current_data,
+                timeout=timeout,
+                verify=resolved_verify,
+                allow_redirects=False,
+            )
+        else:  # pragma: no cover - only GET/POST are used for readback
+            raise RuntimeError(f"unsupported readback method: {method}")
+        status = getattr(response, "status_code", None)
+        if status not in REDIRECT_STATUSES:
+            final_url = getattr(response, "url", None)
+            if (
+                isinstance(final_url, str)
+                and final_url
+                and urllib.parse.urlparse(base).scheme.lower() == "https"
+                and not _same_origin_https(final_url, base)
+            ):
+                raise RuntimeError(
+                    "refusing readback response from cross-origin or "
+                    f"non-HTTPS final URL {final_url!r} (base {base!r})"
+                )
+            return response
+        headers = getattr(response, "headers", None) or {}
+        location = headers.get("Location") or headers.get("location")
+        if not location:
+            raise RuntimeError(
+                f"readback redirect HTTP {status} from {current_url} "
+                "has no Location header; refusing to follow it"
+            )
+        resolved = urllib.parse.urljoin(current_url, str(location))
+        if not _same_origin_https(resolved, base):
+            raise RuntimeError(
+                "refusing readback redirect from "
+                f"{current_url} to cross-origin or non-HTTPS {resolved} "
+                f"(base {base!r}); the verification download must come "
+                "from the selected node over TLS"
+            )
+        if status in (301, 302, 303) and current_method == "POST":
+            current_method = "GET"
+            current_data = None
+        current_url = resolved
+    raise RuntimeError(
+        f"readback from {url} exceeded the redirect limit; refusing it"
+    )
+
+
 def download_config_bytes(
     session, base: str, timeout: int, verify: str | bool | None = None
 ) -> bytes:
-    """Download the node's current config.xml (verification path)."""
-    csrf = backup_csrf(session, base, timeout, verify=verify)
-    response = session.post(
+    """Download the node's current config.xml (verification path).
+
+    Both the CSRF GET and the download POST go through
+    ``_readback_request``, so no readback redirect can leave the
+    selected node's HTTPS origin.
+    """
+    page = _readback_request(
+        session, base, "GET", base + "/diag_backup.php",
+        timeout=timeout, verify=verify,
+    )
+    page.raise_for_status()
+    if "usernamefld" in page.text:
+        raise RuntimeError(
+            "login failed (diag_backup.php still shows the login form "
+            "during readback); check PFSENSE_USER/PFSENSE_PASSWORD"
+        )
+    csrf = extract_csrf(page.text, "diag_backup.php (readback)")
+    response = _readback_request(
+        session,
+        base,
+        "POST",
         base + "/diag_backup.php",
         data={
             "__csrf_magic": csrf,
@@ -328,7 +526,7 @@ def download_config_bytes(
             "conffile": "",
         },
         timeout=timeout,
-        verify=_resolve_verify(session, verify),
+        verify=verify,
     )
     response.raise_for_status()
     body = response.content
@@ -385,7 +583,9 @@ def build_parser() -> argparse.ArgumentParser:
         ),
         epilog=(
             "The GUI uses a self-signed certificate: TLS is not verified "
-            "unless --ca-file is given (a warning is printed). Restoring "
+            "unless --ca-file is given or a valid "
+            "REQUESTS_CA_BUNDLE/CURL_CA_BUNDLE environment bundle is set "
+            "(a warning is printed when neither is). Restoring "
             "replaces the node's configuration; keep the config file "
             "outside the repository."
         ),
@@ -424,7 +624,8 @@ def build_parser() -> argparse.ArgumentParser:
             "match (excluding regenerated top-level "
             "<rrddata>/<sshdata>) with the bytes this invocation "
             "uploaded (default: on). The readback runs only over "
-            "TLS-verified HTTPS (https base URL plus --ca-file); "
+            "TLS-verified HTTPS (https base URL plus --ca-file or a "
+            "validated REQUESTS_CA_BUNDLE/CURL_CA_BUNDLE bundle); "
             "without verified TLS an ambiguous response fails "
             "without downloading the live config"
         ),
@@ -442,7 +643,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--ca-file",
         type=Path,
         default=None,
-        help="CA bundle to verify the GUI certificate against (optional)",
+        help=(
+            "CA bundle to verify the GUI certificate against "
+            "(optional; wins over a REQUESTS_CA_BUNDLE/CURL_CA_BUNDLE "
+            "environment bundle, which is used when this is omitted)"
+        ),
     )
     parser.add_argument(
         "--response-html",
@@ -485,27 +690,30 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(f"config file is not well-formed XML: {exc}")
     password = resolve_password(parser)
 
+    # Resolve TLS verification before any privileged request:
+    # explicit --ca-file wins; otherwise a validated
+    # REQUESTS_CA_BUNDLE/CURL_CA_BUNDLE environment bundle is used
+    # (an invalid one is rejected here, never silently ignored);
+    # only when neither is present does this stay explicitly False,
+    # preserving the default unverified lab behaviour with a loud
+    # warning. The selected bundle is passed on every request as
+    # well as on the session, so an ambient environment bundle
+    # cannot substitute another bundle for --ca-file.
+    try:
+        ca_verify = resolve_ca_verify(args.ca_file)
+    except ValueError as exc:
+        parser.error(str(exc))
     requests = import_requests()
     session = requests.Session()
-    # Pass the selected bundle on every request as well as on the
-    # session: REQUESTS_CA_BUNDLE/CURL_CA_BUNDLE in the environment
-    # would otherwise override session.verify and discard --ca-file,
-    # so the GUI (including the live-config readback below) could be
-    # authenticated against an ambient bundle instead of the
-    # operator-selected one. Per-request verify wins over the
-    # environment. With no --ca-file this stays explicitly False,
-    # preserving the default unverified lab behaviour.
-    ca_verify: str | bool = (
-        str(args.ca_file) if args.ca_file is not None else False
-    )
     session.verify = ca_verify
-    if args.ca_file is None:
+    if ca_verify is False:
         warnings.filterwarnings(
             "ignore", message="Unverified HTTPS request"
         )
         print(
             "warning: TLS verification disabled for the lab GUI "
-            "(self-signed certificate); pass --ca-file to verify",
+            "(self-signed certificate); pass --ca-file or set "
+            "REQUESTS_CA_BUNDLE/CURL_CA_BUNDLE to verify",
             file=sys.stderr,
         )
 
@@ -600,21 +808,22 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     # The readback transfers the node's full live config (secrets
     # beyond the upload). Only fetch it over TLS-verified HTTPS:
-    # without --ca-file the session does not authenticate the GUI
-    # (session.verify=False), and http:// has no TLS at all, so an
-    # interceptor could read or forge the readback. Fail closed
-    # (no download) and leave the ambiguous result unconfirmed.
-    tls_verified = (
-        args.ca_file is not None
-        and urllib.parse.urlparse(base).scheme.lower() == "https"
+    # without --ca-file or a validated environment bundle the
+    # session does not authenticate the GUI (session.verify=False),
+    # and http:// has no TLS at all, so an interceptor could read
+    # or forge the readback. Fail closed (no download) and leave
+    # the ambiguous result unconfirmed.
+    tls_verified = isinstance(ca_verify, str) and (
+        urllib.parse.urlparse(base).scheme.lower() == "https"
     )
     if not tls_verified:
         print(
             "error: ambiguous restore response and no TLS-verified "
-            "HTTPS (--ca-file with an https:// base URL) for the "
-            "verification readback; refusing to download the live "
-            "config over an unverified session — pass --ca-file "
-            f"with a trusted CA bundle to enable it; {recovery}",
+            "HTTPS (--ca-file or a REQUESTS_CA_BUNDLE/CURL_CA_BUNDLE "
+            "bundle with an https:// base URL) for the verification "
+            "readback; refusing to download the live config over an "
+            "unverified session — pass --ca-file or set a valid "
+            f"environment bundle to enable it; {recovery}",
             file=sys.stderr,
         )
         return 1

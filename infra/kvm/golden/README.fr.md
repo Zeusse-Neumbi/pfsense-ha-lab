@@ -51,6 +51,7 @@ de `config.xml` dans le dépôt Git.
 | `PFSENSE_USER` | Utilisateur GUI/SSH (défaut : `admin`) |
 | `PFSENSE_PASSWORD` | Mot de passe GUI/SSH. Requis pour `export-configs` ; `verify` n'exécute ses contrôles SSH que s'il est défini (sinon `[SKIP]` et code 2, sauf `--allow-skip-ssh`). Ne jamais le passer en argument CLI (historique shell / liste des processus), ne jamais le committer. Jusqu'à son changement, c'est le mot de passe par défaut de l'installateur. |
 | `PFSENSE_HA_ALLOW_BACKUP_IN_REPO=1` | Dérogation exceptionnelle autorisant `export-configs` à écrire dans un arbre de travail Git. Désactivée par défaut ; voir « Emplacement des sauvegardes » ci-dessous. |
+| `REQUESTS_CA_BUNDLE` / `CURL_CA_BUNDLE` | Bundle de CA utilisé pour vérifier le TLS des GUI lorsque `--ca-file` est omis (`REQUESTS_CA_BUNDLE` d'abord ; doit être un fichier existant et lisible, validé avant toute requête privilégiée — une valeur invalide est rejetée, jamais silencieusement ignorée). Un `--ca-file` explicite l'emporte sur les deux. Sans aucun des deux, le TLS n'est pas vérifié (avertissement explicite). |
 
 ```bash
 export PFSENSE_PASSWORD='…'   # depuis votre coffre de secrets, pas depuis Git
@@ -65,8 +66,9 @@ Depuis la racine du dépôt :
 /usr/bin/python3 infra/kvm/golden/golden.py verify           # contrôles stricts, résumé PASS/FAIL/SKIP
 /usr/bin/python3 infra/kvm/golden/golden.py export-configs   # sauvegardes privées config.xml + SHA-256
 /usr/bin/python3 infra/kvm/golden/golden.py snapshot         # arrêt gracieux, snapshots dorés, VM laissées éteintes
-# TLS GUI : non vérifié (avertissement explicite) sauf --ca-file CA.pem
-# (avant ou après la sous-commande) ; clés SSH : RejectPolicy sauf
+# TLS GUI : non vérifié (avertissement explicite) seulement lorsque ni
+# --ca-file CA.pem (avant ou après la sous-commande) ni un bundle valide
+# REQUESTS_CA_BUNDLE/CURL_CA_BUNDLE n'est fourni ; clés SSH : RejectPolicy sauf
 # amorçage ssh-keyscan/OpenSSH ou `verify --auto-add-host-key`.
 ```
 
@@ -81,7 +83,10 @@ marche sont laissées telles quelles), puis attend jusqu'à
 `https://10.10.20.252/` et `https://10.10.20.253/` répondent HTTP 200.
 Le TLS est **non vérifié par défaut, avec un avertissement explicite**
 (les GUI du lab utilisent des certificats auto-signés) ; passer
-`--ca-file <bundle>` pour vérifier. C'est la seule sous-commande qui
+`--ca-file <bundle>` pour vérifier — ou définir un bundle
+d'environnement `REQUESTS_CA_BUNDLE`/`CURL_CA_BUNDLE` valide, utilisé
+lorsque `--ca-file` est omis (le flag l'emporte lorsque les deux sont
+présents). C'est la seule sous-commande qui
 change l'état d'alimentation des VM, hors l'arrêt dans `snapshot`.
 
 ### `verify`
@@ -131,8 +136,12 @@ Emplacement des sauvegardes et politique de secrets :
   `0700` ; chaque fichier est écrit atomiquement (temporaire dans le
   même répertoire + renommage) en mode `0600`. Ce sont des `config.xml`
   **en clair**, protégés par ces modes, non chiffrés.
-  `--backup-dir PATH` remplace le répertoire. Le TLS GUI est non
-  vérifié sauf `--ca-file` (avertissement explicite).
+  `--backup-dir PATH` remplace le répertoire. Le TLS GUI est vérifié
+  par rapport à `--ca-file` lorsqu'il est fourni, sinon par rapport à
+  un bundle d'environnement `REQUESTS_CA_BUNDLE`/`CURL_CA_BUNDLE`
+  validé (transmis comme `verify` par requête sur chaque requête de
+  connexion/téléchargement) ; il n'est non vérifié (avertissement
+  explicite) que lorsque ni l'un ni l'autre n'est présent.
 - L'écriture dans un arbre de travail Git est **refusée par
   défaut** (contrôle avant toute connexion), même avec
   `--backup-dir` ; définir `PFSENSE_HA_ALLOW_BACKUP_IN_REPO=1`

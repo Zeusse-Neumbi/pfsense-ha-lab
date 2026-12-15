@@ -217,8 +217,15 @@ l'étape d'amorçage qui le rend possible.
    fiable et/ou activer les remplacements globaux du tableau de bord
    reflétant ce fichier (`reviews.auto_approvals.enabled: true`,
    `reviews.fail_commit_status: true`,
+   `reviews.auto_approvals.max_merge_risk: low`,
    `reviews.auto_approvals.approve_on_skipped_review: false`,
-   `reviews.auto_approvals.allow_author_approval: false`). Les
+   `reviews.auto_approvals.allow_author_approval: false`). Lorsque la
+   branche par défaut est la source de configuration, laisser aussi
+   « Allow configuration changes from trusted PRs » (« autoriser les
+   changements de configuration depuis des PR fiables ») **désactivé**
+   dans le tableau de bord, afin qu'une PR fiable ne puisse pas modifier
+   `.coderabbit.yaml` (par exemple pour retirer la limite de risque de
+   fusion) puis être approuvée selon sa propre politique affaiblie. Les
    remplacements globaux sont essentiels tant que `main` porte encore
    l'ancien fichier qui désactive les approbations : une source `main`
    seule lirait alors une politique qui ne peut jamais approuver, et la
@@ -230,12 +237,23 @@ l'étape d'amorçage qui le rend possible.
 2. **Vérifier une approbation fraîche avant d'imposer la règle de
    fusion.** Ouvrir ou pousser une PR de test (la PR de configuration
    elle-même peut servir, jugée selon la politique du tableau de bord de
-   l'étape 1), commenter `@coderabbitai configuration` pour afficher la
-   configuration résolue, `@coderabbitai full review` pour forcer une
-   revue fraîche, puis vérifier via l'endpoint REST paginé des revues
-   (`gh api --paginate repos/Zeusse-Neumbi/pfsense-ha-lab/pulls/<N>/reviews`)
-   que `coderabbitai[bot]` a soumis `APPROVED` sur le SHA de tête courant
-   exact. Tant que ce n'est pas vérifié, la porte d'approbation n'est pas
+   l'étape 1). Avant de demander la revue, noter le SHA de tête courant
+   et la dernière revue existante de `coderabbitai[bot]`
+   (`submitted_at`/`id`) via l'endpoint REST paginé des revues
+   (`gh api --paginate repos/Zeusse-Neumbi/pfsense-ha-lab/pulls/<N>/reviews`) ;
+   la revue demandée est celle soumise **après** ce point. Commenter
+   `@coderabbitai configuration` pour afficher la configuration résolue,
+   `@coderabbitai full review` pour forcer une revue fraîche, attendre
+   la fin de cette revue demandée, puis vérifier via le même endpoint
+   paginé qu'une **nouvelle** revue de `coderabbitai[bot]` avec l'état
+   `APPROVED` et un `commit_id` égal au SHA de tête courant exact a été
+   soumise après la demande (un `id`/`submitted_at` de revue postérieur
+   à celui noté auparavant). Une approbation antérieure à la demande de
+   revue ne satisfait pas ce contrôle, même si elle porte sur le même
+   SHA de tête — changer les réglages du tableau de bord ne change pas
+   le SHA, donc une approbation antérieure à la demande ne prouve rien
+   quant à la politique fiable. Tant que ce n'est pas vérifié, la porte
+   d'approbation n'est pas
    active : ne fusionnez pas en vous y fiant et n'activez pas l'exigence
    d'approbation dans la protection de branche ; corrigez plutôt le
    plan, les sièges, les permissions ou la source — ne contournez jamais

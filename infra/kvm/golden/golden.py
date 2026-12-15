@@ -14,8 +14,10 @@ files 0600, written atomically) and only their SHA-256 hashes are meant
 for the build log. Run it with ``/usr/bin/python3`` (the host
 ``python3`` may resolve to a Sage interpreter without paramiko /
 requests). TLS to the self-signed GUIs is unverified unless
-``--ca-file`` is given (a loud warning is printed then, and only
-then). SSH verification defaults to RejectPolicy: seed
+``--ca-file`` is given or a validated
+``REQUESTS_CA_BUNDLE``/``CURL_CA_BUNDLE`` environment bundle is set
+(a loud warning is printed only when neither is present). SSH
+verification defaults to RejectPolicy: seed
 ``~/.ssh/known_hosts`` with ``ssh-keyscan``/an OpenSSH login first, or
 pass ``verify --auto-add-host-key`` for explicit first-contact TOFU.
 
@@ -45,6 +47,11 @@ Environment:
   PFSENSE_HA_ALLOW_BACKUP_IN_REPO=1
                                 Exceptionally allow export-configs to
                                 write inside a git working tree.
+  REQUESTS_CA_BUNDLE / CURL_CA_BUNDLE
+                                CA bundle used to verify GUI TLS when
+                                --ca-file is omitted (validated before
+                                any privileged request; --ca-file wins
+                                when both are given).
 
 Requirements: Python 3.10+ (stdlib only, except: ``requests`` for
 export-configs and ``paramiko`` for SSH verify, imported lazily so
@@ -106,15 +113,60 @@ def warn_unverified_tls() -> None:
     print(
         "WARNING: TLS verification DISABLED for the lab GUIs "
         "(self-signed certificates, verify=False); pass --ca-file "
-        "to verify the GUI certificate",
+        "or set REQUESTS_CA_BUNDLE/CURL_CA_BUNDLE to verify the GUI "
+        "certificate",
         file=sys.stderr,
     )
 
 
+CA_ENV_VARS = ("REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE")
+
+
+def env_ca_bundle(environ=None) -> str | None:
+    """Validated CA bundle from the environment, or ``None``.
+
+    Mirrors Requests precedence (``REQUESTS_CA_BUNDLE`` before
+    ``CURL_CA_BUNDLE``): the first non-empty variable wins. A set
+    variable must point at an existing readable file — anything
+    else raises ``GoldenError`` so an explicitly configured trust
+    bundle is never silently ignored in favour of unverified TLS.
+    """
+    env = os.environ if environ is None else environ
+    for name in CA_ENV_VARS:
+        value = env.get(name)
+        if not value:
+            continue
+        candidate = Path(value).expanduser()
+        if not candidate.is_file() or not os.access(candidate, os.R_OK):
+            raise GoldenError(
+                f"{name} is set to {value!r} but is not an existing "
+                "readable file; fix it or unset it (refusing to "
+                "silently ignore an explicitly configured CA bundle)"
+            )
+        return str(candidate)
+    return None
+
+
+def resolve_ca_verify(
+    ca_file: Path | str | None, environ=None
+) -> str | bool:
+    """Per-request ``verify``: explicit ``--ca-file`` wins, else a
+    validated environment bundle, else ``False`` (the historical
+    unverified lab behaviour, with a loud warning at the call site)."""
+    if ca_file:
+        return str(ca_file)
+    env_bundle = env_ca_bundle(environ)
+    return env_bundle if env_bundle is not None else False
+
+
 def ssl_context_for(ca_file: Path | str | None) -> ssl.SSLContext:
-    """Verified context for --ca-file, else unverified (+ loud warning)."""
+    """Verified context for --ca-file or a validated environment
+    bundle, else unverified (+ loud warning)."""
     if ca_file:
         return ssl.create_default_context(cafile=str(ca_file))
+    env_bundle = env_ca_bundle()
+    if env_bundle is not None:
+        return ssl.create_default_context(cafile=env_bundle)
     warn_unverified_tls()
     context = ssl.create_default_context()
     context.check_hostname = False
@@ -311,8 +363,10 @@ def gui_check(
 ) -> tuple[bool, str]:
     """GET url; return (reachable_200, detail).
 
-    TLS is verified against ``ca_file`` when given; otherwise it is
-    unverified and a loud warning is printed (once per process).
+    TLS is verified against ``ca_file`` when given, else against a
+    validated REQUESTS_CA_BUNDLE/CURL_CA_BUNDLE environment bundle;
+    only when neither is present is it unverified (loud warning,
+    once per process).
     """
     request = urllib.request.Request(
         url, headers={"User-Agent": "pfsense-ha-lab golden.py"}
@@ -695,14 +749,17 @@ def fetch_config(
 
     base = f"https://{node.lan_ip}"
     session = requests.Session()
+    # Resolve TLS verification before any privileged request:
+    # explicit --ca-file wins; otherwise a validated
+    # REQUESTS_CA_BUNDLE/CURL_CA_BUNDLE environment bundle is used
+    # (an invalid one raises here, never silently ignored); only
+    # when neither is present does this stay explicitly False.
     # Pass the selected bundle on every request as well as on the
-    # session: REQUESTS_CA_BUNDLE/CURL_CA_BUNDLE in the environment
-    # would otherwise override session.verify and discard --ca-file.
-    # Per-request verify wins over the environment while proxy/netrc
-    # handling is preserved.
-    ca_verify: str | bool = str(ca_file) if ca_file else False
+    # session: per-request verify wins over the environment while
+    # proxy/netrc handling is preserved.
+    ca_verify = resolve_ca_verify(ca_file)
     session.verify = ca_verify
-    if not ca_file:
+    if ca_verify is False:
         # Lab GUIs use self-signed certificates: unverified, loudly.
         warn_unverified_tls()
     try:
@@ -1096,14 +1153,17 @@ def build_parser() -> argparse.ArgumentParser:
     # Top-level --ca-file (before the subcommand) plus a SUPPRESS-default
     # copy on each TLS-using subcommand, so both
     # `golden.py --ca-file CA verify` and `golden.py verify --ca-file CA`
-    # work. Without it, GUI TLS is unverified and a loud warning prints.
+    # work. Without it, a validated REQUESTS_CA_BUNDLE/CURL_CA_BUNDLE
+    # environment bundle is used; only with neither is GUI TLS
+    # unverified (loud warning).
     parser.add_argument(
         "--ca-file",
         type=Path,
         default=None,
         help=(
             "CA bundle to verify the (self-signed) GUI certificates "
-            "against; without it TLS is unverified (loud warning)"
+            "against (wins over REQUESTS_CA_BUNDLE/CURL_CA_BUNDLE; "
+            "without either TLS is unverified, loud warning)"
         ),
     )
 
