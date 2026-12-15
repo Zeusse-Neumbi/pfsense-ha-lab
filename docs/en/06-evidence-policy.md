@@ -99,7 +99,8 @@ the run directory or tracked in git; an unreadable artifact file is an
 error, and a symlinked artifact (or a path resolving outside the run
 directory, e.g. through a symlinked subdirectory) is rejected without
 reading the target, so metadata cannot make the validator read files
-outside the evidence store. Only `.pcap`/`.pcapng` captures absent from
+outside the evidence store; a symlinked `metadata.json` is rejected
+the same way. Only `.pcap`/`.pcapng` captures absent from
 disk and git (gitignored) are checked for hash format only — an absent
 non-capture artifact fails validation. That absent-capture allowance is
 for this

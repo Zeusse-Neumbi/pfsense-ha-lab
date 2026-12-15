@@ -30,7 +30,10 @@ Rules enforced here:
     resolving outside the run (e.g. through a symlinked directory), is
     rejected without reading or disclosing the target's hash/size, so
     repository-supplied metadata cannot make the validator read files
-    outside the evidence store. Only absent .pcap/.pcapng captures
+    outside the evidence store. The same containment applies to
+    metadata.json itself: a symlinked metadata file, or one resolving
+    outside its run directory, is rejected without being read. Only
+    absent .pcap/.pcapng captures
     (gitignored, absent from disk/git) are allowed with only their hash
     format checked — an absent non-capture
     artifact fails. The collector's publication validation opts into
@@ -490,10 +493,37 @@ def validate_metadata_file(
     run_dir_name: str | None = None,
     require_present_artifacts: bool = False,
 ) -> list[str]:
-    """Validate one metadata.json file on disk (including artifact hashes)."""
+    """Validate one metadata.json file on disk (including artifact hashes).
+
+    metadata.json must be a regular file inside its run directory: a
+    symlinked metadata file, or a path resolving outside the run (e.g.
+    through a symlinked directory), is rejected before anything is read.
+    """
     name = run_dir_name or path.parent.name
+    run_dir = path.parent
+    if path.is_symlink():
+        return [
+            f"{name}: metadata.json is a symlink; it must be a regular "
+            "file inside the run directory"
+        ]
+    if run_dir.is_symlink():
+        # The run directory itself (or the directory holding the file) is
+        # a symlink: the metadata would be read from wherever it points,
+        # outside the lexical run directory. (Only the final parent
+        # component is checked, so symlinked ancestors above the run —
+        # e.g. /tmp on some systems — remain fine.)
+        return [f"{name}: metadata.json escapes the run directory"]
     try:
-        text = path.read_text(encoding="utf-8")
+        path.resolve().relative_to(run_dir.resolve())
+    except ValueError:
+        return [f"{name}: metadata.json escapes the run directory"]
+    try:
+        # O_NOFOLLOW where available, so a symlink swapped in after the
+        # checks above is never followed either.
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(path, flags)
+        with os.fdopen(fd, encoding="utf-8") as handle:
+            text = handle.read()
     except OSError as exc:
         return [f"{name}: cannot read metadata.json: {exc}"]
     try:

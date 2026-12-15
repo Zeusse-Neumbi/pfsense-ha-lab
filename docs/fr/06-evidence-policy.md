@@ -111,9 +111,10 @@ illisibile est une erreur, et un artefact suivi par un lien symbolique
 (ou un chemin qui se résout hors du répertoire de run, par exemple via
 un sous-répertoire lié symboliquement) est rejeté sans lecture de la
 cible, de sorte que les métadonnées ne peuvent pas faire lire au
-validateur des fichiers hors du magasin de preuves. Seules les captures
-`.pcap`/`.pcapng` absentes du disque et de git (ignorées par git) ne sont
-contrôlées qu'au niveau du
+validateur des fichiers hors du magasin de preuves ; un `metadata.json`
+suivi par un lien symbolique est rejeté de la même manière. Seules les
+captures `.pcap`/`.pcapng` absentes du disque et de git (ignorées par
+git) ne sont contrôlées qu'au niveau du
 format du hash — un artefact non-capture absent fait échouer la validation.
 Cette tolérance pour les captures absentes vaut pour ce contrôle de
 checkout autonome/de CI (`make check`), qui valide des preuves commitées

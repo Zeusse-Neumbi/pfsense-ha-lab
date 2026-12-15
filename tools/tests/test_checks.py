@@ -410,6 +410,113 @@ class TestCheckEvidence(unittest.TestCase):
             errors, _ = check_evidence.check_root(root)
             self.assertEqual(errors, [])
 
+    def test_symlinked_metadata_json_rejected_without_reading_target(self):
+        # metadata.json symlink -> file outside the run (even with fully
+        # valid contents) is rejected before reading; a symlink to a
+        # regular file inside the run is rejected too. The errors must
+        # not disclose the target's contents or path. Restoring a
+        # regular metadata.json passes again.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            metadata = valid_metadata(operator="LEAKMARKER-outside")
+            run_dir = write_run(root, VALID_RUN_ID, metadata)
+            (run_dir / "ping.log").write_bytes(PING_LOG_BYTES)
+            outside = root / "outside-metadata-LEAKMARKER.json"
+            outside.write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
+            inside_target = run_dir / "real-metadata.json"
+            inside_target.write_text(
+                json.dumps(metadata, indent=2) + "\n", encoding="utf-8"
+            )
+            meta_path = run_dir / "metadata.json"
+            for target in (outside, inside_target):
+                with self.subTest(target_is_outside=target == outside):
+                    meta_path.unlink()
+                    try:
+                        meta_path.symlink_to(target)
+                    except OSError as exc:  # pragma: no cover - no symlink support
+                        self.skipTest(f"symlinks unavailable: {exc}")
+                    errors, _ = check_evidence.check_root(root)
+                    joined = "\n".join(errors)
+                    self.assertTrue(
+                        any("metadata.json is a symlink" in e for e in errors),
+                        errors,
+                    )
+                    self.assertNotIn("LEAKMARKER", joined)
+                    self.assertNotIn(outside.name, joined)
+                    # Direct API agrees with the checkout scan.
+                    errors = check_evidence.validate_metadata_file(meta_path)
+                    self.assertTrue(
+                        any("metadata.json is a symlink" in e for e in errors),
+                        errors,
+                    )
+            # Regular metadata.json file: passes again.
+            meta_path.unlink()
+            meta_path.write_text(
+                json.dumps(valid_metadata(), indent=2) + "\n", encoding="utf-8"
+            )
+            errors, _ = check_evidence.check_root(root)
+            self.assertEqual(errors, [])
+
+    def test_metadata_via_symlinked_directory_rejected(self):
+        # metadata.json reached through a symlinked directory inside the
+        # run but resolving outside it: rejected by containment, without
+        # reading the outside file.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            outside_dir = root / "outside-meta-dir"
+            outside_dir.mkdir()
+            (outside_dir / "metadata.json").write_text(
+                json.dumps(valid_metadata(operator="LEAKMARKER-dir")),
+                encoding="utf-8",
+            )
+            run_dir = root / "results" / "raw" / VALID_RUN_ID
+            run_dir.mkdir(parents=True)
+            try:
+                (run_dir / "linkdir").symlink_to(
+                    outside_dir, target_is_directory=True
+                )
+            except OSError as exc:  # pragma: no cover - no symlink support
+                self.skipTest(f"symlinks unavailable: {exc}")
+            errors = check_evidence.validate_metadata_file(
+                run_dir / "linkdir" / "metadata.json",
+                run_dir_name=VALID_RUN_ID,
+            )
+            joined = "\n".join(errors)
+            self.assertTrue(
+                any("metadata.json escapes the run directory" in e for e in errors),
+                errors,
+            )
+            self.assertNotIn("LEAKMARKER", joined)
+
+    def test_symlinked_run_directory_rejected_by_check_root(self):
+        # A run directory entry that is a symlink to a directory outside
+        # results/raw must not let checkout validation read (and pass)
+        # metadata/artifacts from outside the evidence store.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            outside_run = root / "outside-run"
+            outside_run.mkdir()
+            (outside_run / "metadata.json").write_text(
+                json.dumps(valid_metadata(operator="LEAKMARKER-rundir")),
+                encoding="utf-8",
+            )
+            (outside_run / "ping.log").write_bytes(PING_LOG_BYTES)
+            raw = root / "results" / "raw"
+            raw.mkdir(parents=True)
+            try:
+                (raw / VALID_RUN_ID).symlink_to(
+                    outside_run, target_is_directory=True
+                )
+            except OSError as exc:  # pragma: no cover - no symlink support
+                self.skipTest(f"symlinks unavailable: {exc}")
+            errors, _ = check_evidence.check_root(root)
+            joined = "\n".join(errors)
+            self.assertTrue(
+                any("metadata.json escapes the run directory" in e for e in errors),
+                errors,
+            )
+            self.assertNotIn("LEAKMARKER", joined)
+
     def test_artifact_hashing_streams_in_chunks(self):
         # >1 MiB so the default chunk size reads it in several chunks;
         # read_bytes (whole-file load) must never be used on this path.
