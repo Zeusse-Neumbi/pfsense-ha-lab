@@ -1,0 +1,102 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# CodeRabbit review configuration (schema V2: no version field means V2).
+# Rationale and activation steps: docs/en/07-coderabbit.md (+ FR twin).
+# No secrets or tokens belong in this file.
+
+language: en-US
+tone_instructions: "Review in English, concisely. Flag only issues a maintainer should fix before merge, and name the repository rule behind each finding."
+
+reviews:
+  profile: chill
+  high_level_summary: true
+  high_level_summary_instructions: "Summarize what changed and why. Call out bilingual twin updates, any new results/raw run, secret-hygiene risks, and whether the linked issue (Closes or Refs) is addressed."
+  abort_on_close: true
+  review_progress: true
+  commit_status: true
+  fail_commit_status: false
+  poem: false
+  in_progress_fortune: false
+  # Advisory only: the legacy request_changes_workflow key is a deprecated
+  # alias of auto_approvals.enabled in the current schema, so the modern
+  # key is set explicitly instead. CodeRabbit neither approves nor blocks.
+  auto_approvals:
+    enabled: false
+
+  auto_review:
+    enabled: true
+    drafts: false
+    base_branches:
+      - "^main$"
+    auto_incremental_review: true
+    auto_pause_after_reviewed_commits: 2
+
+  # Exclusions only: any include pattern would turn this list into an
+  # allowlist and stop review of everything else (code, docs, config).
+  path_filters:
+    - "!infra/kvm/images/**"
+    - "!**/*.iso"
+    - "!**/*.qcow2"
+    - "!**/*.vdi"
+    - "!**/*.vmdk"
+    - "!**/*.img"
+    - "!results/raw/**/*.pcap"
+    - "!results/raw/**/*.pcapng"
+    - "!**/*.pcap"
+    - "!**/*.pcapng"
+    - "!**/config.xml"
+    - "!**/config.xml.*"
+    - "!**/vault.yml"
+    - "!**/.env"
+    - "!**/*.env.local"
+    - "!**/__pycache__/**"
+    - "!**/*.pyc"
+
+  tools:
+    shellcheck:
+      enabled: true
+    ruff:
+      enabled: true
+    yamllint:
+      enabled: true
+    actionlint:
+      enabled: true
+    gitleaks:
+      enabled: true
+
+  path_instructions:
+    - path: "**/*.en.md"
+      instructions: |
+        Bilingual rule: every English human-facing document needs its French twin at the matching .fr.md path (docs/en/<same path> under docs/fr, README.en.md beside README.fr.md, CONTRIBUTING.en.md beside CONTRIBUTING.fr.md, experiments/E0X and infra/*/README pairs likewise, enforced by tools/check_i18n.py). Flag a change that edits only one language, leaves untranslated English in the French twin or vice versa, or breaks the cross-language relative links between twins.
+    - path: "**/*.fr.md"
+      instructions: |
+        Bilingual rule: every French human-facing document needs its English twin at the matching .en.md path (docs/fr/<same path> under docs/en, README.fr.md beside README.en.md, CONTRIBUTING.fr.md beside CONTRIBUTING.en.md, experiments/E0X and infra/*/README pairs likewise, enforced by tools/check_i18n.py). Flag a change that edits only one language, leaves untranslated French in the English twin or vice versa, or breaks the cross-language relative links between twins.
+    - path: "README.md"
+      instructions: |
+        Bilingual rule: the root README.md is the English half of the README.md / README.fr.md pair checked by tools/check_i18n.py. Flag changes here whose README.fr.md twin is not updated to match, or whose twin link at the top of the file breaks.
+    - path: "docs/en/**"
+      instructions: |
+        Bilingual rule: every document under docs/en/<path> needs its French twin at docs/fr/<same path>, enforced by tools/check_i18n.py (pairing is by relative path; docs files do not carry an .en suffix). Flag a change that edits only the English half, leaves untranslated English in the French twin or vice versa, or breaks the cross-language relative links between twins.
+    - path: "docs/fr/**"
+      instructions: |
+        Bilingual rule: every document under docs/fr/<path> needs its English twin at docs/en/<same path>, enforced by tools/check_i18n.py (pairing is by relative path; docs files do not carry a .fr suffix). Flag a change that edits only the French half, leaves untranslated French in the English twin or vice versa, or breaks the cross-language relative links between twins.
+    - path: "results/raw/**"
+      instructions: |
+        Evidence is append-only (docs/en/06-evidence-policy.md): never edit, rename, or delete any file of an existing run under results/raw/<run-id>/. A new run must use run-id format YYYYMMDDTHHMMSSZ-e0X-rNN equal to the directory name and to metadata.json run_id, with experiment_id E01 to E08 matching the run-id, and every required metadata field present (hypothesis, started_utc, operator, git_commit, snapshot, pfsense_version, config_sha256, notes, artifacts). Flag violations, missing artifacts hashes, config content instead of config SHA-256 hashes, and any sign of a fabricated or back-dated run; corrections must be a new run-id referencing the superseded run in notes.
+    - path: "**/*.sh"
+      instructions: |
+        Shell safety in harness/ and infra/: scripts must pass shellcheck via make check-scripts (quote every expansion, no unquoted variables in paths or commands). Host-mutating actions (virsh destroy/start, ip link changes, nft or iptables changes, edits under /etc or /sys) must be safe by default: print-only dry-run unless an explicit apply flag is given, guarded by LAB_CONFIRM=YES or an equivalent confirmation like harness/inject_fault.sh, and must use set -euo pipefail (a read-only checker may use set -u). Flag destructive commands without such a guard, missing argument validation, and anything that can delete or overwrite evidence, VM disks, or snapshots.
+    - path: "harness/**"
+      instructions: |
+        Harness scripts gate experiments: steady-state checks run before any fault injection, and evidence collection must refuse to overwrite an existing run (harness/collect_evidence.sh pattern). Flag changes that write into an existing results/raw run, skip the steady-state gate, mutate a firewall or tap without the dry-run plus LAB_CONFIRM=YES guard, or echo credentials.
+    - path: "tools/**/*.py"
+      instructions: |
+        Repository checkers in tools/ are offline and stdlib-only (see CONTRIBUTING.en.md): make check must never download anything or need a VM. Flag new third-party imports in tools/*.py, network calls, non-deterministic output ordering, and weakened assertions. New or changed checks need tests under tools/tests (ruff-clean, run by make check-python). Flag secret patterns or forbidden artefacts (config.xml, vault.yml, .env, disk images, captures) appearing in tracked text, and never suggest committing them.
+    - path: "infra/**"
+      instructions: |
+        Infrastructure as committed here is templates and examples only: KVM domain XML must stay well-formed (make check-xml), addresses must stay consistent with docs/en/02-address-plan.md, and inventory files must remain examples. Flag committed disk images, ISOs, captures, config.xml backups, vault files, or real credentials; flag hardcoded secrets or host paths that break on another machine. Disk and installer artefacts belong in the gitignored infra/kvm/images directory, never in git.
+    - path: ".github/**"
+      instructions: |
+        GitHub workflow conventions: PR titles use Conventional Commits and PR bodies link the issue with Closes #N or Refs #N plus Summary and Verification sections, enforced deterministically by the pr-policy CI job (tools/check_pr_metadata.py) and the pull request template. Workflow jobs keep least-privilege permissions (contents read, pull-requests read), reference actions by major-version tags as in the existing ci.yml, and never embed secrets. Flag any change that weakens the required checks hygiene, python, or pr-policy, or that adds a step needing a secret this repository does not have. Issue and PR templates stay English-only canonical text.
+    - path: "experiments/**"
+      instructions: |
+        Experiment protocols (E01 to E08) are reviewed and merged before anything runs: hypothesis first, results second. Flag a protocol change that drops repetitions or pass/fail criteria, edits results instead of appending a new run, or changes only one of the README.en.md / README.fr.md twins.
