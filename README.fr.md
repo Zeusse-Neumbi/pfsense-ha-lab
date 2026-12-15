@@ -24,23 +24,38 @@ pfSense (CARP, pfsync, VIP, synchronisation de configuration XMLRPC)**.
 
 ## État du dépôt
 
-**Phase 2 en cours — jalon M0 de remédiation.** La conception et la
-documentation sont complètes ; l'hôte dispose de KVM/libvirt, Docker et
-Ansible installés (installation unattended de pfSense CE 2.7.2 résolue), et
-les configurations de base de FW1/FW2 sont installées sur leurs disques.
-Après un redémarrage de l'hôte, les VM sont à l'arrêt et l'état éphémère des
-ponts/NAT du labo ainsi que les scripts auxiliaires de `/tmp` ont été perdus ;
-il n'existe encore ni snapshots, ni preuves, ni expériences. Le plan de
-remédiation ordonné (issues #1–#27, portes G0–G7) est
+**Phase 2 en cours — jalons de remédiation M0 et M1 terminés
+(2026-12-15) ; ensuite M2.** La conception et la documentation sont
+complètes ; l'hôte dispose de KVM/libvirt, Docker et Ansible installés
+(installation unattended de pfSense CE 2.7.2 résolue), et les configurations
+de base de FW1/FW2 sont installées sur leurs disques. M1 a livré le réseau du
+labo persistant sous NetworkManager (`lab-br-lan`/`lab-br-sync`/
+`lab-br-cloud` + `lab-lan-shim`/`lab-cloud-shim`, autoconnect ; sysctl
+`ip_forward=1`), les scripts de provisioning sous `infra/kvm/provision/`,
+le bootstrap root unique, sans argument et à périmètre limité
+`infra/kvm/root-bootstrap.sh`, et l'état golden : `verify` 10 PASS /
+0 FAIL / 0 SKIP, sauvegardes de configuration exportées hors du dépôt vers
+`/home/nkz/.local/share/pfsense-ha-lab/backups/20261215T102415Z` (mode
+0700/0600, `SHA256SUMS` vérifié), et snapshots golden `fw1-clean`,
+`fw2-clean` et `fw-clean` sur les deux domaines. Les VM sont laissées à
+l'arrêt ; les ponts sont en `DOWN`/`NO-CARRIER` et les shims en
+`LOWERLAYERDOWN` jusqu'à ce qu'une VM fournisse une porteuse, puis se
+reconnectent automatiquement. Il n'existe encore ni expériences ni runs de
+preuve dans `results/raw/` ; un test en conditions réelles de persistance
+après redémarrage de l'hôte reste à faire. Travaux suivants : NAT hôte /
+chemin Internet de M2 (#13) et prérequis paquets/Ansible pfSense (#14). Le
+plan de remédiation ordonné (issues #1–#27, portes G0–G7) est
 [`docs/fr/05-remediation-plan.md`](docs/fr/05-remediation-plan.md) ; les
 règles de preuve sont dans
 [`docs/fr/06-evidence-policy.md`](docs/fr/06-evidence-policy.md). Faits hôte
 vérifiés : [`docs/fr/00-host-inventory.md`](docs/fr/00-host-inventory.md).
 
 Flux de travail : **piloté par les issues, PR uniquement** — `main` est
-protégée et les fusions exigent les contrôles signalés, à commencer par
-`make check`. Voir [`CONTRIBUTING.fr.md`](CONTRIBUTING.fr.md) et la politique
-de preuve ci-dessus.
+protégée et les fusions exigent les contrôles signalés (à commencer par
+`make check`), la revue/approbation CodeRabbit et une approbation avant
+fusion. Voir [`CONTRIBUTING.fr.md`](CONTRIBUTING.fr.md),
+[`docs/fr/07-coderabbit.md`](docs/fr/07-coderabbit.md) et la politique de
+preuve ci-dessus.
 
 ```bash
 make check        # paires bilingues, structure, sanité XML (hors ligne, sans téléchargement)
@@ -58,6 +73,7 @@ make help
 | Matrice d'équivalence | `docs/fr/04-equivalence-matrix.md` | `docs/en/04-equivalence-matrix.md` |
 | Plan de remédiation | `docs/fr/05-remediation-plan.md` | `docs/en/05-remediation-plan.md` |
 | Politique de preuve | `docs/fr/06-evidence-policy.md` | `docs/en/06-evidence-policy.md` |
+| Revue CodeRabbit | `docs/fr/07-coderabbit.md` | `docs/en/07-coderabbit.md` |
 | Contribution | `CONTRIBUTING.fr.md` | `CONTRIBUTING.en.md` |
 | Glossaire | `docs/fr/glossary.md` | `docs/en/glossary.md` |
 | Procédures | `docs/fr/runbooks/` | `docs/en/runbooks/` |

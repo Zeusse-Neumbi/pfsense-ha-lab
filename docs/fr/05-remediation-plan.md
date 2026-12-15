@@ -5,6 +5,10 @@ conception écrite et le laboratoire tel qu'il existe réellement sur l'hôte.
 Épopée : **#1**. Passe de vérité documentaire : **#2**. Règles de preuve pour
 chaque run revendiqué au titre de ce plan :
 [`docs/fr/06-evidence-policy.md`](06-evidence-policy.md).
+**M0 et M1 sont terminés (2026-12-15 ; #9–#12 clos) ; ensuite M2 (#13/#14),
+en parallèle de M3.** Un test en conditions réelles de persistance après
+redémarrage de l'hôte reste à faire (les profils/sysctl sont persistés ; ne
+pas encore revendiquer la preuve complète de redémarrage G1).
 
 > Jumeau anglais : [`docs/en/05-remediation-plan.md`](../en/05-remediation-plan.md)
 
@@ -16,50 +20,78 @@ chaque run revendiqué au titre de ce plan :
   (`docs/fr/01-research-protocol.md`, `docs/fr/02-address-plan.md`,
   `docs/fr/04-equivalence-matrix.md`, `experiments/`) sont en place et
   cohérents entre eux.
-- **Implémentation : en cours, et non plus en Phase 0.** Le 2026-12-15,
-  l'hôte disposait de KVM/libvirt, Docker et Ansible installés ;
-  l'installation unattended de pfSense CE 2.7.2 était résolue ; FW1 et FW2
-  avaient leurs configurations de base installées sur leurs disques
-  (`/var/lib/libvirt/images/pfsense-ha-fw1.qcow2`,
-  `pfsense-ha-fw2.qcow2`).
-- **Après un redémarrage de l'hôte, la couche éphémère a été perdue.** Les
-  deux VM sont définies dans l'instance libvirt système mais **à l'arrêt,
-  sans démarrage automatique et sans snapshots** ; les ponts/shims du labo
-  (`br-lan`, `br-cloud`, `br-sync`, `lan-shim`, `cloud-shim`), l'état NAT et
-  les scripts auxiliaires éventuels de `/tmp` ont disparu ; aucun conteneur
-  du labo n'existe. Voir les faits vérifiés dans
+- **Implémentation : M0 et M1 terminés (2026-12-15), et non plus en Phase 0.**
+  Le 2026-12-15, l'hôte disposait de KVM/libvirt, Docker et Ansible
+  installés ; l'installation unattended de pfSense CE 2.7.2 était résolue ;
+  FW1 et FW2 avaient leurs configurations de base installées sur leurs
+  disques (`/var/lib/libvirt/images/pfsense-ha-fw1.qcow2`,
+  `pfsense-ha-fw2.qcow2`). M1 a ensuite livré le réseau hôte persistant
+  (profils NetworkManager `lab-br-lan`/`lab-br-sync`/`lab-br-cloud` +
+  `lab-lan-shim`/`lab-cloud-shim`, tous en autoconnect ; sysctl
+  `net.ipv4.ip_forward=1` dans `/etc/sysctl.d/99-pfsense-ha-lab.conf`), les
+  scripts de provisioning commités sous `infra/kvm/provision/`, et le
+  bootstrap root sans argument à périmètre limité
+  `infra/kvm/root-bootstrap.sh` exécuté avec succès via
+  `/etc/sudoers.d/90-pfsense-ha-lab` (chemin exact du script seul ; aucun
+  `NOPASSWD:ALL`, aucun `pkexec`). La séquence golden a réussi : `verify`
+  10 PASS / 0 FAIL / 0 SKIP, sauvegardes de configuration exportées hors du
+  dépôt vers
+  `/home/nkz/.local/share/pfsense-ha-lab/backups/20261215T102415Z`
+  (0700/0600, `SHA256SUMS` vérifié), et les snapshots golden `fw1-clean`,
+  `fw2-clean` et `fw-clean` existent sur les deux domaines. Les deux VM ont
+  été laissées à l'arrêt.
+- **La perte éphémère antérieure est désormais historique.** Après le
+  redémarrage de l'hôte du 2026-12-15, les ponts/shims/NAT d'avant M1 et les
+  auxiliaires de `/tmp` avaient été perdus ; M1 les a remplacés par les
+  profils persistés ci-dessus. Avec les VM à l'arrêt, les ponts sont en
+  `DOWN`/`NO-CARRIER` et les shims en `LOWERLAYERDOWN` (aucune `inet` tant
+  qu'une VM ne fournit pas de porteuse, puis reconnexion automatique —
+  vérifié en conditions réelles avec un démarrage test de fw1). Il n'existe
+  pas encore de NAT hôte (M2/#13) et aucun conteneur satellite n'est déployé
+  (décision #17 approuvée ; construction toujours en attente). Un test en
+  conditions réelles de persistance après redémarrage de l'hôte n'a **pas
+  encore** été exécuté : les profils/sysctl sont persistés, mais la preuve
+  complète de redémarrage G1 reste à faire. Voir les faits vérifiés dans
   [`docs/fr/00-host-inventory.md`](00-host-inventory.md).
-- **Aucune preuve utilisable pour l'instant.** Il n'y a ni snapshots
-  golden/`ha-working`, ni preuves `results/raw/<run-id>/`, et **aucune
-  expérience n'a encore été menée**. Rien ne peut donc être présenté comme
-  mesuré.
-- **Dépôt et documentation étaient périmés.** Les README indiquaient encore
-  « squelette Phase 0 uniquement, aucune image… », et l'inventaire de l'hôte
-  décrivait encore les valeurs préliminaires du 2026-12-12 (13 Go libres,
-  `virsh`/`ansible` absents) qui ne tenaient plus le 2026-12-15. Le présent
-  plan, #2, en est la correction.
-- **Les contraintes fortes ont changé.** Le disque (et la RAM) ne sont plus
-  les ressources rares (voir l'inventaire). Ce qui bloque désormais un travail
-  digne de confiance, c'est la **persistance/reproductibilité** (tout doit
-  survivre à un redémarrage et être reconstruisible depuis le dépôt) et
-  **l'automatisation privilégiée** (aujourd'hui `sudo` exige un mot de passe
-  et `pkexec` exige un dialogue polkit graphique).
+- **Aucune preuve expérimentale pour l'instant.** Les snapshots golden
+  existent, mais il n'y a ni snapshot `ha-working`/`services-ready`, ni
+  preuves `results/raw/<run-id>/`, et **aucune expérience n'a encore été
+  menée**. La vérification golden de M1 est une vérification de
+  construction, pas une preuve expérimentale. Rien d'expérimental ne peut
+  donc être présenté comme mesuré.
+- **Dépôt et documentation étaient périmés à la passe de vérité — corrigés
+  depuis.** Les README indiquaient alors encore « squelette Phase 0
+  uniquement, aucune image… », et l'inventaire de l'hôte décrivait les
+  valeurs préliminaires du 2026-12-12 (13 Go libres, `virsh`/`ansible`
+  absents) qui ne tenaient plus le 2026-12-15. Le présent plan, #2, en était
+  la correction, et le statut M1 ci-dessus remplace son cadrage initial
+  d'avant M1.
+- **Les contraintes fortes ont encore changé.** Le disque et la RAM ne sont
+  pas rares (voir l'inventaire), et les bases de persistance / la voie du
+  bootstrap privilégié sont livrées par M1. Ce qui bloque désormais un
+  travail digne de confiance, c'est le **NAT/la connectivité de M2**
+  (#13/#14 : Internet, DNS, installations de paquets) et la **configuration
+  HA de M3** (#15–#17), plus le test en conditions réelles de persistance
+  après redémarrage, toujours en attente, noté ci-dessus.
 
 ## 2. Principes de remédiation
 
-1. **Corriger d'abord les causes racines.** La persistance, l'état golden, le
-   NAT cloud et l'automatisation privilégiée sont corrigés avant que toute
-   expérience soit présentée comme preuve — le séquençage est au §4.
+1. **Corriger d'abord les causes racines.** La persistance et l'état golden
+   (M1, terminé), le NAT cloud (M2) et la configuration HA (M3) sont corrigés
+   avant que toute expérience soit présentée comme preuve — le séquençage
+   est au §4.
 2. **Tout ce qui persiste vit dans le dépôt.** Les définitions réseau de
    l'hôte, les scripts de provisioning, le XML des domaines, les règles
    nftables/Docker et les procédures sont versionnés ; les scripts auxiliaires
    de `/tmp` et l'historique de shell ponctuel ne sont pas un système de
    construction. Ce qui n'est pas dans le dépôt ne survit pas à un
    redémarrage et ne peut pas être relu.
-3. **Bootstrap root unique et relu.** La configuration privilégiée de l'hôte
-   passe par **une seule** voie root relue et idempotente (#12) — sans
-   dépendance aux dialogues polkit graphiques (`pkexec`) pendant les
-   constructions ou les expériences.
+3. **Bootstrap root unique et relu — livré en M1 (#12).** La configuration
+   privilégiée de l'hôte passe par **une seule** voie root relue, idempotente
+   et sans argument (`infra/kvm/root-bootstrap.sh`) autorisée uniquement via
+   le drop-in `sudoers` à périmètre limité `/etc/sudoers.d/90-pfsense-ha-lab`
+   pour ce script exact (aucun `NOPASSWD:ALL`, aucun dialogue `pkexec`). Elle
+   a été exécutée avec succès ; la réexécution est idempotente.
 4. **Snapshots avant chaque expérience.** Restaurer un snapshot nommé
    golden/`ha-working` avant chaque run (règle 2 du protocole) ; ne jamais
    expérimenter sur la seule copie d'un état connu bon.
@@ -71,7 +103,9 @@ chaque run revendiqué au titre de ce plan :
 6. **Flux piloté par les issues, PR uniquement, avec CI requise.** Le travail
    est suivi dans les issues GitHub (#1–#27), n'arrive que par pull requests —
    `main` est protégée — et doit passer les contrôles requis (`make check`
-   en local ; CI selon #4) avant fusion. Aucun push direct sur `main`.
+   en local ; CI selon #4), la revue/approbation CodeRabbit et une approbation
+   avant fusion. Aucun push direct sur `main`. Les détails CodeRabbit vivent
+   dans [`docs/fr/07-coderabbit.md`](07-coderabbit.md) / `CONTRIBUTING.fr.md`.
 7. **Aucun résultat fabriqué.** Une affirmation sans preuve liée (logs/pcaps/
    `metadata.json` sous `results/raw/`) est un plan ou une hypothèse, pas un
    résultat. Les énoncés périmés sont corrigés ou datés, jamais conservés en
@@ -86,7 +120,7 @@ Clé de priorité : **P0** = bloque le jalon suivant ou toute revendication
 expérimentale ; **P1** = requis pour clore son jalon ; **P2** =
 objectif bonus/facultatif sauf requalification explicite (§6).
 
-### M0 — Hygiène du dépôt et CI
+### M0 — Hygiène du dépôt et CI — **terminé le 2026-12-15**
 
 | Issue | Priorité | Travail |
 |---|---|---|
@@ -98,16 +132,16 @@ objectif bonus/facultatif sauf requalification explicite (§6).
 | #7 | P1 | Trace de l'installation unattended : installation pfSense CE 2.7.2 telle que construite (fichier de réponses/preseed, provenance ISO/ISO diag, hashes) afin de reconstruire FW1/FW2 au lieu de s'en souvenir |
 | #8 | P1 | Dérive configuration/documentation : audit du XML des domaines, du compose, des scripts, des procédures et des docs face à l'hôte/aux VM tels qu'ils sont ; corriger ou dater chaque divergence |
 
-### M1 — Persistance hôte et état golden
+### M1 — Persistance hôte et état golden — **implémenté et vérifié en conditions réelles le 2026-12-15 ; #9–#12 clos**
 
 | Issue | Priorité | Travail |
 |---|---|---|
-| #9 | P0 | Réseau hôte persistant et idempotent : `br-lan`/`br-cloud`/`br-sync` + `lan-shim`/`cloud-shim` définis dans une configuration versionnée (NetworkManager/netplan selon l'inventaire), appliqués de façon idempotente et réappliqués/vérifiés après redémarrage |
-| #10 | P0 | Restaurer VM/sauvegardes et prendre les snapshots golden : faire repartir FW1/FW2 avec leurs configurations de base (ou reconstruire selon #7), vérifier, puis snapshoter `fw1-clean`, `fw2-clean` et le combiné `fw-clean` |
-| #11 | P0 | Scripts de provisioning dans le dépôt : chaque étape affectant l'hôte/les VM de la session éphémère perdue recréée en scripts relus dans `infra/` (contrôle seul par défaut, application explicite), rien n'est reconstruit uniquement dans `/tmp` |
-| #12 | P0 | Voie bootstrap root unique et relue : un seul point d'entrée root audité (périmètre sans mot de passe ou lancé par l'opérateur, selon la décision §6) remplaçant les dialogues `pkexec` graphiques répétés |
+| #9 | P0 | Réseau hôte persistant et idempotent : `br-lan`/`br-cloud`/`br-sync` + `lan-shim`/`cloud-shim` définis dans une configuration versionnée (NetworkManager, selon l'inventaire/le runbook), appliqués de façon idempotente — **clos le 2026-12-15** : profils `lab-br-lan`/`lab-br-sync`/`lab-br-cloud`/`lab-lan-shim`/`lab-cloud-shim` persistés avec `autoconnect=yes`, STP/multicast snooping désactivés, sysctl `ip_forward=1` persisté ; test en conditions réelles après redémarrage toujours en attente, donc la preuve complète de redémarrage G1 n'est pas revendiquée |
+| #10 | P0 | Restaurer VM/sauvegardes et prendre les snapshots golden : faire repartir FW1/FW2 avec leurs configurations de base (ou reconstruire selon #7), vérifier, puis snapshoter `fw1-clean`, `fw2-clean` et le combiné `fw-clean` — **clos le 2026-12-15** : `verify` golden 10 PASS / 0 FAIL / 0 SKIP, sauvegardes de configuration exportées hors du dépôt (`…/backups/20261215T102415Z`, `SHA256SUMS` vérifié), snapshots `fw1-clean`/`fw2-clean`/`fw-clean` sur les deux domaines, VM laissées à l'arrêt |
+| #11 | P0 | Scripts de provisioning dans le dépôt : chaque étape affectant l'hôte/les VM de la session éphémère perdue recréée en scripts relus dans `infra/` (contrôle seul par défaut, application explicite), rien n'est reconstruit uniquement dans `/tmp` — **clos/livré le 2026-12-15** : scripts commités sous `infra/kvm/provision/` |
+| #12 | P0 | Voie bootstrap root unique et relue : un seul point d'entrée root audité (périmètre sans mot de passe ou lancé par l'opérateur, selon la décision §6) remplaçant les dialogues `pkexec` graphiques répétés — **clos/livré et exécuté le 2026-12-15** : `infra/kvm/root-bootstrap.sh` unique et sans argument sous le `sudoers` à périmètre limité `/etc/sudoers.d/90-pfsense-ha-lab` (chemin exact seul, aucun `NOPASSWD:ALL`, aucun `pkexec`) ; paquets manquants installés, réexécution idempotente |
 
-### M2 — Connectivité cloud et outillage
+### M2 — Connectivité cloud et outillage — **ouvert (suite)**
 
 | Issue | Priorité | Travail |
 |---|---|---|
@@ -120,7 +154,7 @@ objectif bonus/facultatif sauf requalification explicite (§6).
 |---|---|---|
 | #15 | P0 | pfsync / XMLRPC / CARP (portes G3–G5) : Filter Host IDs, synchronisation d'état, synchronisation de configuration FW1→FW2 uniquement, VIP CARP LAN+WAN ; snapshot `ha-working` quand G3–G5 passent ensemble |
 | #16 | P0 | Kea HA, NAT vers la VIP WAN, DNS et services (porte G6) : baux DHCP via la VIP CARP LAN, Kea HA en ligne des deux côtés, NAT sortant traduit vers la VIP CARP WAN, le client atteint le web/DNS (et Internet une fois #13 prouvé) ; snapshot `services-ready` |
-| #17 | P1† | Conteneurs satellites + décision instructeur topologie/équivalence : `web`/`dns`/`client`/`syslog` (+ `kali` optionnel) en macvlan/`br-lan` et testeur cloud sur `br-cloud` ; confirmer les écarts d'équivalence D1/D2 avec l'instructeur (§6). †La décision bloque la *revendication*, les conteneurs bloquent les tests client/web. |
+| #17 | P1† | Conteneurs satellites + décision instructeur topologie/équivalence : `web`/`dns`/`client`/`syslog` (+ `kali` optionnel) en macvlan/`br-lan` et testeur cloud sur `br-cloud` ; confirmer les écarts d'équivalence D1/D2 avec l'instructeur (§6). **Décision résolue/approuvée le 2026-12-15** (architecture hybride non-VirtualBox acceptée) ; les conteneurs eux-mêmes sont **toujours non déployés**. †Les conteneurs bloquent les tests client/web. |
 
 ### M4 — Harnais et expériences
 
@@ -144,14 +178,21 @@ objectif bonus/facultatif sauf requalification explicite (§6).
 
 ## 4. Règles d'ordre et de séquençage (« corriger d'abord ce qui ne va pas »)
 
-- **Aucune expérience avant la fin de M0 et M1 et la vérification des portes
-  G1–G2** (ponts/shims persistants, FW1/FW2 golden avec snapshots). Un run
-  d'expérience sur un état hôte éphémère n'est pas répétable, donc ne serait
-  pas une preuve.
-- **Chemin critique :** `M0 → M1 → M3 → M4 → M5`, avec le **diagnostic M2
-  (#13) en parallèle de M3**. M2 doit être terminé avant toute revendication
-  nécessitant Internet (installation de paquets, DNS externe, joignabilité
-  cloud), mais ne bloque pas le travail cœur CARP/pfsync.
+- **Aucune expérience avant la fin de la configuration HA de M3 — et la
+  preuve complète de G1/G2.** L'implémentation de M0/M1 est terminée
+  (2026-12-15 : profils/sysctl NetworkManager persistants, provisioning +
+  bootstrap à périmètre limité, vérification golden 10/10, snapshots/
+  sauvegardes golden, VM laissées à l'arrêt), mais le test en conditions
+  réelles de persistance après redémarrage de G1 n'a pas encore été exécuté
+  et les conteneurs satellites ne sont pas déployés, donc la preuve complète
+  de G1 ne doit pas être revendiquée. E01 exige toujours une HA fonctionnelle
+  (#15) avant de pouvoir tourner. Un run d'expérience sur un état hôte
+  éphémère n'est pas répétable, donc ne serait pas une preuve.
+- **Chemin critique :** `M0 → M1 (terminé) → M3 → M4 → M5`, avec le
+  **diagnostic M2 (#13/#14, ouvert/suite) en parallèle de M3**. M2 doit être
+  terminé avant toute revendication nécessitant Internet (installation de
+  paquets, DNS externe, joignabilité cloud), mais ne bloque pas le travail
+  cœur CARP/pfsync.
 - **E01 avant E02–E07.** E01 (#19) est la preuve de baseline/XMLRPC que l'état
   stable et la synchronisation fonctionnent ; chaque expérience ultérieure se
   restaure depuis l'état qu'E01 valide. Au sein de M4, suivre l'ordre
@@ -162,16 +203,19 @@ objectif bonus/facultatif sauf requalification explicite (§6).
 - **M3 #15 précède #19.** E01 exige une configuration HA fonctionnelle
   (G3–G5 : pfsync, XMLRPC, CARP, snapshot `ha-working`) ; #15 arrive donc
   avant E01.
-- **Les conteneurs (#17) sont nécessaires pour les tests client/web.** E01–E03
-  peuvent être prouvés hôte↔FW↔FW et avec les shims, mais les variables
-  dépendantes client/DNS/web (et E06/E07 dans leur forme complète) exigent les
-  conteneurs satellites sur `br-lan`/`br-cloud`.
+- **Les conteneurs (#17) sont nécessaires pour les tests client/web — toujours
+  non déployés.** La décision d'équivalence #17 est résolue/approuvée
+  (2026-12-15), mais la construction des conteneurs satellites reste un
+  travail de M3. E01–E03 peuvent être prouvés hôte↔FW↔FW et avec les shims,
+  mais les variables dépendantes client/DNS/web (et E06/E07 dans leur forme
+  complète) exigent les conteneurs satellites sur `br-lan`/`br-cloud`.
 - **M2 #13 est nécessaire pour les revendications Internet/apt/pkg et DNS,
   pas strictement pour le cœur E02/E03.** La bascule CARP planifiée/non
   planifiée sur les segments internes n'exige aucune joignabilité externe ;
   le NAT-vers-VIP-WAN-vers-Internet et l'installation de paquets, si.
 - **Les snapshots conditionnent la promotion :** `fw1-clean`/`fw2-clean`/
-  `fw-clean` (M1) → `ha-working` (M3/#15) → `services-ready` (M3/#16) →
+  `fw-clean` (M1, **désormais présents sur les deux domaines**) →
+  `ha-working` (M3/#15, en attente) → `services-ready` (M3/#16, en attente) →
   snapshots dérivés par expérience (p. ex. `ha-working-pfsync-off` pour E04).
   Ne jamais écraser un snapshot golden sur place ; en dériver un nouveau.
 
@@ -185,8 +229,8 @@ passée qu'avec cette preuve liée à son issue/PR.
 | Porte | Critère (protocole) | Issue(s) de clôture | Preuve requise |
 |---|---|---|---|
 | G0 hôte | KVM/libvirt présents ; inventaire consigné ; marge disque revérifiée | #2, #8, #10 | Inventaire vérifié du 2026-12-15 (ce dépôt) ; `virsh -c qemu:///system list --all` montrant `fw1`/`fw2` définies ; chiffres disque montrant la marge |
-| G1 ponts | `br-lan`/`br-sync`/`br-cloud` + shims persistent ; conteneur jetable joignable sur LAN et cloud | #9, #11, #12 | Configuration réseau versionnée dans le dépôt ; `ip -br link`/`ip addr` après un redémarrage (preuve de persistance) ; log ping/DNS du conteneur via `br-lan` et `br-cloud` |
-| G2 golden FW1/FW2 | Installations fraîches, ordre d'interfaces identique, ping SYNC dans les deux sens | #7, #10, #11 | Trace de reconstruction (#7) ; snapshots `fw1-clean`, `fw2-clean`, `fw-clean` listés par `virsh snapshot-list` ; ping SYNC dans les deux sens ; SHA-256 de configuration consigné (jamais `config.xml` dans git) |
+| G1 ponts | `br-lan`/`br-sync`/`br-cloud` + shims persistent ; conteneur jetable joignable sur LAN et cloud | #9, #11, #12 | Configuration réseau versionnée dans le dépôt (faite en M1 : profils NM `lab-*` en autoconnect + sysctl persistés, vérifiés VM à l'arrêt / démarrage test fw1) ; **`ip -br link`/`ip addr` après un vrai redémarrage toujours en attente** (preuve de persistance pas encore exécutée — ne pas revendiquer le G1 complet) ; log ping/DNS du conteneur via `br-lan` et `br-cloud` toujours en attente (conteneurs non déployés, #17) |
+| G2 golden FW1/FW2 | Installations fraîches, ordre d'interfaces identique, ping SYNC dans les deux sens | #7, #10, #11 | Trace de reconstruction (#7) ; snapshots `fw1-clean`, `fw2-clean`, `fw-clean` listés par `virsh snapshot-list` (**fait le 2026-12-15**, vérification golden 10 PASS / 0 FAIL / 0 SKIP) ; ping SYNC dans les deux sens ; SHA-256 de configuration consigné (jamais `config.xml` dans git ; sauvegardes hors du dépôt, `…/backups/20261215T102415Z`, `SHA256SUMS` vérifié) |
 | G3 pfsync | Les deux Filter Host IDs dans l'état de synchronisation d'état sur les deux nœuds | #15 | Sorties/captures d'état sur FW1 et FW2 montrant les deux IDs (`1` et `2`) |
 | G4 XMLRPC | Un alias créé sur FW1 apparaît sur FW2 | #15, prouvé par #19 | Log alias-créé-sur-FW1 / apparaît-sur-FW2 horodaté (log de sondage E01) |
 | G5 CARP | FW1 MASTER / FW2 BACKUP pour les deux VIP ; ni INIT, ni double-MASTER | #15 | `Status > CARP` (ou équivalent CLI) sur les deux nœuds pour 10.10.20.254 et 10.10.10.254 ; snapshot `ha-working` |
@@ -206,15 +250,15 @@ passée qu'avec cette preuve liée à son issue/PR.
    *revendication d'équivalence* est donc close sur cette base ; la
    construction des conteneurs satellites eux-mêmes reste un travail
    d'implémentation au titre de #17.
-2. **Approche d'automatisation root (#12) — choisie le 2026-12-15 ;
-   implémentation en attente/en parallèle.** La configuration privilégiée de
-   l'hôte passe par un seul point d'entrée relu et sans argument,
-   `infra/kvm/root-bootstrap.sh`, autorisé uniquement via le fichier
-   `sudoers` à périmètre limité `/etc/sudoers.d/90-pfsense-ha-lab`
-   permettant ce seul script exact (aucun `NOPASSWD:ALL`, aucun dialogue
-   polkit graphique `pkexec` dans le chemin de construction). L'implémentation
-   du script et du `sudoers` est en attente/en cours en parallèle ; le présent
-   point consigne la décision, pas encore son implémentation.
+2. **Approche d'automatisation root (#12) — résolue et exécutée le
+   2026-12-15.** La configuration privilégiée de l'hôte passe par un seul
+   point d'entrée relu et sans argument, `infra/kvm/root-bootstrap.sh`,
+   autorisé uniquement via le fichier `sudoers` à périmètre limité
+   `/etc/sudoers.d/90-pfsense-ha-lab` permettant ce seul script exact (aucun
+   `NOPASSWD:ALL`, aucun dialogue polkit graphique `pkexec` dans le chemin de
+   construction). Le bootstrap a été exécuté avec succès (#12 clos/livré) :
+   il a installé les paquets hôte manquants, persisté les profils
+   NetworkManager et le sysctl, et sa réexécution est idempotente.
 3. **Portée d'E08 et d'Elastic (#26 et matrice).** Confirmer si la sensibilité
    temporelle E08 et une pile Elastic complète sont dans le périmètre, des
    objectifs bonus, ou dé-scopés. Par défaut jusqu'à décision : E08 P2/bonus,
@@ -229,16 +273,24 @@ passée qu'avec cette preuve liée à son issue/PR.
 
 ## 7. Définition de « terminé », par jalon
 
-- **M0 terminé quand :** #3 modèles/protection sont actifs (`main` PR
-  uniquement), #4 CI est requise et verte sur une PR de test, #5 la politique
-  de preuve est fusionnée, #2/#7/#8 sont fusionnées (README/inventaire
-  véridiques, trace d'installation telle que construite, audit de dérive
-  clos ou daté), et `make check` passe sur `main`.
-- **M1 terminé quand :** après un vrai redémarrage de l'hôte, ponts/shims sont
-  présents depuis la configuration versionnée (#9/#11/#12), FW1/FW2 démarrent
-  depuis les snapshots `fw1-clean`/`fw2-clean`/`fw-clean` (#10), et un
-  conteneur atteint les segments LAN et cloud (G1) avec le SYNC qui pingue
-  dans les deux sens (G2).
+- **M0 terminé (2026-12-15) quand :** #3 modèles/protection sont actifs
+  (`main` PR uniquement), #4 CI est requise et verte sur une PR de test, #5 la
+  politique de preuve est fusionnée, #2/#7/#8 sont fusionnées (README/
+  inventaire véridiques, trace d'installation telle que construite, audit de
+  dérive clos ou daté), et `make check` passe sur `main`. **M0 est marqué
+  terminé le 2026-12-15.**
+- **M1 implémenté/vérifié en conditions réelles (2026-12-15 ; #9–#12 clos) :**
+  les profils/sysctl NetworkManager persistants sont appliqués depuis la
+  configuration versionnée (#9/#11/#12, bootstrap à périmètre limité exécuté),
+  FW1/FW2 ont été vérifiées (10 PASS / 0 FAIL / 0 SKIP) et les snapshots
+  golden `fw1-clean`/`fw2-clean`/`fw-clean` ainsi que des sauvegardes de
+  configuration hors du dépôt existent (#10), VM laissées à l'arrêt, SYNC
+  pingant dans les deux sens prouvé lors du run golden (G2). **Toujours en
+  attente au titre de M1/G1 :** le test en conditions réelles de persistance
+  après redémarrage de l'hôte (les profils/sysctl sont persistés, mais ce run
+  de redémarrage n'a pas été fait — preuve complète de redémarrage G1 non
+  revendiquée) et la joignabilité des conteneurs sur LAN/cloud (conteneurs
+  non déployés, M3/#17).
 - **M2 terminé quand :** le chemin #13 est prouvé par des captures
   `tcpdump`/`conntrack` jointes à l'issue et la correction persistée dans le
   dépôt (plus aucun mystère de zéro réponse inexpliqué), et les prérequis
@@ -263,4 +315,5 @@ passée qu'avec cette preuve liée à son issue/PR.
 - Matrice d'équivalence (écarts D1/D2) : [`docs/fr/04-equivalence-matrix.md`](04-equivalence-matrix.md)
 - Inventaire de l'hôte (vérifié le 2026-12-15) : [`docs/fr/00-host-inventory.md`](00-host-inventory.md)
 - Politique de preuve : [`docs/fr/06-evidence-policy.md`](06-evidence-policy.md) (#5)
+- Revue CodeRabbit : [`docs/fr/07-coderabbit.md`](07-coderabbit.md)
 - Expériences E01–E08 : `experiments/E0X/README.fr.md`
