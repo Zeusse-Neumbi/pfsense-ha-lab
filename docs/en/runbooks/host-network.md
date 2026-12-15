@@ -117,6 +117,17 @@ grep . /etc/sysctl.d/99-pfsense-ha-lab.conf
 virsh -c qemu:///system domiflist fw1
 ```
 
+> Observation (2026-12-15, M1 golden run): with all VMs shut off the
+> bridges have no carrier (`NO-CARRIER`/`DOWN`) and the macvlan shims
+> may report `unavailable`/`LOWERLAYERDOWN` with no `inet` address,
+> even though their profiles still define the static addresses above.
+> Starting a VM returns carrier to `br-lan`/`br-cloud` and
+> NetworkManager automatically reconnects both shims with
+> `10.10.20.2/24` and `10.10.10.1/24` (verified on 2026-12-15).
+> Therefore check the *profile* addresses with `nmcli` when the VMs
+> are off, and the *device* addresses with `ip -br addr` while a VM
+> is running.
+
 `host-bridges.sh --apply` (and therefore the bootstrap) already runs
 these checks and exits non-zero on any mismatch.
 
@@ -125,7 +136,7 @@ these checks and exits non-zero on any mismatch.
 After a reboot, NetworkManager autoconnects the five `lab-*` profiles
 (stored under `/etc/NetworkManager/system-connections/`), recreating
 `br-lan`/`br-sync`/`br-cloud` and the two macvlan shims with their
-addresses, and systemd applies
+addresses (subject to the carrier note above), and systemd applies
 `/etc/sysctl.d/99-pfsense-ha-lab.conf`. Re-run the verification commands
 above after every reboot before starting the domains. Persistence of
 the *network* does not autostart the libvirt domains themselves; start
