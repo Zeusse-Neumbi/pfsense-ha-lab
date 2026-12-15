@@ -38,9 +38,9 @@
   200, NIC order WAN/LAN/SYNC, SSH hostname + interface IPs); config backups
   exported outside the repo to
   `/home/nkz/.local/share/pfsense-ha-lab/backups/20261215T102415Z` (0700/
-  0600, `SHA256SUMS` verified); golden snapshots `fw1-clean`, `fw2-clean`
-  and `fw-clean` exist on both domains. The VMs were left shut off. No
-  experiments or `results/raw/` evidence runs exist yet.
+  0600, `SHA256SUMS` verified); golden snapshots `fw1-clean` (fw1),
+  `fw2-clean` (fw2) and `fw-clean` (both domains) exist. The VMs were left
+  shut off. No experiments or `results/raw/` evidence runs exist yet.
 - Host-network persistence is applied (M1 #9/#12): NetworkManager profiles
   `lab-br-lan`/`lab-br-sync`/`lab-br-cloud` + `lab-lan-shim` (macvlan on
   `br-lan`, `10.10.20.2/24`) / `lab-cloud-shim` (`10.10.10.1/24`), all

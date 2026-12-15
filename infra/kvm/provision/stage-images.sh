@@ -24,6 +24,13 @@ SRC_DIR="$REPO_ROOT/infra/kvm/images"
 IMG_DIR="/var/lib/libvirt/images"
 DISK_SIZE="12G"
 APPLY=0
+tmp_iso=""
+cleanup_tmp() {
+  if [[ -n "${tmp_iso:-}" ]]; then
+    rm -f -- "$tmp_iso"
+  fi
+}
+trap cleanup_tmp EXIT
 
 usage() {
   echo "Usage: $0 [--apply] [--src-dir DIR] [--img-dir DIR] [--disk-size SIZE]"
@@ -119,6 +126,7 @@ for iso in pfSense-CE-2.7.2-RELEASE-amd64.iso pfSense-CE-2.7.2-unattended.iso; d
     run chown root:libvirt-qemu "$tmp_iso"
     run chmod 644 "$tmp_iso"
     run mv -f "$tmp_iso" "$dest_iso"
+    tmp_iso=""
   else
     echo "warning: source ISO not found, skipping: $SRC_DIR/$iso" >&2
   fi

@@ -99,7 +99,10 @@ checks are skipped without `--allow-skip-ssh`**:
   against `~/.ssh/known_hosts` by default (**RejectPolicy**) — seed
   them first with `ssh-keyscan -H 10.10.20.252 >> ~/.ssh/known_hosts`
   (and `.253`) or an OpenSSH login, or pass the explicit
-  `verify --auto-add-host-key` TOFU flag for first contact. Without
+  `verify --auto-add-host-key` TOFU flag for first contact (with
+  that explicit flag, the private `~/.ssh` directory and an empty
+  `known_hosts` file, 0700/0600, are created first if missing so
+  Paramiko can record the new key). Without
   the password these two checks are `[SKIP]`, the summary is
   `verify: SKIP ...`, and the exit code is **2**, unless
   `--allow-skip-ssh` accepts the partial result (then

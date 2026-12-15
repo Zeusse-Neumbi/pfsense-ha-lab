@@ -37,11 +37,11 @@ condition).
 | Script | Rôle | Dépendances |
 |---|---|---|
 | `stage-images.sh` | Copie les ISO stock/unattended depuis `infra/kvm/images/` vers `/var/lib/libvirt/images/`, crée les disques 12G `pfsense-ha-fw1/fw2.qcow2` s’ils manquent (sans jamais écraser), corrige la propriété `root:libvirt-qemu` et les modes. Vérification seule par défaut ; `--apply` exige `LAB_CONFIRM=YES` et root **et échoue si l’ISO unattended manque** (la construire d’abord — voir le flux ci-dessous). Une ISO de destination n’est jamais tronquée sur place : refus si elle est attachée à un domaine en marche/non éteint, sinon copie vers un fichier temporaire dans le même répertoire puis renommage atomique. Consolide `root-setup1/2/3.sh`. | `qemu-img` |
-| `install_fw.py` | Pilote d’installation unattended : détruit/annule/redéfinit éventuellement un domaine depuis `../domain-<node>.xml` (avec `--force`, tout état sauf `shut off`), le démarre, s’attache à la console série via pexpect, répond au prompt `Console type` (`xterm`), et capture le journal tout en sondant l’allocation `virsh domblkinfo fwX vda` jusqu’à `--install-timeout`. Retourne 0 **seulement** si le prompt a été vu, si l’allocation a crû au-delà de `--allocation-threshold` et si un redémarrage/progrès a été observé ; timeout de prompt, EOF/sans croissance, ou timeout sans preuve de redémarrage donnent un code non nul. Chaque appel virsh a un timeout et les codes de destroy/undefine sont vérifiés. `--reuse-domain` ne fait que démarrer/capturer un domaine déjà défini. | `pexpect`, `virsh` sur `qemu:///system` (via `sg libvirt` par défaut ; `--without-sg` pour virsh direct), ISO unattended préparée (voir `../build-unattended-iso.sh`) |
+| `install_fw.py` | Pilote d’installation unattended : détruit/annule/redéfinit éventuellement un domaine depuis `../domain-<node>.xml` (avec `--force`, tout état sauf `shut off`), le démarre, s’attache à la console série via pexpect, répond au prompt `Console type` (`xterm`), et capture le journal tout en sondant l’allocation `virsh domblkinfo fwX vda` jusqu’à `--install-timeout`. Retourne 0 **seulement** si le prompt a été vu, si l’allocation a crû au-delà de `--allocation-threshold` et si une preuve console de redémarrage/progrès/EOF a été observée après le seuil (une erreur de capture inattendue fait aussi échouer). Le code 0 signifie que cette preuve de capture est complète — il ne prouve **pas** que l’invité installé a démarré ; l’étape GUI/`verify` suivante est le contrôle explicite de démarrage à froid requis. Timeout de prompt, EOF/sans croissance, ou timeout sans cette preuve donnent un code non nul. Chaque appel virsh a un timeout et les codes de destroy/undefine sont vérifiés. `--reuse-domain` ne fait que démarrer/capturer un domaine déjà défini. | `pexpect`, `virsh` sur `qemu:///system` (via `sg libvirt` par défaut ; `--without-sg` pour virsh direct), ISO unattended préparée (voir `../build-unattended-iso.sh`) |
 | `make_base_config.py` | Génère les configs de base par nœud depuis un `config.xml` FW1 exporté (lancer d’abord `pfdownload.py`) : hostname `fw1`/`fw2`, domaine `lab.local`, WAN `10.10.10.11`/`.12` /24 via la passerelle `10.10.10.1` (blockpriv/blockbogons/dhcphostname retirés), LAN `10.10.20.252`/`.253` /24, OPT1=SYNC `172.16.20.1`/`.2` /30 activée, DNS `1.1.1.1`/`8.8.8.8`, passerelle par défaut `WAN_GW`, SSH activé. | — |
 | `pfexport.py` | Sonde de diagnostic (le script d’exploration retrouvé) : se connecte à une GUI et liste les noms de champs/statuts du formulaire `diag_backup.php`. Échoue (code non nul) si le POST de login échoue ou si la page de backup montre encore le formulaire de login (`usernamefld`). Sert à déboguer les noms de champs dont dépendent `pfdownload.py`/`pfrestore.py`. N’affiche pas les jetons CSRF ; dumps HTML seulement avec `--save-html-dir`. | `requests` |
 | `pfdownload.py` | Télécharge le `config.xml` depuis la GUI d’un nœud (`diag_backup.php` → « Download configuration as XML »), l’enregistre hors du dépôt en mode `0600` dès la création, et affiche son SHA-256. | `requests` |
-| `pfrestore.py` | Restaure une config sur un nœud via l’envoi multipart GUI (`conffile`). Un HTTP < 400 seul ne suffit **pas** (les pages d’erreur pfSense renvoient 200) : la réponse doit contenir un succès explicite sans formulation d’erreur, ou — si ambigu (défaut `--verify-download`) — un config re-téléchargé doit correspondre canoniquement au fichier restauré ; les cas ambigu/timeout retournent un code non nul (`--no-verify-download` désactive le repli, et alors l’ambigu échoue toujours). L’argument config doit être **hors du dépôt** (contrôlé). Redémarrer ensuite le nœud (`virsh -c qemu:///system reboot fwX`) si la GUI le demande. | `requests` |
+| `pfrestore.py` | Restaure une config sur un nœud via l’envoi multipart GUI (`conffile`). Un HTTP < 400 seul ne suffit **pas** (les pages d’erreur pfSense renvoient 200) : la réponse doit contenir un succès explicite sans formulation d’erreur, ou l’avis de redémarrage d’une restauration complète (« The firewall configuration has been changed. » / « The firewall is now rebooting. »), qui vaut succès **sans** téléchargement de vérification pendant le redémarrage du nœud ; ou — si ambigu autrement (défaut `--verify-download`) — un config re-téléchargé doit correspondre canoniquement aux octets exacts envoyés par cette invocation (capturés avant le POST), hors `<rrddata>`/`<sshdata>` régénérés au niveau racine (retirés à la restauration / ajoutés au téléchargement). Les cas ambigu/timeout retournent un code non nul (`--no-verify-download` désactive le repli, et alors l’ambigu échoue toujours) ; un refus n’annule pas un envoi éventuellement déjà appliqué par le nœud — établir l’état actuel du nœud avant de réessayer ou de redémarrer. L’argument config doit être **hors du dépôt** (contrôlé). Redémarrer ensuite le nœud (`virsh -c qemu:///system reboot fwX`) si la GUI le demande. | `requests` |
 | `pfssh.py` | Exécute une commande sur un nœud via SSH et sort avec le statut distant. Délai commande par défaut 600 s (relevé en session pour les `pkg` lents) ; les clés hôte sont vérifiées contre `~/.ssh/known_hosts` sauf si `--auto-add-host-key` (TOFU labo) est passé. | `paramiko` |
 
 ## Flux type (15 déc., reconstruit)
@@ -62,7 +62,10 @@ infra/kvm/provision/stage-images.sh
 LAB_CONFIRM=YES sudo infra/kvm/provision/stage-images.sh --apply
 
 # 1. Installer les deux nœuds depuis l’ISO unattended (console série).
-#    Code 0 signifie : prompt vu + croissance d’allocation + preuve de redémarrage.
+#    Code 0 signifie : prompt vu + croissance d’allocation + preuve
+#    console redémarrage/progrès/EOF après le seuil. Il ne prouve PAS
+#    que l’invité a démarré — l’export GUI de l’étape 2 sur l’invité
+#    fraîchement démarré est le contrôle de démarrage requis.
 /usr/bin/python3 infra/kvm/provision/install_fw.py fw1 --force
 /usr/bin/python3 infra/kvm/provision/install_fw.py fw2 --force
 
@@ -73,8 +76,11 @@ export PFSENSE_PASSWORD='...'              # ne jamais le committer ; voir ci-de
     ~/.local/share/pfsense-ha-lab/configs/10.10.20.252-config.xml
 
 # 3. Restaurer chaque config de base sur son nœud, puis le redémarrer.
-#    Le succès exige une formulation explicite succès/sans-erreur ou un
-#    téléchargement de vérification concordant (voir la ligne pfrestore.py ci-dessus).
+#    Le succès exige une formulation explicite succès/sans-erreur,
+#    l’avis de redémarrage d’une restauration complète (aucun
+#    téléchargement pendant le redémarrage), ou un téléchargement de
+#    vérification concordant des octets envoyés (hors <rrddata>/
+#    <sshdata> régénérés) — voir la ligne pfrestore.py ci-dessus.
 /usr/bin/python3 infra/kvm/provision/pfrestore.py https://10.10.20.252 \
     ~/.local/share/pfsense-ha-lab/configs/fw1-base.xml
 /usr/bin/python3 infra/kvm/provision/pfrestore.py https://10.10.20.253 \

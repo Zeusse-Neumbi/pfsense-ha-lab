@@ -42,10 +42,10 @@
   hostname SSH + IP des interfaces) ; sauvegardes de configuration exportées
   hors du dépôt vers
   `/home/nkz/.local/share/pfsense-ha-lab/backups/20261215T102415Z` (0700/
-  0600, `SHA256SUMS` vérifié) ; les snapshots golden `fw1-clean`, `fw2-clean`
-  et `fw-clean` existent sur les deux domaines. Les VM ont été laissées à
-  l'arrêt. Il n'existe encore ni expériences ni runs de preuve dans
-  `results/raw/`.
+  0600, `SHA256SUMS` vérifié) ; les snapshots golden `fw1-clean` (fw1),
+  `fw2-clean` (fw2) et `fw-clean` (les deux domaines) existent. Les VM ont
+  été laissées à l'arrêt. Il n'existe encore ni expériences ni runs de preuve
+  dans `results/raw/`.
 - La persistance du réseau hôte est appliquée (M1 #9/#12) : profils
   NetworkManager `lab-br-lan`/`lab-br-sync`/`lab-br-cloud` +
   `lab-lan-shim` (macvlan sur `br-lan`, `10.10.20.2/24`) / `lab-cloud-shim`

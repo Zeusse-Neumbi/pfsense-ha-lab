@@ -112,7 +112,7 @@ mutates nothing. `host-bridges.sh --help` prints usage. Applying
 nmcli connection show --active | grep lab-
 nmcli -g connection.autoconnect connection show lab-br-lan   # yes
 nmcli -f bridge.stp,bridge.multicast-snooping,ipv4.method,ipv6.method connection show lab-br-lan
-nmcli -f macvlan.mode,macvlan.parent,ipv4.addresses connection show lab-lan-shim
+nmcli -f macvlan.mode,macvlan.parent,ipv4.addresses connection show lab-lan-shim  # mode bridge; parsable value (`-g`): 2
 
 # Devices and addresses
 ip -br link
@@ -144,8 +144,11 @@ these checks and exits non-zero on any mismatch. In `--apply` mode it
 polls up to ~15 s for NetworkManager to settle instead of checking
 immediately, and asserts the *persistent profile* properties
 (`bridge.stp`/`bridge.multicast-snooping` = no, macvlan
-parent/mode=`bridge`/`tap=no`, IPv4 addresses/methods, autoconnect =
-yes) in addition to the live device state — so a profile cannot pass
+parent/mode=`bridge`/`tap=no` — for the mode, `nmcli -g macvlan.mode`
+prints the parsable enum `2` on NetworkManager 1.46, so the check
+accepts `2` or `bridge` and rejects any other mode — IPv4
+addresses/methods, autoconnect = yes) in addition to the live
+device state — so a profile cannot pass
 on live state alone while being wrong after a reboot. Check (dry-run)
 mode remains non-mutating and does not run this verification.
 

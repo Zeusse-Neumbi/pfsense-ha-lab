@@ -13,16 +13,24 @@ was lost on reboot. The recovered helper:
 
 Success is *not* assumed: this version returns 0 only when the
 ``Console type`` prompt was seen and answered, disk allocation grew
-past ``--allocation-threshold``, and reboot/install progress was
-observed on the serial console (a reboot/restart message, post-install
-console output after the threshold was crossed, or a console EOF after
-the threshold was crossed). A prompt/console timeout, EOF before the
-threshold, no allocation growth, or reaching ``--install-timeout``
-without reboot evidence returns non-zero. It keeps argparse, timeouts
-on every virsh subprocess, checked destroy/undefine exit codes, a
-non-destructive default for non-shut-off domains, and a log location
-outside the repository. It needs no pfSense password: it only drives
-the installer on the serial console.
+past ``--allocation-threshold``, and console evidence consistent
+with the install finishing was observed after the threshold was
+crossed (a reboot/restart message, post-install console output, or
+a console EOF). That exit 0 means only that the *capture* completed
+with that evidence — it does **not** prove the installed guest
+booted (allocation growth plus a disconnect/progress line does not
+establish a fresh boot). The operator must still make an explicit
+fresh-boot check before relying on the node: boot the domain and
+confirm the guest answers (GUI HTTP 200 / ``golden.py verify`` /
+the ``pfdownload.py`` export in the documented flow). A
+prompt/console timeout, EOF before the threshold, no allocation
+growth, an unexpected console-capture error, or reaching
+``--install-timeout`` without that console evidence returns
+non-zero. It keeps argparse, timeouts on every virsh subprocess,
+checked destroy/undefine exit codes, a non-destructive default for
+non-shut-off domains, and a log location outside the repository.
+It needs no pfSense password: it only drives the installer on the
+serial console.
 
 Examples:
     /usr/bin/python3 install_fw.py fw1 --force
@@ -45,8 +53,8 @@ STATE_DIR = Path(
     os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")
 ) / "pfsense-ha-lab"
 
-# Serial-console evidence of the installer finishing and the guest
-# rebooting into the installed system.
+# Serial-console capture evidence consistent with the installer
+# finishing (not, by itself, proof the installed guest booted).
 REBOOT_RE = re.compile(r"\b(reboot|rebooting|restarting)\b", re.IGNORECASE)
 PROGRESS_RE = re.compile(
     r"(welcome to pfsense|pfsense console|login:|freebsd.*(?:boot|loader))",
@@ -101,8 +109,17 @@ def install_succeeded(
     reboot_seen: bool,
     progress_after_threshold: bool,
     eof_after_threshold: bool,
+    capture_error: bool = False,
 ) -> bool:
-    """Single success predicate for :func:`capture_install` (unit-tested)."""
+    """Single capture-success predicate for :func:`capture_install`.
+
+    True means the console capture completed with the required
+    evidence; it does not by itself prove the installed guest
+    booted (see the module docstring). An unexpected capture error
+    is never success.
+    """
+    if capture_error:
+        return False
     if not prompt_seen:
         return False
     if not allocation_grew(
@@ -232,10 +249,13 @@ def parse_allocation(output: str) -> int | None:
 def capture_install(args: argparse.Namespace) -> int:
     """Attach to the serial console and capture the unattended install.
 
-    Returns 0 only on the full success predicate (see module docstring
-    / :func:`install_succeeded`); prompt timeout, EOF before install
-    data arrived, no allocation growth, or install-timeout without
-    reboot evidence all return 1.
+    Returns 0 only on the full capture predicate (see module
+    docstring / :func:`install_succeeded`); prompt timeout, EOF
+    before install data arrived, no allocation growth, an
+    unexpected capture error, or install-timeout without
+    reboot/progress/EOF-after-threshold console evidence all
+    return 1. Exit 0 does not prove the installed guest booted —
+    a separate fresh-boot check (GUI/verify) is still required.
     """
     try:
         import pexpect
@@ -260,22 +280,35 @@ def capture_install(args: argparse.Namespace) -> int:
         ["console", args.node], args.uri, args.use_sg
     )
     # pexpect.spawn wants the program and an argv list without the program.
+    # Text mode (encoding="utf-8") is load-bearing: in pexpect's default
+    # bytes mode the compiled str patterns are re-compiled from their
+    # .pattern bytes and re.IGNORECASE is silently dropped, so
+    # mixed-case console text ("Rebooting", "Welcome to pfSense")
+    # would never match REBOOT_RE/PROGRESS_RE.
     child = pexpect.spawn(
-        console_cmd[0], console_cmd[1:], timeout=15
+        console_cmd[0],
+        console_cmd[1:],
+        timeout=15,
+        encoding="utf-8",
+        codec_errors="replace",
     )
     prompt_seen = False
     reboot_seen = False
     progress_after_threshold = False
     eof_after_threshold = False
+    capture_error = False
     initial_allocation: int | None = None
     max_allocation: int | None = None
-    # Serial log created 0600 from the start.
+    # Serial log created 0600 from the start. Text mode to match the
+    # spawn encoding above (child.before/after/logfile are then str).
     log_fd = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
         os.fchmod(log_fd, 0o600)
     except OSError:
         pass
-    with os.fdopen(log_fd, "wb") as log_file:
+    with os.fdopen(
+        log_fd, "w", encoding="utf-8", errors="replace"
+    ) as log_file:
         child.logfile = log_file
         try:
             child.expect(
@@ -302,13 +335,16 @@ def capture_install(args: argparse.Namespace) -> int:
                 index = child.expect(
                     patterns, timeout=args.poll_interval
                 )
-            except Exception as exc:  # EOF or a closed console ends capture
-                print(f"expect ended: {exc}", flush=True)
-                if (
-                    max_allocation is not None
-                    and max_allocation > args.allocation_threshold
-                ):
-                    eof_after_threshold = True
+            except Exception as exc:
+                # EOF/TIMEOUT are expect patterns (indexes 1/0), so an
+                # exception reaching here is an unexpected capture
+                # error (pty/log failure, ...), never EOF evidence.
+                print(
+                    f"error: console capture failed: {exc}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                capture_error = True
                 break
             before = child.before or ""
             if isinstance(before, bytes):
@@ -328,8 +364,19 @@ def capture_install(args: argparse.Namespace) -> int:
                     eof_after_threshold = True
                 break
             if index == 2 and REBOOT_RE.search(evidence):
-                reboot_seen = True
-                print("reboot progress seen on serial console", flush=True)
+                # Gate on the allocation threshold (as for progress
+                # below): an early reboot mention must not combine
+                # with later allocation growth into a false success.
+                if (
+                    max_allocation is not None
+                    and max_allocation > args.allocation_threshold
+                ):
+                    reboot_seen = True
+                    print(
+                        "reboot progress seen on serial console "
+                        "after allocation threshold",
+                        flush=True,
+                    )
             elif index == 3 and PROGRESS_RE.search(evidence):
                 if (
                     max_allocation is not None
@@ -375,7 +422,8 @@ def capture_install(args: argparse.Namespace) -> int:
         f"threshold={args.allocation_threshold} "
         f"reboot_seen={reboot_seen} "
         f"progress_after_threshold={progress_after_threshold} "
-        f"eof_after_threshold={eof_after_threshold}"
+        f"eof_after_threshold={eof_after_threshold} "
+        f"capture_error={capture_error}"
     )
     print(f"serial log: {log_path}")
     if install_succeeded(
@@ -386,13 +434,23 @@ def capture_install(args: argparse.Namespace) -> int:
         reboot_seen=reboot_seen,
         progress_after_threshold=progress_after_threshold,
         eof_after_threshold=eof_after_threshold,
+        capture_error=capture_error,
     ):
-        print("install capture done: SUCCESS")
+        print(
+            "install capture done: console evidence complete "
+            "(prompt + allocation growth + reboot/progress/EOF "
+            "after threshold). This does NOT prove the installed "
+            "guest booted — verify the fresh boot separately "
+            "(GUI HTTP 200 / golden.py verify / pfdownload.py) "
+            "before relying on this node."
+        )
         return 0
     print(
-        "error: install did not complete successfully (prompt seen, "
-        "allocation growth past threshold, and reboot/install progress "
-        "are all required; timeout/EOF/no-growth return non-zero)",
+        "error: install capture did not complete with the required "
+        "evidence (prompt seen, allocation growth past threshold, "
+        "and reboot/progress/EOF-after-threshold console evidence "
+        "are all required; timeout, EOF/no-growth, and unexpected "
+        "capture errors return non-zero)",
         file=sys.stderr,
     )
     return 1
@@ -409,7 +467,11 @@ def build_parser() -> argparse.ArgumentParser:
             "the unattended ISO at /var/lib/libvirt/images/"
             "pfSense-CE-2.7.2-unattended.iso (see ../build-unattended-iso.sh "
             "and stage-images.sh), and access to qemu:///system (libvirt "
-            "group via sg by default). No pfSense password is needed."
+            "group via sg by default). No pfSense password is needed. "
+            "Exit 0 means the serial capture completed with the "
+            "required console evidence; it does not by itself prove "
+            "the installed guest booted — check the fresh boot "
+            "separately (GUI/verify)."
         ),
     )
     parser.add_argument(

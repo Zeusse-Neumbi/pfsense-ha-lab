@@ -133,8 +133,17 @@ def positive_int(value: str) -> int:
     return number
 
 
-def read_channels(stdout, stderr) -> tuple[bytes, bytes]:
-    """Drain stdout/stderr concurrently (avoids pipe-buffer deadlock)."""
+def read_channels(stdout, stderr, channel=None) -> tuple[bytes, bytes]:
+    """Drain stdout/stderr concurrently (avoids pipe-buffer deadlock).
+
+    If either reader fails, close the shared channel so the other
+    reader unblocks instead of hanging the join, join both readers,
+    then re-raise the first failure.
+    """
+    if channel is None:
+        channel = getattr(stdout, "channel", None) or getattr(
+            stderr, "channel", None
+        )
     chunks: dict[str, bytes] = {}
     errors: dict[str, BaseException] = {}
 
@@ -150,11 +159,43 @@ def read_channels(stdout, stderr) -> tuple[bytes, bytes]:
     ]
     for thread in threads:
         thread.start()
+    while any(thread.is_alive() for thread in threads):
+        for thread in threads:
+            thread.join(timeout=0.1)
+        if errors:
+            if channel is not None:
+                try:
+                    channel.close()
+                except Exception:  # noqa: BLE001 - readers are joined anyway
+                    pass
+            break
     for thread in threads:
         thread.join()
     if errors:
         raise next(iter(errors.values()))
     return chunks.get("stdout", b""), chunks.get("stderr", b"")
+
+
+def prepare_tofu_known_hosts(path: Path) -> None:
+    """Create ``path`` (and its parent) for explicit first-contact TOFU.
+
+    Paramiko records the known-hosts filename when loading and the
+    AutoAdd policy then reloads it to save a newly accepted key; if
+    the file does not exist that save fails again. Creating the
+    private directory (0700) and an empty file (0600) first — only
+    when missing, never truncating or chmodding a pre-existing file —
+    makes ``verify --auto-add-host-key`` work with no known_hosts yet.
+    Callers swallow OSError so SSH setup fails loudly below.
+    """
+    existed = path.exists()
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if existed:
+        return
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+    finally:
+        os.close(fd)
 
 
 @dataclass(frozen=True)
@@ -455,8 +496,14 @@ def ssh_check(
 
     client = paramiko.SSHClient()
     client.load_system_host_keys()
+    known_hosts = Path(os.path.expanduser("~/.ssh/known_hosts"))
+    if auto_add_host_key:
+        try:
+            prepare_tofu_known_hosts(known_hosts)
+        except OSError:
+            pass  # the connect below fails loudly instead
     try:
-        client.load_host_keys(os.path.expanduser("~/.ssh/known_hosts"))
+        client.load_host_keys(str(known_hosts))
     except OSError:
         pass  # RejectPolicy will fail loudly for unknown hosts below
     if auto_add_host_key:
@@ -477,7 +524,9 @@ def ssh_check(
         _stdin, stdout, stderr = client.exec_command(
             "hostname; echo ---IFCONFIG---; ifconfig", timeout=30
         )
-        out_bytes, err_bytes = read_channels(stdout, stderr)
+        out_bytes, err_bytes = read_channels(
+            stdout, stderr, channel=getattr(stdout, "channel", None)
+        )
         output = out_bytes.decode(errors="replace")
         err_text = err_bytes.decode(errors="replace").strip()
     except Exception as exc:  # noqa: BLE001 - reported as a FAIL line below
@@ -627,16 +676,22 @@ def fetch_config(
 
     base = f"https://{node.lan_ip}"
     session = requests.Session()
-    if ca_file:
-        session.verify = str(ca_file)
-    else:
+    # Pass the selected bundle on every request as well as on the
+    # session: REQUESTS_CA_BUNDLE/CURL_CA_BUNDLE in the environment
+    # would otherwise override session.verify and discard --ca-file.
+    # Per-request verify wins over the environment while proxy/netrc
+    # handling is preserved.
+    ca_verify: str | bool = str(ca_file) if ca_file else False
+    session.verify = ca_verify
+    if not ca_file:
         # Lab GUIs use self-signed certificates: unverified, loudly.
-        session.verify = False
         warn_unverified_tls()
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            response = session.get(f"{base}/index.php", timeout=15)
+            response = session.get(
+                f"{base}/index.php", timeout=15, verify=ca_verify
+            )
             response.raise_for_status()
             csrf = extract_csrf(response.text)
             if not csrf:
@@ -653,9 +708,12 @@ def fetch_config(
                     "login": "Login",
                 },
                 timeout=15,
+                verify=ca_verify,
             )
             login_response.raise_for_status()
-            backup_page = session.get(f"{base}/diag_backup.php", timeout=15)
+            backup_page = session.get(
+                f"{base}/diag_backup.php", timeout=15, verify=ca_verify
+            )
             backup_page.raise_for_status()
             if "usernamefld" in backup_page.text:
                 raise GoldenError(
@@ -678,6 +736,7 @@ def fetch_config(
                     "conffile": "",
                 },
                 timeout=30,
+                verify=ca_verify,
             )
     except GoldenError:
         raise

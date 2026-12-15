@@ -34,11 +34,11 @@ existing disk (the original setup3 wiped fw1's disk unconditionally).
 | Script | Purpose | Needs |
 |---|---|---|
 | `stage-images.sh` | Copy the release/unattended ISOs from `infra/kvm/images/` into `/var/lib/libvirt/images/`, create the 12G `pfsense-ha-fw1/fw2.qcow2` disks if missing (never overwriting), fix `root:libvirt-qemu` ownership/modes. Check-only by default; `--apply` requires `LAB_CONFIRM=YES` and root **and fails if the unattended ISO is missing** (build it first — see flow below). Destination ISOs are never truncated in place: staging refuses an ISO attached to a running/non-shut-off domain, otherwise it copies to a temp file in the same directory and atomically renames. Consolidates `root-setup1/2/3.sh`. | `qemu-img` |
-| `install_fw.py` | Unattended install driver: optionally destroy (with `--force`, any non-`shut off` state)/undefine/redefine a domain from `../domain-<node>.xml`, start it, attach to the serial console with pexpect, answer the `Console type` prompt (`xterm`), and capture the log while polling `virsh domblkinfo fwX vda` allocation until `--install-timeout`. Returns 0 **only** if the prompt was seen, allocation grew past `--allocation-threshold`, and reboot/install progress was observed; prompt timeout, EOF/no growth, or timeout without reboot evidence return non-zero. Every virsh call has a timeout and destroy/undefine exit codes are checked. `--reuse-domain` only starts/captures an already-defined domain. | `pexpect`, `virsh` on `qemu:///system` (via `sg libvirt` by default; `--without-sg` to run virsh directly), unattended ISO staged (see `../build-unattended-iso.sh`) |
+| `install_fw.py` | Unattended install driver: optionally destroy (with `--force`, any non-`shut off` state)/undefine/redefine a domain from `../domain-<node>.xml`, start it, attach to the serial console with pexpect, answer the `Console type` prompt (`xterm`), and capture the log while polling `virsh domblkinfo fwX vda` allocation until `--install-timeout`. Returns 0 **only** if the prompt was seen, allocation grew past `--allocation-threshold`, and reboot/progress/EOF console evidence was observed after the threshold (an unexpected capture error also fails). Exit 0 means that capture evidence completed — it does **not** prove the installed guest booted; the GUI export/`verify` step that follows is the required explicit fresh-boot check. Prompt timeout, EOF/no growth, or timeout without that evidence return non-zero. Every virsh call has a timeout and destroy/undefine exit codes are checked. `--reuse-domain` only starts/captures an already-defined domain. | `pexpect`, `virsh` on `qemu:///system` (via `sg libvirt` by default; `--without-sg` to run virsh directly), unattended ISO staged (see `../build-unattended-iso.sh`) |
 | `make_base_config.py` | Generate per-node base configs from an exported FW1 `config.xml` (run `pfdownload.py` first): hostname `fw1`/`fw2`, domain `lab.local`, WAN `10.10.10.11`/`.12` /24 via gateway `10.10.10.1` (blockpriv/blockbogons/dhcphostname removed), LAN `10.10.20.252`/`.253` /24, OPT1=SYNC `172.16.20.1`/`.2` /30 enabled, DNS `1.1.1.1`/`8.8.8.8`, default gateway `WAN_GW`, SSH enabled. | — |
 | `pfexport.py` | Diagnostic probe (the recovered exploration script): log in to a GUI and list the `diag_backup.php` form field names/status. Fails (non-zero) if the login POST errors or the backup page still shows the login form (`usernamefld`). Does not print CSRF tokens; HTML dumps only with `--save-html-dir`. | `requests` |
 | `pfdownload.py` | Download `config.xml` from a node's GUI (`diag_backup.php` → “Download configuration as XML”) and save it outside the repo, mode `0600` from creation, printing its SHA-256. | `requests` |
-| `pfrestore.py` | Restore a config on a node through the GUI multipart upload (`conffile`). HTTP < 400 alone is **not** success (pfSense error pages return 200): the response must contain explicit success and no error wording, or — when ambiguous (default `--verify-download`) — a re-downloaded config must canonically match the restored file; ambiguous/timeout outcomes return non-zero (`--no-verify-download` disables the fallback and then ambiguous always fails). The config argument must be **outside the repo** (enforced). Reboot the node afterwards (`virsh -c qemu:///system reboot fwX`) when the GUI asks. | `requests` |
+| `pfrestore.py` | Restore a config on a node through the GUI multipart upload (`conffile`). HTTP < 400 alone is **not** success (pfSense error pages return 200): the response must contain explicit success and no error wording, or the full-restore reboot notice (“The firewall configuration has been changed.” / “The firewall is now rebooting.”), which counts as success with **no** verification download while the node reboots; or — when otherwise ambiguous (default `--verify-download`) — a re-downloaded config must canonically match the exact bytes this invocation uploaded (captured before the POST), excluding regenerated top-level `<rrddata>`/`<sshdata>` (stripped on restore / appended on download). Ambiguous/timeout outcomes return non-zero (`--no-verify-download` disables the fallback and then ambiguous always fails); a refusal does not undo an upload the node may have applied — establish the node's current state before retrying or rebooting. The config argument must be **outside the repo** (enforced). Reboot the node afterwards (`virsh -c qemu:///system reboot fwX`) when the GUI asks. | `requests` |
 | `pfssh.py` | Run one command on a node over SSH and exit with the remote status. Default command timeout 600 s (raised in-session for slow `pkg` runs); host keys are verified against `~/.ssh/known_hosts` unless `--auto-add-host-key` (lab TOFU) is passed. | `paramiko` |
 
 ## Typical flow (Dec 15, reconstructed)
@@ -58,7 +58,10 @@ infra/kvm/provision/stage-images.sh
 LAB_CONFIRM=YES sudo infra/kvm/provision/stage-images.sh --apply
 
 # 1. Install both nodes from the unattended ISO (serial console).
-#    Exit 0 means: prompt seen + allocation growth + reboot evidence.
+#    Exit 0 means: prompt seen + allocation growth + reboot/progress/
+#    EOF console evidence after the threshold. It does NOT prove the
+#    guest booted — step 2's GUI export on a freshly booted guest is
+#    the required fresh-boot check.
 /usr/bin/python3 infra/kvm/provision/install_fw.py fw1 --force
 /usr/bin/python3 infra/kvm/provision/install_fw.py fw2 --force
 
@@ -69,8 +72,10 @@ export PFSENSE_PASSWORD='...'              # never commit this; see below
     ~/.local/share/pfsense-ha-lab/configs/10.10.20.252-config.xml
 
 # 3. Restore each base config on its node, then reboot it.
-#    Success requires explicit success/no-error wording or a matching
-#    verification download (see pfrestore.py table row above).
+#    Success requires explicit success/no-error wording, the
+#    full-restore reboot notice (no download while rebooting), or a
+#    matching verification download of the uploaded bytes (excluding
+#    regenerated <rrddata>/<sshdata>) — see the pfrestore.py row above.
 /usr/bin/python3 infra/kvm/provision/pfrestore.py https://10.10.20.252 \
     ~/.local/share/pfsense-ha-lab/configs/fw1-base.xml
 /usr/bin/python3 infra/kvm/provision/pfrestore.py https://10.10.20.253 \

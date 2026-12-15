@@ -104,7 +104,10 @@ contrôle et un résumé final ; code de sortie 1 dès qu'un contrôle
   (**RejectPolicy**) — les amorcer d'abord avec
   `ssh-keyscan -H 10.10.20.252 >> ~/.ssh/known_hosts` (et `.253`) ou une
   connexion OpenSSH, ou passer le flag TOFU explicite
-  `verify --auto-add-host-key` au premier contact. Sans mot de passe,
+  `verify --auto-add-host-key` au premier contact (avec ce flag
+  explicite, le répertoire privé `~/.ssh` et un fichier `known_hosts`
+  vide, 0700/0600, sont créés d’abord s’ils manquent afin que
+  Paramiko puisse enregistrer la nouvelle clé). Sans mot de passe,
   ces deux contrôles sont `[SKIP]`, le résumé est `verify: SKIP ...`
   et le code de sortie est **2**, sauf `--allow-skip-ssh` qui accepte
   le résultat partiel (`verify: PASS (partial: SSH skipped,

@@ -155,6 +155,23 @@ check_profile_value() {
   fi
 }
 
+# Like check_profile_value, but accept any of the remaining arguments.
+# Needed for macvlan.mode: `nmcli -g` prints the parsable enum (2 for
+# bridge on NetworkManager 1.46), while other spellings of the same
+# mode print the word "bridge". Both spellings mean bridge mode; any
+# other value is still rejected.
+check_profile_value_any() {
+  local profile="$1" field="$2" expected value
+  shift 2
+  value="$(profile_value "$field" "$profile")"
+  for expected in "$@"; do
+    if [[ "$value" == "$expected" ]]; then
+      return 0
+    fi
+  done
+  fail_verify "profile $profile $field is not '$*' (got: ${value:-missing})"
+}
+
 check_profile_contains() {
   local profile="$1" field="$2" needle="$3" value
   value="$(profile_value "$field" "$profile")"
@@ -213,13 +230,13 @@ verify_once() {
     check_profile_value "$name" ipv6.method disabled
   done
   check_profile_value lab-lan-shim macvlan.parent br-lan
-  check_profile_value lab-lan-shim macvlan.mode bridge
+  check_profile_value_any lab-lan-shim macvlan.mode 2 bridge
   check_profile_value lab-lan-shim macvlan.tap no
   check_profile_value lab-lan-shim ipv4.method manual
   check_profile_contains lab-lan-shim ipv4.addresses 10.10.20.2/24
   check_profile_value lab-lan-shim ipv6.method disabled
   check_profile_value lab-cloud-shim macvlan.parent br-cloud
-  check_profile_value lab-cloud-shim macvlan.mode bridge
+  check_profile_value_any lab-cloud-shim macvlan.mode 2 bridge
   check_profile_value lab-cloud-shim macvlan.tap no
   check_profile_value lab-cloud-shim ipv4.method manual
   check_profile_contains lab-cloud-shim ipv4.addresses 10.10.10.1/24

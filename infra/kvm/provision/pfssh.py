@@ -39,6 +39,7 @@ import getpass
 import os
 import sys
 import threading
+from pathlib import Path
 
 
 def positive_int(value: str) -> int:
@@ -52,12 +53,22 @@ def positive_int(value: str) -> int:
     return number
 
 
-def read_channels(stdout, stderr) -> tuple[bytes, bytes]:
+def read_channels(stdout, stderr, channel=None) -> tuple[bytes, bytes]:
     """Drain stdout and stderr concurrently, then allow exit-status read.
 
     Reading stdout to EOF before touching stderr deadlocks when the
     remote command fills the stderr pipe buffer (and vice versa).
+
+    If either reader fails (e.g. the stdout reader hits the command
+    timeout while the remote keeps writing to stderr), the shared
+    channel is closed so the other reader unblocks instead of the
+    join waiting forever; both readers are then joined and the first
+    failure is re-raised to the caller.
     """
+    if channel is None:
+        channel = getattr(stdout, "channel", None) or getattr(
+            stderr, "channel", None
+        )
     chunks: dict[str, bytes] = {}
     errors: dict[str, BaseException] = {}
 
@@ -73,11 +84,43 @@ def read_channels(stdout, stderr) -> tuple[bytes, bytes]:
     ]
     for thread in threads:
         thread.start()
+    while any(thread.is_alive() for thread in threads):
+        for thread in threads:
+            thread.join(timeout=0.1)
+        if errors:
+            if channel is not None:
+                try:
+                    channel.close()
+                except Exception:  # noqa: BLE001 - readers are joined anyway
+                    pass
+            break
     for thread in threads:
         thread.join()
     if errors:
         raise next(iter(errors.values()))
     return chunks.get("stdout", b""), chunks.get("stderr", b"")
+
+
+def prepare_tofu_known_hosts(path: Path) -> None:
+    """Create ``path`` (and its parent) for explicit first-contact TOFU.
+
+    Paramiko records the known-hosts filename when loading and the
+    AutoAdd policy then reloads it to save a newly accepted key; if
+    the file does not exist that save fails again. Creating the
+    private directory (0700) and an empty file (0600) first — only
+    when missing, never truncating or chmodding a pre-existing file —
+    makes ``--auto-add-host-key`` work on a host with no known_hosts
+    yet. Callers swallow OSError so the connect below fails loudly.
+    """
+    existed = path.exists()
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if existed:
+        return
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+    finally:
+        os.close(fd)
 
 
 def resolve_password(parser: argparse.ArgumentParser) -> str:
@@ -177,10 +220,14 @@ def main(argv: list[str] | None = None) -> int:
 
     client = paramiko.SSHClient()
     client.load_system_host_keys()
+    known_hosts = Path(os.path.expanduser("~/.ssh/known_hosts"))
+    if args.auto_add_host_key:
+        try:
+            prepare_tofu_known_hosts(known_hosts)
+        except OSError:
+            pass  # the connect below fails loudly instead
     try:
-        client.load_host_keys(
-            os.path.expanduser("~/.ssh/known_hosts")
-        )
+        client.load_host_keys(str(known_hosts))
     except OSError:
         pass  # verification will fail loudly for unknown hosts below
     if args.auto_add_host_key:
@@ -206,7 +253,9 @@ def main(argv: list[str] | None = None) -> int:
         _stdin, stdout, stderr = client.exec_command(
             command, timeout=args.command_timeout
         )
-        out_bytes, err_bytes = read_channels(stdout, stderr)
+        out_bytes, err_bytes = read_channels(
+            stdout, stderr, channel=getattr(stdout, "channel", None)
+        )
         out_text = out_bytes.decode(errors="replace")
         err_text = err_bytes.decode(errors="replace")
         status = stdout.channel.recv_exit_status()

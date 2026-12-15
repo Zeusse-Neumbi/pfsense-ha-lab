@@ -159,15 +159,22 @@ def make_node_config(
 
 
 def ensure_private_parent(path: Path) -> None:
-    """Create ``path.parent`` (and missing ancestors) with mode 0700."""
+    """Create ``path.parent`` (and missing ancestors) with mode 0700.
+
+    The parent is resolved first, so ``..`` components (or symlinks)
+    cannot make a pre-existing directory look missing and get it
+    chmodded: only directories that are genuinely created here are
+    chmodded, and only ancestors at/above the resolved parent.
+    """
+    parent = path.parent.resolve()
     missing = []
-    cursor = path.parent
+    cursor = parent
     while not cursor.exists():
         missing.append(cursor)
         if cursor.parent == cursor:
             break
         cursor = cursor.parent
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     for directory in missing:
         directory.chmod(0o700)
 

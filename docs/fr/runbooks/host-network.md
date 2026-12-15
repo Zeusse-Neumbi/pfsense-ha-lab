@@ -122,7 +122,7 @@ réservée à `root-bootstrap.sh` sans argument.
 nmcli connection show --active | grep lab-
 nmcli -g connection.autoconnect connection show lab-br-lan   # yes
 nmcli -f bridge.stp,bridge.multicast-snooping,ipv4.method,ipv6.method connection show lab-br-lan
-nmcli -f macvlan.mode,macvlan.parent,ipv4.addresses connection show lab-lan-shim
+nmcli -f macvlan.mode,macvlan.parent,ipv4.addresses connection show lab-lan-shim  # mode bridge ; valeur parsable (`-g`) : 2
 
 # Périphériques et adresses
 ip -br link
@@ -154,8 +154,11 @@ vérifications et sort en erreur au premier écart. En mode `--apply`,
 il sonde jusqu’à ~15 s la stabilisation de NetworkManager au lieu de
 vérifier immédiatement, et contrôle les propriétés *persistantes des
 profils* (`bridge.stp`/`bridge.multicast-snooping` = no, macvlan
-parent/mode=`bridge`/`tap=no`, adresses/méthodes IPv4, autoconnect =
-yes) en plus de l’état réel des périphériques — un profil ne peut donc
+parent/mode=`bridge`/`tap=no` — pour le mode, `nmcli -g macvlan.mode`
+affiche l’énumération parsable `2` sur NetworkManager 1.46, donc le
+contrôle accepte `2` ou `bridge` et rejette tout autre mode —,
+adresses/méthodes IPv4, autoconnect = yes) en plus de l’état réel des
+périphériques — un profil ne peut donc
 pas passer sur le seul état réel tout en étant faux après redémarrage.
 Le mode vérification (simulation) reste sans mutation et n’exécute pas
 cette vérification.

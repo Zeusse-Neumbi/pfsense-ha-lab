@@ -25,17 +25,31 @@ Examples:
 
 Success criteria (HTTP < 400 alone is *not* enough — pfSense error
 pages are often HTTP 200): the response must contain an explicit
-success/reboot-after-restore indication and no error indication, or,
-when the wording is ambiguous, a follow-up config download must
-canonically match the restored file (see ``classify_restore_response``
-and the ``--verify-download``/``--no-verify-download`` options).
-Timeouts and ambiguous responses return non-zero.
+success indication and no error indication, or the full-restore
+reboot notice (``The firewall configuration has been changed.`` /
+``The firewall is now rebooting.``), which is treated as success and
+never triggers a verification download while the node is rebooting.
+When the wording is otherwise ambiguous, a follow-up config download
+must match the bytes this invocation uploaded (captured before the
+POST, never re-read from the input path, which another process may
+rewrite meanwhile) under the comparison scope of
+``canonical_xml(..., exclude_regenerated=True)``: the whole document
+canonically, except top-level ``<rrddata>``/``<sshdata>`` sections,
+which pfSense strips from the config after a restore and (for RRD
+data) appends afresh on download — regenerated content, not
+preserved configuration. Timeouts and unresolved ambiguous responses
+return non-zero. A refusal does not undo an upload the node may
+already have applied: establish the node's current state (wait out
+any reboot, then check the GUI/downloaded config) before retrying
+or rebooting anything.
 """
 
 from __future__ import annotations
 
 import argparse
 import getpass
+import hashlib
+import io
 import os
 import re
 import sys
@@ -72,6 +86,19 @@ ERROR_PATTERNS = (
     r"no config(uration)? file",
     r"error:\s*\S",
 )
+# Full-restore reboot notice printed by diag_backup.php when the
+# restore subsystem is dirty (both sentences together, verified
+# against pfSense 2.7.x upstream). A bare "reboot" (e.g. the nav
+# link) is NOT enough; both exact sentences must appear.
+REBOOT_NOTICE_PATTERNS = (
+    r"the firewall configuration has been changed",
+    r"the firewall is now rebooting",
+)
+# Top-level sections pfSense does not preserve as config content: it
+# strips <rrddata>/<sshdata> from the stored config after a restore
+# and appends current RRD data afresh on download. Excluded from the
+# restore-verification comparison only (see canonical_xml).
+REGENERATED_TOP_LEVEL = frozenset({"rrddata", "sshdata"})
 
 
 def positive_int(value: str) -> int:
@@ -86,15 +113,22 @@ def positive_int(value: str) -> int:
 
 
 def ensure_private_parent(path: Path) -> None:
-    """Create ``path.parent`` (and missing ancestors) with mode 0700."""
+    """Create ``path.parent`` (and missing ancestors) with mode 0700.
+
+    The parent is resolved first, so ``..`` components (or symlinks)
+    cannot make a pre-existing directory look missing and get it
+    chmodded: only directories that are genuinely created here are
+    chmodded, and only ancestors at/above the resolved parent.
+    """
+    parent = path.parent.resolve()
     missing = []
-    cursor = path.parent
+    cursor = parent
     while not cursor.exists():
         missing.append(cursor)
         if cursor.parent == cursor:
             break
         cursor = cursor.parent
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     for directory in missing:
         directory.chmod(0o700)
 
@@ -126,7 +160,8 @@ def classify_restore_response(html: str, status_code: int) -> tuple[str, str]:
     Returns ``("success", reason)``, ``("error", reason)`` or
     ``("ambiguous", reason)``. ``ambiguous`` must be resolved by the
     caller with a verification download (or treated as failure);
-    it is never success on its own.
+    it is never success on its own. (The exact full-restore reboot
+    notice — both sentences — is success, not ambiguous.)
     """
     if status_code >= 400:
         return "error", f"HTTP {status_code}"
@@ -140,10 +175,20 @@ def classify_restore_response(html: str, status_code: int) -> tuple[str, str]:
         (pat for pat in ERROR_PATTERNS if re.search(pat, text)), None
     )
     # Note: a bare "reboot" mention does NOT count as success — every
-    # pfSense page carries a Reboot nav link. Ambiguous responses fall
-    # through to the verification-download path in main().
+    # pfSense page carries a Reboot nav link. Only the exact
+    # full-restore reboot notice (both sentences) counts, and it is
+    # checked here so main() never downloads from a rebooting node.
+    # Other ambiguous responses fall through to the
+    # verification-download path in main().
     if error_hit is not None:
         return "error", f"error wording matched /{error_hit}/"
+    if all(re.search(pat, text) for pat in REBOOT_NOTICE_PATTERNS):
+        return (
+            "success",
+            "full-restore reboot notice matched "
+            "('firewall configuration has been changed' / "
+            "'firewall is now rebooting')",
+        )
     if success_hit is not None:
         return "success", f"success wording matched /{success_hit}/"
     return "ambiguous", "no explicit success or error wording in response"
@@ -240,9 +285,24 @@ def download_config_bytes(session, base: str, timeout: int) -> bytes:
     return body
 
 
-def canonical_xml(data: bytes) -> str:
-    """Canonical form of an XML document for semantic comparison."""
-    return ET.canonicalize(data.decode("utf-8", errors="replace"))
+def canonical_xml(data: bytes, *, exclude_regenerated: bool = False) -> str:
+    """Canonical form of an XML document for semantic comparison.
+
+    With ``exclude_regenerated=True`` (restore-verification scope
+    only), top-level ``<rrddata>``/``<sshdata>`` sections are dropped
+    before canonicalizing: pfSense strips them from the stored
+    config after a restore and appends current RRD data on download,
+    so they are regenerated content that can never match the
+    uploaded bytes. Every other element/attribute/text must still
+    match canonically — this does not weaken any other comparison.
+    """
+    if not exclude_regenerated:
+        return ET.canonicalize(data.decode("utf-8", errors="replace"))
+    root = ET.fromstring(data)
+    for child in list(root):
+        if child.tag in REGENERATED_TOP_LEVEL:
+            root.remove(child)
+    return ET.canonicalize(ET.tostring(root, encoding="unicode"))
 
 
 def is_inside(path: Path, directory: Path) -> bool:
@@ -307,8 +367,11 @@ def build_parser() -> argparse.ArgumentParser:
         default=True,
         help=(
             "when the restore response has no explicit success "
-            "wording, re-download the config and require a canonical "
-            "XML match with the restored file (default: on)"
+            "wording and is not the full-restore reboot notice, "
+            "re-download the config and require a canonical XML "
+            "match (excluding regenerated top-level "
+            "<rrddata>/<sshdata>) with the bytes this invocation "
+            "uploaded (default: on)"
         ),
     )
     parser.add_argument(
@@ -356,8 +419,13 @@ def main(argv: list[str] | None = None) -> int:
         args.response_html, REPO_ROOT
     ):
         parser.error("--response-html must be outside the repository")
+    # Capture the exact bytes this invocation will upload, up front.
+    # Verification below compares against these bytes — never re-reads
+    # the input path — because another process (e.g. the base-config
+    # generator) may rewrite that path while we await confirmation.
+    uploaded_bytes = args.config.read_bytes()
     try:
-        ET.parse(args.config)
+        ET.fromstring(uploaded_bytes)
     except ET.ParseError as exc:
         parser.error(f"config file is not well-formed XML: {exc}")
     password = resolve_password(parser)
@@ -380,24 +448,27 @@ def main(argv: list[str] | None = None) -> int:
     try:
         login(session, base, args.username, password, args.timeout)
         csrf = backup_csrf(session, base, args.timeout)
-        with open(args.config, "rb") as config_file:
-            response = session.post(
-                base + "/diag_backup.php",
-                data={
-                    "__csrf_magic": csrf,
-                    "restore": "Restore Configuration",
-                    "restorearea": "",
-                    "backuparea": "",
-                },
-                files={
-                    "conffile": (
-                        args.config.name,
-                        config_file,
-                        "text/xml",
-                    )
-                },
-                timeout=args.timeout,
-            )
+        print(
+            f"uploading {len(uploaded_bytes)} bytes from {args.config} "
+            f"sha256={hashlib.sha256(uploaded_bytes).hexdigest()}"
+        )
+        response = session.post(
+            base + "/diag_backup.php",
+            data={
+                "__csrf_magic": csrf,
+                "restore": "Restore Configuration",
+                "restorearea": "",
+                "backuparea": "",
+            },
+            files={
+                "conffile": (
+                    args.config.name,
+                    io.BytesIO(uploaded_bytes),
+                    "text/xml",
+                )
+            },
+            timeout=args.timeout,
+        )
     except (requests.RequestException, RuntimeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
@@ -419,46 +490,68 @@ def main(argv: list[str] | None = None) -> int:
     )
     print(f"restore outcome: {outcome} ({reason})")
     if outcome == "success":
-        print(
-            "restore confirmed by explicit success wording; "
-            "reboot the node if the GUI asks for it"
-        )
+        if "reboot notice" in reason:
+            print(
+                "restore confirmed by full-restore reboot notice; "
+                "the node is rebooting, so no verification download "
+                "was attempted — wait for the reboot to finish and "
+                "verify the GUI/SSH before relying on this node"
+            )
+        else:
+            print(
+                "restore confirmed by explicit success wording; "
+                "reboot the node if the GUI asks for it"
+            )
         return 0
     if outcome == "error":
         print(f"error: restore failed: {reason}", file=sys.stderr)
         return 1
 
     # Ambiguous: only a verification download that canonically matches
-    # the restored file (robust confirmation) may turn this into
-    # success. Timeouts/errors here are failures, never success.
+    # the uploaded bytes (robust confirmation) may turn this into
+    # success. Timeouts/errors here are failures, never success. A
+    # refusal does not undo an upload the node may already have
+    # applied, so the operator must establish the node's current
+    # state before retrying or rebooting.
+    recovery = (
+        "refusing to report success; this refusal does not undo "
+        "any upload the node may have applied — establish the "
+        "node's current state (wait out any reboot, then check the "
+        "GUI/downloaded config) before retrying or rebooting"
+    )
     if not args.verify_download:
         print(
             "error: ambiguous restore response and "
-            "--no-verify-download given; refusing to report success",
+            f"--no-verify-download given; {recovery}",
             file=sys.stderr,
         )
         return 1
     try:
         downloaded = download_config_bytes(session, base, args.timeout)
-        local_canonical = canonical_xml(args.config.read_bytes())
-        downloaded_canonical = canonical_xml(downloaded)
+        uploaded_canonical = canonical_xml(
+            uploaded_bytes, exclude_regenerated=True
+        )
+        downloaded_canonical = canonical_xml(
+            downloaded, exclude_regenerated=True
+        )
     except Exception as exc:  # timeouts/request errors must not succeed
         print(
             f"error: ambiguous restore response and verification "
-            f"download failed: {exc}",
+            f"download failed: {exc}; {recovery}",
             file=sys.stderr,
         )
         return 1
-    if downloaded_canonical == local_canonical:
+    if downloaded_canonical == uploaded_canonical:
         print(
             "restore confirmed by verification download "
-            "(canonical XML matches the restored config); "
+            "(canonical XML, excluding regenerated "
+            "<rrddata>/<sshdata>, matches the uploaded bytes); "
             "reboot the node if the GUI asks for it"
         )
         return 0
     print(
         "error: ambiguous restore response and verification download "
-        "does not match the restored config; refusing to report success",
+        f"does not match the uploaded bytes; {recovery}",
         file=sys.stderr,
     )
     return 1
