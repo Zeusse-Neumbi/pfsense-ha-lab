@@ -30,7 +30,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import check_evidence  # noqa: E402
+import check_evidence
 
 ROOT = Path(__file__).resolve().parent.parent
 ZERO_SHA = "0" * 40
