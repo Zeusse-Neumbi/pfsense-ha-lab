@@ -12,39 +12,44 @@
   <vcpu placement='static'>1</vcpu>
   <os>
     <type arch='x86_64' machine='q35'>hvm</type>
-    <boot dev='cdrom'/>
     <boot dev='hd'/>
+    <boot dev='cdrom'/>
   </os>
   <cpu mode='host-passthrough'/>
   <clock offset='utc'/>
   <devices>
     <disk type='file' device='cdrom'>
       <driver name='qemu' type='raw'/>
-      <source file='/var/lib/libvirt/images/pfSense-CE-2.9.2.iso'/>
-      <target dev='sda' bus='sata'/>
+      <source file='/var/lib/libvirt/images/pfSense-CE-2.7.2-unattended.iso'/>
+      <target dev='sdb' bus='sata'/>
       <readonly/>
     </disk>
     <disk type='file' device='disk'>
       <driver name='qemu' type='qcow2'/>
       <source file='/var/lib/libvirt/images/pfsense-ha-fw1.qcow2'/>
       <target dev='vda' bus='virtio'/>
+      <address type='pci' domain='0' bus='0' slot='7' function='0'/>
     </disk>
     <interface type='bridge'>
       <mac address='52:54:00:20:01:01'/>
       <source bridge='br-cloud'/>
       <model type='virtio'/>
+      <address type='pci' domain='0' bus='0' slot='4' function='0'/>
     </interface>
     <interface type='bridge'>
       <mac address='52:54:00:20:01:02'/>
       <source bridge='br-lan'/>
       <model type='virtio'/>
+      <address type='pci' domain='0' bus='0' slot='5' function='0'/>
     </interface>
     <interface type='bridge'>
       <mac address='52:54:00:20:01:03'/>
       <source bridge='br-sync'/>
       <model type='virtio'/>
+      <address type='pci' domain='0' bus='0' slot='6' function='0'/>
     </interface>
     <graphics type='vnc' listen='127.0.0.1' autoport='yes'/>
+    <serial type='pty'/>
     <console type='pty'/>
   </devices>
 </domain>
