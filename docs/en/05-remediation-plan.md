@@ -180,18 +180,23 @@ is passed only with that evidence linked from its issue/PR.
 
 ## 6. Open decisions / blockers (for the user / instructor)
 
-1. **Instructor confirmation of KVM/container equivalence deviations (#17).**
-   Deviations D1 (KVM instead of VirtualBox) and D2 (dnsmasq container instead
-   of AD/DNS VM), plus container satellites generally
-   (`docs/en/04-equivalence-matrix.md`), need explicit instructor sign-off.
-   Until then the lab is built as designed but the *equivalence claim* stays
-   open; if refused, affected satellite VMs must be added back (HA core and
-   address plan unchanged).
-2. **Root automation approach (#12).** Choose the single reviewed bootstrap
-   path: e.g. operator-run `sudo` script, scoped passwordless `sudoers`
-   entry for named scripts only, or scheduled/systemd unit — with the GUI
-   polkit dialog (`pkexec`) retired from the build path. This is a security
-   decision for the host owner, not a documentation detail.
+1. **Instructor confirmation of KVM/container equivalence deviations (#17) —
+   resolved/approved 2026-12-15.** Deviations D1 (KVM instead of VirtualBox)
+   and D2 (dnsmasq container instead of AD/DNS VM), plus container satellites
+   generally (`docs/en/04-equivalence-matrix.md`), were confirmed with the
+   instructor on 2026-12-15 as acceptable for Subject 8: the hybrid
+   architecture (KVM/libvirt pfSense VMs + containerized satellite services
+   instead of literal VirtualBox/Windows/AD/Elastic VMs) is accepted. The
+   *equivalence claim* is therefore closed on that basis; building the
+   satellite containers themselves remains implementation work under #17.
+2. **Root automation approach (#12) — chosen 2026-12-15; implementation
+   pending/in parallel.** Privileged host setup goes through a single
+   reviewed, no-argument `infra/kvm/root-bootstrap.sh` entrypoint,
+   authorized only via the scoped `sudoers` file
+   `/etc/sudoers.d/90-pfsense-ha-lab` permitting that exact script alone
+   (no `NOPASSWD:ALL`, no GUI polkit `pkexec` dialogs in the build path).
+   The script and `sudoers` implementation are pending/proceeding in
+   parallel; this item records the decision, not yet its implementation.
 3. **Scope of E08 and Elastic (#26 and matrix).** Confirm whether E08 timing
    sensitivity and a full Elastic stack are in scope, stretch goals, or
    de-scoped. Default until decided: E08 P2/stretch, Elastic replaced by the

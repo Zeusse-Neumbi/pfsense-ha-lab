@@ -23,10 +23,13 @@ so a grader never has to guess.
   full VM lab needs 12–18 GB), scriptable bridges/snapshots, CARP over Linux
   bridges is documented to work (macvtap avoided). Mitigation: identical
   pfSense configuration steps; the report states this deviation explicitly.
-  *Open point: confirm with the instructor if VirtualBox is mandatory.*
+  *Instructor-approved: confirmed with the instructor on 2026-12-15 that the
+  hybrid architecture is acceptable for Subject 8 (deviation D1 validated).*
 - **D2 — DNS container instead of AD.** Justification: Subject 8 tests
   gateway/DNS *continuity through the VIP*, which dnsmasq exercises fully.
   AD features are not tested; if required, boot the optional Windows VM.
+  *Instructor-approved: confirmed with the instructor on 2026-12-15 that the
+  hybrid architecture is acceptable for Subject 8 (deviation D2 validated).*
 
 If an instructor requires literal VirtualBox VMs for any row, that row's VM can
 be added back (images are the only heavy cost) without changing the HA core,
