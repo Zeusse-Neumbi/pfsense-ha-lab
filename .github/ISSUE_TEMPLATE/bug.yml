@@ -1,0 +1,57 @@
+name: Bug report
+description: Report a defect in the lab, harness, infrastructure, or documentation.
+title: "fix: "
+labels: ["type:bug"]
+assignees: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Describe the defect precisely enough that another
+        operator can reproduce it. Never paste secrets, `config.xml`, or
+        credentials into an issue.
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: What is broken, in one or two sentences?
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Exact commands, experiment/run-ids, and host state (snapshot, which node, link state).
+      placeholder: |
+        1. Snapshot restored: ...
+        2. Ran: ...
+        3. Observed: ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected-actual
+    attributes:
+      label: Expected vs actual behaviour
+      value: |
+        **Expected:**
+        **Actual:**
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence
+      description: Link the relevant run directory under results/raw/ or quote the exact log lines. Existing evidence is append-only; link, do not edit.
+    validations:
+      required: false
+  - type: dropdown
+    id: priority
+    attributes:
+      label: Priority
+      description: Pick the priority that matches the impact on the lab schedule.
+      options:
+        - P0
+        - P1
+        - P2
+    validations:
+      required: false

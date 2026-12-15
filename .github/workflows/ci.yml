@@ -1,0 +1,86 @@
+name: CI
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  hygiene:
+    name: hygiene
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository (full history for evidence diff)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install shellcheck and ruff
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y shellcheck
+          python3 -m pip install ruff
+
+      - name: Run offline repository checks (make check)
+        run: make check
+
+      - name: Enforce append-only evidence against the base ref
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            BASE_REF="${{ github.event.pull_request.base.sha }}"
+          else
+            BASE_REF="${{ github.event.before }}"
+          fi
+          case "$BASE_REF" in
+            ""|0000000000000000000000000000000000000000)
+              echo "check-evidence-policy: SKIP (no usable base ref)"
+              ;;
+            *)
+              EVIDENCE_BASE_REF="$BASE_REF" python3 tools/check_evidence_policy.py "$BASE_REF"
+              ;;
+          esac
+
+  python:
+    name: python
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install ruff
+        run: python3 -m pip install ruff
+
+      - name: Ruff
+        run: ruff check tools
+
+      - name: Unit tests
+        run: python3 -m unittest discover -s tools/tests -v
+
+  pr-policy:
+    name: pr-policy
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Validate PR title and body
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: python3 tools/check_pr_metadata.py

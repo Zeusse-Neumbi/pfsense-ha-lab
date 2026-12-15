@@ -1,0 +1,95 @@
+# 06 — Politique de preuve
+
+[English](../en/06-evidence-policy.md)
+
+Les preuves brutes sont la seule garantie de mesurabilité du laboratoire :
+chaque chiffre du rapport doit remonter à un run immuable sous
+`results/raw/`. Ce document est le contrat ; la CI l'applique.
+
+## Répertoire de run et format du run-id
+
+Un répertoire par exécution d'expérience : `results/raw/<run-id>/`, où le
+run-id est
+
+```
+YYYYMMDDTHHMMSSZ-e0X-rNN
+```
+
+correspondant à `^[0-9]{8}T[0-9]{6}Z-e0[1-8]-r[0-9]{2}$` — horodatage de
+début en UTC, l'expérience (`e01`…`e08`, en minuscules dans le run-id,
+`E01`…`E08` en majuscules dans les métadonnées) et un numéro de répétition
+sur deux chiffres. Exemple : `20261212T120000Z-e03-r01`. Le nom du
+répertoire doit égaler le `run_id` de son `metadata.json`, et
+`experiment_id` doit correspondre à l'expérience encodée dans le run-id.
+`harness/collect_evidence.sh <E0X> <run-id>` crée le squelette et refuse
+d'écraser un run existant.
+
+## Contrat de métadonnées
+
+Chaque répertoire de run contient un `metadata.json`, validé par rapport à
+`results/metadata.schema.json` (JSON Schema draft 2020-12). Champs requis :
+
+| Champ | Signification |
+|---|---|
+| `run_id` | run-id ci-dessus ; doit égaler le nom du répertoire |
+| `experiment_id` | l'un de `E01`…`E08` ; doit correspondre au run-id |
+| `hypothesis` | par exemple `H1`, ou `H0-baseline` pour la condition témoin |
+| `started_utc` | début du run, date-heure RFC 3339 en UTC |
+| `operator` | qui a exécuté l'expérience |
+| `git_commit` | commit auquel correspondent le harness et la documentation |
+| `snapshot` | snapshot restauré avant le run (par ex. `ha-working`) |
+| `pfsense_version` | version de pfSense testée |
+| `config_sha256` | objet avec `fw1` et `fw2`, chacun un SHA-256 hexadécimal de 64 caractères du `config.xml` de ce nœud — des hash uniquement, jamais la configuration |
+| `notes` | texte libre ; les corrections référencent ici le run remplacé |
+| `artifacts` | tableau d'objets `{path, sha256}` (entier `bytes` optionnel) : chaque artefact du run avec son SHA-256 |
+
+Des propriétés supplémentaires sont autorisées partout pour la
+compatibilité ascendante (tout nouveau champ doit être documenté lors de la
+prochaine révision du schéma).
+
+`python3 tools/check_evidence.py` est un validateur autonome, limité à la
+bibliothèque standard, pour ce schéma ; il s'exécute dans `make check`. Un
+magasin vide (seul `results/raw/.gitkeep`) est accepté.
+
+## Règle append-only
+
+- Les runs existants sont immuables : ne modifiez, ne renommez et ne
+  supprimez jamais un fichier sous `results/raw/<run-id>/` une fois
+  commité. Remplacez un run par un nouveau run-id et référencez l'ancien
+  dans `notes`.
+- La CI l'applique avec `tools/check_evidence_policy.py`, qui compare
+  `results/raw/` à la base de la PR (ou au commit `main` précédent lors
+  d'un push) : toute suppression/modification/renommage d'un chemin
+  préexistant fait échouer, et les ajouts ne sont autorisés que dans un
+  nouveau répertoire de run comportant un `metadata.json` valide au regard
+  du schéma.
+
+## Hash des artefacts et captures
+
+- Les journaux texte et `metadata.json` sont commités. Les grosses
+  captures (`*.pcap`/`*.pcapng`) sont ignorées par git et restent sur
+  l'hôte ; leur SHA-256 (et leur taille en octets) est enregistré dans
+  `artifacts` de `metadata.json`, de sorte que le rapport reste vérifiable
+  sans alourdir git. `tools/check_hygiene.py` fait échouer si une capture
+  ou une image disque est un jour suivie.
+- Vérifiez un artefact localement avec `sha256sum <fichier>` par rapport au
+  hash enregistré avant de l'analyser.
+
+## Aucune fabrication
+
+- N'écrivez jamais un répertoire de run à la main, ne datez jamais un
+  horodatage dans le passé et ne copiez jamais les hash d'un autre run. Si
+  un run a échoué, consignez l'échec ; un run échoué est une donnée, un run
+  fabriqué est une faute.
+- Chaque run ne démarre que depuis le snapshot documenté après la gate
+  d'état stable (`harness/check_steady_state.sh`, règle 1 du protocole),
+  afin que les runs soient comparables et que les répétitions soient des
+  échantillons honnêtes, pas des anecdotes.
+
+## Résumé de l'application en CI
+
+| Vérification | Où | Ce qu'elle garantit |
+|---|---|---|
+| `tools/check_evidence.py` | `make check`, job CI `hygiene` | chaque run commité respecte le schéma, le run-id et l'expérience |
+| `tools/check_evidence_policy.py` | job CI `hygiene` vs base de PR / `before` du push | append-only : l'historique sous `results/raw/` n'est jamais réécrit |
+| `tools/check_hygiene.py` | `make check`, job CI `hygiene` | aucun `config.xml`, secret, image disque ou capture suivi |

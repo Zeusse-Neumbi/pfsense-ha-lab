@@ -1,0 +1,23 @@
+# Default owner for everything not matched below.
+* @Zeusse-Neumbi
+
+# Documentation (both languages)
+docs/ @Zeusse-Neumbi
+*.en.md @Zeusse-Neumbi
+*.fr.md @Zeusse-Neumbi
+
+# Infrastructure-as-code
+infra/ @Zeusse-Neumbi
+
+# Experiment harness
+harness/ @Zeusse-Neumbi
+
+# Offline checks and tooling
+tools/ @Zeusse-Neumbi
+
+# Evidence store (append-only; see docs/en/06-evidence-policy.md)
+results/ @Zeusse-Neumbi
+
+# Repository meta: templates, workflows, ownership
+.github/ @Zeusse-Neumbi
+Makefile @Zeusse-Neumbi
