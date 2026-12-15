@@ -1,0 +1,88 @@
+# 06 — Evidence policy
+
+[Français](../fr/06-evidence-policy.md)
+
+Raw evidence is the lab's only claim to measurability: every number in the
+report must trace back to an immutable run under `results/raw/`. This
+document is the contract; CI enforces it.
+
+## Run directory and run-id format
+
+One directory per experiment execution:
+`results/raw/<run-id>/`, where the run-id is
+
+```
+YYYYMMDDTHHMMSSZ-e0X-rNN
+```
+
+matched by `^[0-9]{8}T[0-9]{6}Z-e0[1-8]-r[0-9]{2}$` — UTC start timestamp, the
+experiment (`e01`…`e08`, lowercase in the run-id, uppercase `E01`…`E08` in
+metadata), and a two-digit repetition number. Example:
+`20261212T120000Z-e03-r01`. The directory name must equal the `run_id` inside
+its `metadata.json`, and `experiment_id` must match the experiment encoded in
+the run-id. `harness/collect_evidence.sh <E0X> <run-id>` creates the skeleton
+and refuses to overwrite an existing run.
+
+## Metadata contract
+
+Every run directory contains `metadata.json`, validated against
+`results/metadata.schema.json` (JSON Schema draft 2020-12). Required fields:
+
+| Field | Meaning |
+|---|---|
+| `run_id` | run-id above; must equal the directory name |
+| `experiment_id` | one of `E01`…`E08`; must match the run-id |
+| `hypothesis` | e.g. `H1`, or `H0-baseline` for the control condition |
+| `started_utc` | run start, RFC 3339 date-time in UTC |
+| `operator` | who ran the experiment |
+| `git_commit` | commit the harness/docs correspond to |
+| `snapshot` | VM snapshot restored before the run (e.g. `ha-working`) |
+| `pfsense_version` | pfSense version under test |
+| `config_sha256` | object with `fw1` and `fw2`, each a 64-hex SHA-256 of that node's `config.xml` — hashes only, never the config |
+| `notes` | free text; corrections reference the superseded run here |
+| `artifacts` | array of `{path, sha256}` objects (optional `bytes` integer): every artefact of the run with its SHA-256 |
+
+Additional properties are allowed everywhere for forward compatibility (new
+fields must still be documented when the schema is next revised).
+
+`python3 tools/check_evidence.py` is a self-contained, stdlib-only validator
+for this schema and runs as part of `make check`. An empty store (only
+`results/raw/.gitkeep`) passes.
+
+## Append-only rule
+
+- Existing runs are immutable: never edit, rename, or delete any file under
+  `results/raw/<run-id>/` once committed. Supersede a run with a new run-id
+  and reference the old one in `notes`.
+- CI enforces this with `tools/check_evidence_policy.py`, which diffs
+  `results/raw/` against the PR base (or the previous `main` commit on
+  push): any deletion/modification/rename of a pre-existing path fails, and
+  additions are allowed only inside a new run directory that includes a
+  schema-valid `metadata.json`.
+
+## Artifact hashing and captures
+
+- Text logs and `metadata.json` are committed. Large captures
+  (`*.pcap`/`*.pcapng`) are gitignored and stay on the host; their SHA-256
+  (and byte size) is recorded in `metadata.json` `artifacts`, so the report
+  stays verifiable without bloating git. `tools/check_hygiene.py` fails if
+  a capture or disk image is ever tracked.
+- Verify an artefact locally with `sha256sum <file>` against the recorded
+  hash before analysing it.
+
+## No fabrication
+
+- Never hand-write a run directory, back-date a timestamp, or copy hashes
+  from another run. If a run failed, record the failure; a failed run is
+  data, a fabricated one is misconduct.
+- Each run starts only from the documented snapshot after the steady-state
+  gate (`harness/check_steady_state.sh`, protocol rule 1), so runs are
+  comparable and repetitions are honest samples, not anecdotes.
+
+## CI enforcement summary
+
+| Check | Where | What it guarantees |
+|---|---|---|
+| `tools/check_evidence.py` | `make check`, CI `hygiene` job | every committed run matches the schema, run-id, and experiment |
+| `tools/check_evidence_policy.py` | CI `hygiene` job vs PR base / push `before` | append-only: history under `results/raw/` is never rewritten |
+| `tools/check_hygiene.py` | `make check`, CI `hygiene` job | no `config.xml`, secrets, disk images, or captures tracked |

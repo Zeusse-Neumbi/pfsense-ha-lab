@@ -35,7 +35,7 @@ fi
 tap_for_mac() {
   local mac="$1"
   ip -br link | awk '/tap/ {print $1}' | while read -r tap; do
-    [[ "$(cat /sys/class/net/$tap/address 2>/dev/null)" == "$mac" ]] && echo "$tap" && return
+    [[ "$(cat "/sys/class/net/$tap/address" 2>/dev/null)" == "$mac" ]] && echo "$tap" && return
   done
 }
 

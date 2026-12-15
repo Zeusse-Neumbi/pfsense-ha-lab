@@ -1,0 +1,43 @@
+name: Chore / maintenance
+description: Repository hygiene, CI, tooling, or documentation maintenance with no behaviour change.
+title: "chore: "
+labels: ["type:chore"]
+assignees: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Chores keep the repository reviewable and the evidence reproducible.
+        State the maintenance goal and the exact change you plan to make.
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: What should be true after this chore is done that is not true now?
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope and planned changes
+      description: Files/areas touched, branch name (e.g. chore/<short-name>), and anything explicitly out of scope.
+    validations:
+      required: true
+  - type: textarea
+    id: verification
+    attributes:
+      label: Verification plan
+      description: Commands to run (e.g. make check, python3 -m unittest discover -s tools/tests -v) and the expected result.
+    validations:
+      required: true
+  - type: dropdown
+    id: priority
+    attributes:
+      label: Priority
+      description: Optional. Pick the priority that matches the impact on the lab schedule.
+      options:
+        - P0
+        - P1
+        - P2
+    validations:
+      required: false

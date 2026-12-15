@@ -7,6 +7,7 @@ Rules:
   - report/main.en.md <-> main.fr.md, results/README.en.md <-> README.fr.md
   - infra/*/README.en.md <-> README.fr.md
   - README.md <-> README.fr.md (repo root)
+  - CONTRIBUTING.en.md <-> CONTRIBUTING.fr.md (repo root)
 Exit 1 and list every orphan.
 """
 import sys
@@ -41,6 +42,11 @@ def main() -> int:
     pair(ROOT / "report" / "main.en.md", ROOT / "report" / "main.fr.md", "report")
     pair(ROOT / "results" / "README.en.md", ROOT / "results" / "README.fr.md", "results")
     pair(ROOT / "README.md", ROOT / "README.fr.md", "root")
+    pair(
+        ROOT / "CONTRIBUTING.en.md",
+        ROOT / "CONTRIBUTING.fr.md",
+        "contributing",
+    )
     for infra in sorted((ROOT / "infra").glob("*")):
         if infra.is_dir():
             pair(infra / "README.en.md", infra / "README.fr.md", f"infra/{infra.name}")
@@ -50,7 +56,10 @@ def main() -> int:
         for f in FAILURES:
             print(f"  - {f}")
         return 1
-    print(f"check-i18n: OK ({len(en_files)} docs pairs + experiments/report/infra/root)")
+    print(
+        f"check-i18n: OK ({len(en_files)} docs pairs + "
+        "experiments/report/infra/root/contributing)"
+    )
     return 0
 
 

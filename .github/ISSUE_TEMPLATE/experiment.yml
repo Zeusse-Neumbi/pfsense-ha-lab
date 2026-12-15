@@ -1,0 +1,81 @@
+name: Experiment
+description: Protocolise a new experiment or a new run series before touching the lab.
+title: "experiment: "
+labels: ["type:research", "area:harness"]
+assignees: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Formulate the hypothesis **before** collecting results (see
+        `docs/en/01-research-protocol.md`). One independent variable per
+        experiment. Evidence is append-only under `results/raw/<run-id>/`;
+        never edit or delete an existing run.
+  - type: textarea
+    id: hypothesis
+    attributes:
+      label: Hypothesis
+      description: The falsifiable claim this experiment tests, plus the null/baseline hypothesis (H0) it is compared against.
+      placeholder: |
+        H1: ...
+        H0-baseline: ...
+    validations:
+      required: true
+  - type: textarea
+    id: variables
+    attributes:
+      label: Independent and dependent variables
+      description: |
+        Independent variable(s) manipulated (exactly one per experiment) and
+        dependent variable(s) measured, with units and sampling interval.
+      value: |
+        **Independent variable(s):**
+        **Dependent variable(s):**
+    validations:
+      required: true
+  - type: input
+    id: protocol-path
+    attributes:
+      label: Protocol path
+      description: Repository path of the protocol (e.g. experiments/E03/README.en.md and its FR twin).
+      placeholder: "experiments/E0X/README.en.md"
+    validations:
+      required: true
+  - type: textarea
+    id: repetitions-criteria
+    attributes:
+      label: Repetitions and pass/fail criteria
+      description: Planned number of repetitions per condition (n=5 screening; n=10 for timing experiments E02/E03/E08) and the exact pass/fail thresholds decided in advance.
+      value: |
+        **Repetitions:**
+        **Pass criteria:**
+        **Fail criteria:**
+    validations:
+      required: true
+  - type: input
+    id: evidence-path
+    attributes:
+      label: Evidence path
+      description: Where raw evidence will land (one new directory per run; pcaps stay local/gitignored, hashes in metadata.json).
+      placeholder: "results/raw/<run-id>/"
+    validations:
+      required: true
+  - type: input
+    id: build-gate
+    attributes:
+      label: Build gate (if any)
+      description: Prerequisite gate from docs/en/01-research-protocol.md (G0-G7) that must pass before this experiment runs, or "none".
+      placeholder: "G7 harness"
+    validations:
+      required: false
+  - type: dropdown
+    id: priority
+    attributes:
+      label: Priority
+      description: Optional. Pick the priority that matches the impact on the lab schedule.
+      options:
+        - P0
+        - P1
+        - P2
+    validations:
+      required: false

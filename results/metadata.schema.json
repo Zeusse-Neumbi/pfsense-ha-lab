@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/pfsense-ha-lab/results/metadata.schema.json",
+  "title": "pfSense HA lab run metadata",
+  "description": "Contract for results/raw/<run-id>/metadata.json. Validation in tools/check_evidence.py is a self-contained stdlib implementation of this schema.",
+  "type": "object",
+  "required": [
+    "run_id",
+    "experiment_id",
+    "hypothesis",
+    "started_utc",
+    "operator",
+    "git_commit",
+    "snapshot",
+    "pfsense_version",
+    "config_sha256",
+    "notes",
+    "artifacts"
+  ],
+  "properties": {
+    "run_id": {
+      "type": "string",
+      "pattern": "^[0-9]{8}T[0-9]{6}Z-e0[1-8]-r[0-9]{2}$"
+    },
+    "experiment_id": {
+      "type": "string",
+      "enum": ["E01", "E02", "E03", "E04", "E05", "E06", "E07", "E08"]
+    },
+    "hypothesis": {
+      "type": "string",
+      "minLength": 1,
+      "examples": ["H1", "H0-baseline"]
+    },
+    "started_utc": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "operator": {
+      "type": "string"
+    },
+    "git_commit": {
+      "type": "string"
+    },
+    "snapshot": {
+      "type": "string"
+    },
+    "pfsense_version": {
+      "type": "string"
+    },
+    "config_sha256": {
+      "type": "object",
+      "required": ["fw1", "fw2"],
+      "properties": {
+        "fw1": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "fw2": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "additionalProperties": true
+    },
+    "notes": {
+      "type": "string"
+    },
+    "artifacts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["path", "sha256"],
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "bytes": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": true
+      }
+    }
+  },
+  "additionalProperties": true
+}
