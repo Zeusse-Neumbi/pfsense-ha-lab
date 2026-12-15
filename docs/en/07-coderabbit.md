@@ -46,6 +46,10 @@ the approval gate below turns them into a block.
     findings. It never merges anything itself.
   - `approve_on_skipped_review: false` — skipped reviews (draft, file
     limit, …) withhold approval. Never set this to `true`.
+  - `max_merge_risk: low` — a configured risk limit requires a merge-risk
+    assessment covering the current commit. A PR whose files are all
+    excluded by `path_filters` gets no assessment, so approval is withheld
+    for it rather than submitted without any risk assessment.
   - `allow_author_approval: false` — the PR author cannot approve their
     own PR with `@coderabbitai approve`. Never set this to `true`.
   - Skipped, rate-limited, errored, and cancelled reviews all withhold
@@ -58,7 +62,13 @@ the approval gate below turns them into a block.
 
 `main` requires the status checks `hygiene`, `python`, `pr-policy`, and
 `CodeRabbit` (strict: the branch must be up to date), **and** 1 approving
-review with dismiss-stale-reviews on new pushes. This is a solo-author
+review with dismiss-stale-reviews on new pushes. GitHub branch protection
+cannot pin the approving reviewer's identity — any identity's approval
+satisfies that rule — so it does **not** by itself enforce this policy.
+The merge procedure below must therefore verify that the `APPROVED`
+review on the current head commit was authored by `coderabbitai[bot]`
+(if a ruleset or code-owner rule can pin the required approver identity,
+use it as well, but do not rely on it alone). This is a solo-author
 repository, so in practice the required approval is the `coderabbitai[bot]`
 `APPROVED` review — there is no human approver to fall back on.
 
@@ -68,7 +78,10 @@ The head commit of a PR may merge only when **all** of these hold:
 2. the `CodeRabbit` check is `Finished`/success — not neutral, skipped,
    rate-limited, paused, or cancelled;
 3. `coderabbitai[bot]` has submitted an `APPROVED` review on that head
-   commit (any new push dismisses it and spends review allowance);
+   commit — verify the approving review's author login is exactly
+   `coderabbitai[bot]` on the current head SHA before merging; an approval
+   from any other identity does not count (any new push dismisses it and
+   spends review allowance);
 4. all review conversation threads are resolved; and
 5. the branch is up to date with `main`, with no admin bypass.
 
@@ -119,6 +132,7 @@ and [configuration file guide](https://docs.coderabbit.ai/configuration/file)):
 | `reviews.fail_commit_status` | `true` | An errored review fails the required check and blocks merging (rate-limited reviews never fail the check; approval is withheld instead) |
 | `reviews.auto_approvals.enabled` | `true` | Submit a real GitHub review: `APPROVED` only on a completed latest review with resolved threads, passing pre-merge checks, and satisfied risk limits; `REQUEST_CHANGES` for blocking findings. Never merges |
 | `reviews.auto_approvals.approve_on_skipped_review` | `false` | Skipped reviews withhold approval; never set to `true` |
+| `reviews.auto_approvals.max_merge_risk` | `low` | A configured limit requires a merge-risk assessment of the current commit, so an excluded-only PR (no assessment) withholds approval instead of approving unassessed |
 | `reviews.auto_approvals.allow_author_approval` | `false` | The PR author cannot `@coderabbitai approve` their own PR; approval must come from a completed review |
 | `reviews.auto_review.enabled` | `true` | Review PRs automatically on open |
 | `reviews.auto_review.drafts` | `false` | Drafts are skipped by default; marking ready triggers the first review |
@@ -162,8 +176,14 @@ and branch protection live outside the repo:
    `hygiene`, `python`, `pr-policy`, and `CodeRabbit` with strict
    up-to-date branches, require 1 approving review with dismissal of stale
    approvals on new pushes, require conversation resolution, and apply
-   the rules to administrators too (no admin bypass). Because this is a
-   solo-author repo, the effective approver is `coderabbitai[bot]`.
+   the rules to administrators too (no admin bypass). Branch protection
+   cannot pin the approver's identity (an approval from anyone satisfies
+   it), so the merge procedure must additionally verify — e.g. with
+   `gh pr view <N> --json reviews` — that an `APPROVED` review by
+   `coderabbitai[bot]` exists on the current head SHA immediately before
+   merging; use a ruleset/code-owner rule pinning the approver identity
+   too, if available. Because this is a solo-author repo, the effective
+   approver is `coderabbitai[bot]`.
 3. Merge this configuration through a normal PR, then open (or push to) a
    PR and watch the `CodeRabbit` check. Comment `@coderabbitai configuration`
    on the PR to print the resolved configuration CodeRabbit actually used,
@@ -191,7 +211,7 @@ state read-only with `gh`:
 ```bash
 python3 -c 'import yaml; yaml.safe_load(open(".coderabbit.yaml"))'   # syntax
 coderabbit config validate                                             # if the CLI is installed
-curl -fsSL https://coderabbit.ai/integrations/schema.v2.json -o /tmp/opencode/schema.v2.json
+mkdir -p /tmp/opencode && curl -fsSL https://coderabbit.ai/integrations/schema.v2.json -o /tmp/opencode/schema.v2.json
 python3 -c 'import json,yaml,jsonschema; jsonschema.validate(yaml.safe_load(open(".coderabbit.yaml")), json.load(open("/tmp/opencode/schema.v2.json")))'
 gh pr checks <N>                                                       # check states on the head commit
 gh pr view <N> --json reviews,reviewDecision,statusCheckRollup         # bot APPROVED review on head?
@@ -206,7 +226,7 @@ gh api repos/Zeusse-Neumbi/pfsense-ha-lab/branches/main/protection     # require
 | No review on a draft PR | `auto_review.drafts: false` (by design) | Mark ready for review, or comment `@coderabbitai review` |
 | Review stops after a few pushes | `auto_pause_after_reviewed_commits: 2` paused automatic reviews. A pause is not an approval | `@coderabbitai resume` (resets the counter); the new push is then reviewed and approval re-read on the head commit |
 | No `CodeRabbit` check at all | App not installed/enabled, lost webhook, or missing Checks/commit-status permission | Maintainer re-checks the dashboard installation and permissions, then `@coderabbitai full review` |
-| "No files to review" / skipped | Every changed file matched `path_filters` (e.g. only images, captures, or `config.xml`), or the review was otherwise skipped | Expected for artefact-only PRs; CI hygiene still forbids committing them. With `approve_on_skipped_review: false` no approval is submitted — do not merge such a PR into `main` without a completed review |
+| "No files to review" / skipped | Every changed file matched `path_filters` (e.g. only images, captures, or `config.xml`), or the review was otherwise skipped | Expected for artefact-only PRs; CI hygiene still forbids committing them. With `approve_on_skipped_review: false` no approval is submitted for a skipped review, and with `max_merge_risk: low` approval is withheld for an excluded-only PR because it has no merge-risk assessment — do not merge such a PR into `main` without a completed, assessed review |
 | "Review rate limited" but check passes | Allowance hit; rate-limited reviews never fail the check, but approval is withheld | Do not merge on the green check. Wait for the window, then `@coderabbitai full review` |
 | Check failed / error | Review errored (published summary, timeouts); with `fail_commit_status: true` the required check fails | `@coderabbitai full review` retries the same commit; fix findings, push as one batch, re-read approval |
 | `REQUEST_CHANGES` or no `APPROVED` review | Blocking findings, unresolved threads, or an unreviewed/stale head commit | Resolve the findings and threads, push as one batch, and read the fresh approval on the new head commit. Every push dismisses the old approval |

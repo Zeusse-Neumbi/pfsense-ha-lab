@@ -157,6 +157,19 @@ class TestCheckEvidence(unittest.TestCase):
         data = valid_metadata(started_utc="2026-12-12T14:00:00+02:00")
         self.assertEqual(check_evidence.validate_metadata(data), [])
 
+    def test_started_utc_invalid_offset_minutes_fail(self):
+        # Offset minutes above 59 are not RFC 3339, even if fromisoformat
+        # would normalize them onto the run-id timestamp.
+        for bad in ("2026-12-12T12:00:00+00:60", "2026-12-12T12:00:00+01:99"):
+            errors = check_evidence.validate_metadata(valid_metadata(started_utc=bad))
+            self.assertTrue(any("started_utc" in e for e in errors), (bad, errors))
+
+    def test_started_utc_year_boundary_overflow_is_field_error(self):
+        errors = check_evidence.validate_metadata(
+            valid_metadata(started_utc="0001-01-01T00:00:00+01:00")
+        )
+        self.assertTrue(any("started_utc" in e for e in errors), errors)
+
     def test_started_utc_space_separator_and_invalid_date_fail(self):
         for bad in ("2026-12-12 12:00:00Z", "2026-13-12T12:00:00Z",
                     "2026-12-12T25:00:00Z", " 2026-12-12T12:00:00Z",
@@ -200,9 +213,9 @@ class TestCheckEvidence(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             run_dir = write_run(root, VALID_RUN_ID, valid_metadata())
-            # Artifact absent from disk (gitignored capture): format only.
+            # Absent non-capture artifact: only captures may be absent.
             errors, _ = check_evidence.check_root(root)
-            self.assertEqual(errors, [])
+            self.assertTrue(any("file missing" in e for e in errors), errors)
             # Present but tampered: declared hash no longer matches.
             (run_dir / "ping.log").write_bytes(b"tampered\n")
             errors, _ = check_evidence.check_root(root)
@@ -212,6 +225,29 @@ class TestCheckEvidence(unittest.TestCase):
             (run_dir / "ping.log").write_bytes(PING_LOG_BYTES)
             errors, _ = check_evidence.check_root(root)
             self.assertEqual(errors, [])
+
+    def test_absent_capture_passes_format_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            capture = valid_metadata(
+                artifacts=[{"path": "capture.PCAPNG", "sha256": "c" * 64}]
+            )
+            write_run(root, VALID_RUN_ID, capture)
+            errors, _ = check_evidence.check_root(root)
+            self.assertEqual(errors, [])
+
+    def test_unreadable_artifact_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run_dir = write_run(root, VALID_RUN_ID, valid_metadata())
+            (run_dir / "ping.log").write_bytes(PING_LOG_BYTES)
+            with mock.patch.object(
+                Path, "read_bytes", side_effect=OSError("denied")
+            ):
+                errors = check_evidence.validate_metadata(
+                    valid_metadata(), run_dir_name=VALID_RUN_ID, run_dir=run_dir
+                )
+            self.assertTrue(any("cannot be read" in e for e in errors), errors)
 
     def test_schema_constants_match_validator(self):
         schema_path = (
@@ -232,6 +268,13 @@ class TestCheckEvidence(unittest.TestCase):
             schema["properties"]["git_commit"]["pattern"],
         )
         self.assertEqual(schema["properties"]["artifacts"]["minItems"], 1)
+        def ungrouped(pattern: str) -> str:
+            return pattern.replace("(", "").replace(")", "")
+
+        self.assertEqual(
+            ungrouped(check_evidence._RFC3339_RE.pattern),
+            ungrouped(schema["properties"]["started_utc"]["pattern"]),
+        )
 
     def test_empty_store_passes(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -246,7 +289,8 @@ class TestCheckEvidence(unittest.TestCase):
     def test_check_root_valid_and_invalid_runs(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            write_run(root, VALID_RUN_ID, valid_metadata())
+            run_dir = write_run(root, VALID_RUN_ID, valid_metadata())
+            (run_dir / "ping.log").write_bytes(PING_LOG_BYTES)
             errors, count = check_evidence.check_root(root)
             self.assertEqual((errors, count), ([], 1))
 
@@ -425,12 +469,13 @@ class TestCheckEvidencePolicyGit(unittest.TestCase):
             root = Path(tmp) / "repo"
             base = _make_repo(root)
             new_run = "20261213T120000Z-e01-r01"
-            write_run(
+            new_dir = write_run(
                 root,
                 new_run,
                 valid_metadata(run_id=new_run, experiment_id="E01",
                                started_utc="2026-12-13T12:00:00Z"),
             )
+            (new_dir / "ping.log").write_bytes(PING_LOG_BYTES)
             _commit_all(root, "new run")
             self.assertEqual(self._policy_exit(root, base), 0)
 
@@ -491,21 +536,23 @@ class TestCheckEvidencePolicyGit(unittest.TestCase):
             _git(root, "branch", "-M", "main")
             _git(root, "checkout", "-qb", "feature")
             new_run = "20261213T120000Z-e01-r01"
-            write_run(
+            new_dir = write_run(
                 root,
                 new_run,
                 valid_metadata(run_id=new_run, experiment_id="E01",
                                started_utc="2026-12-13T12:00:00Z"),
             )
+            (new_dir / "ping.log").write_bytes(PING_LOG_BYTES)
             _commit_all(root, "feature run")
             _git(root, "checkout", "-q", "main")
-            write_run(
+            main_dir = write_run(
                 root,
                 "20261214T120000Z-e02-r01",
                 valid_metadata(run_id="20261214T120000Z-e02-r01",
                                experiment_id="E02",
                                started_utc="2026-12-14T12:00:00Z"),
             )
+            (main_dir / "ping.log").write_bytes(PING_LOG_BYTES)
             _commit_all(root, "main run")
             main_tip = subprocess.check_output(
                 ["git", "-C", str(root), "rev-parse", "HEAD"], text=True
@@ -740,6 +787,46 @@ class TestCheckPrMetadata(unittest.TestCase):
             self.assertEqual(
                 check_pr_metadata.validate("fix: x", body), [], keyword
             )
+
+    def test_comment_marker_inside_fence_does_not_hide_following_sections(self):
+        body = (
+            "## Linked issue\n\nCloses #3\n\n"
+            "## Summary\n\ntext\n\n"
+            "```html\n<!--\n```\n\n"
+            "## Verification\n\nran make check\n"
+        )
+        self.assertEqual(check_pr_metadata.validate("fix: x", body), [])
+
+    def test_shorter_closing_fence_does_not_close_block(self):
+        body = (
+            "## Linked issue\n\nCloses #3\n\n"
+            "````markdown\n```\n"
+            "## Summary\n\nexample\n\n"
+            "## Verification\n\nexample\n"
+            "````\n"
+        )
+        errors = check_pr_metadata.validate("fix: x", body)
+        self.assertTrue(any("Summary" in e for e in errors), errors)
+        self.assertTrue(any("Verification" in e for e in errors), errors)
+
+    def test_closing_fence_with_trailing_text_does_not_close_block(self):
+        body = (
+            "## Linked issue\n\nCloses #3\n\n"
+            "```markdown\n## Summary\n\nexample\n``` trailing\n"
+            "## Verification\n\nexample\n```\n"
+        )
+        errors = check_pr_metadata.validate("fix: x", body)
+        self.assertTrue(any("Summary" in e for e in errors), errors)
+
+    def test_longer_closing_fence_closes_block(self):
+        body = (
+            "## Linked issue\n\nCloses #3\n\n"
+            "```markdown\n## Summary\n\n"
+            "## Verification\n\nexample\n````\n\n"
+            "## Summary\n\nreal text\n\n"
+            "## Verification\n\nran make check\n"
+        )
+        self.assertEqual(check_pr_metadata.validate("fix: x", body), [])
 
     def test_issue_inside_comment_or_fence_in_section_fails(self):
         body = (

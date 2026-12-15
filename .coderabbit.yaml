@@ -26,9 +26,14 @@ reviews:
   # required threads are resolved, pre-merge checks pass, and risk limits
   # are satisfied; REQUEST_CHANGES for blocking findings. It never merges.
   # Keys verified against the official schema v2: `enabled`,
-  # `approve_on_skipped_review`, `allow_author_approval`.
+  # `approve_on_skipped_review`, `allow_author_approval`, `max_merge_risk`.
   auto_approvals:
     enabled: true
+    # A configured risk limit requires a merge-risk assessment covering the
+    # current commit. An excluded-only PR (every changed file matched
+    # path_filters) gets no assessment, so approval is withheld for it
+    # instead of being submitted without any risk assessment.
+    max_merge_risk: low
     # Skipped (draft/file-limit) reviews withhold approval: no approval
     # shortcut for a review that did not run. Never set this to true.
     approve_on_skipped_review: false
@@ -113,7 +118,7 @@ reviews:
         Infrastructure as committed here is templates and examples only: KVM domain XML must stay well-formed (make check-xml), addresses must stay consistent with docs/en/02-address-plan.md, and inventory files must remain examples. Flag committed disk images, ISOs, captures, config.xml backups, vault files, or real credentials; flag hardcoded secrets or host paths that break on another machine. Disk and installer artefacts belong in the gitignored infra/kvm/images directory, never in git.
     - path: ".github/**"
       instructions: |
-        GitHub workflow conventions: PR titles use Conventional Commits and PR bodies link the issue with Closes #N or Refs #N plus Summary and Verification sections, enforced deterministically by the pr-policy CI job (tools/check_pr_metadata.py) and the pull request template. Workflow jobs keep least-privilege permissions (contents read, pull-requests read), reference actions by major-version tags as in the existing ci.yml, and never embed secrets. Flag any change that weakens the required checks hygiene, python, pr-policy, or CodeRabbit, or that weakens the required CodeRabbit approval (auto_approvals, allow_author_approval, approve_on_skipped_review) in .coderabbit.yaml, or that adds a step needing a secret this repository does not have. Issue and PR templates stay English-only canonical text.
+        GitHub workflow conventions: PR titles use Conventional Commits and PR bodies link the issue with Closes #N or Refs #N plus Summary and Verification sections, enforced deterministically by the pr-policy CI job (tools/check_pr_metadata.py) and the pull request template. Workflow jobs keep least-privilege permissions (contents read, pull-requests read), reference actions by full commit-SHA pins with a trailing version comment as in the existing ci.yml (immutable pins, never mutable major-version tags), and never embed secrets. Flag any change that weakens the required checks hygiene, python, pr-policy, or CodeRabbit, or that weakens the required CodeRabbit approval (auto_approvals, allow_author_approval, approve_on_skipped_review) in .coderabbit.yaml, or that adds a step needing a secret this repository does not have. Issue and PR templates stay English-only canonical text.
     - path: "experiments/**"
       instructions: |
         Experiment protocols (E01 to E08) are reviewed and merged before anything runs: hypothesis first, results second. Flag a protocol change that drops repetitions or pass/fail criteria, edits results instead of appending a new run, or changes only one of the README.en.md / README.fr.md twins.

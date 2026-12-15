@@ -1,4 +1,6 @@
 name: CI
+# Actions are pinned by full commit SHA with the release version in a
+# trailing comment (immutable pins; never mutable major-version tags).
 
 on:
   pull_request:

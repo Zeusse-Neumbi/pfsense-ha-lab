@@ -54,6 +54,11 @@ ne les transforme pas en blocage.
   - `approve_on_skipped_review: false` — les revues ignorées (brouillon,
     limite de fichiers, …) retiennent l'approbation. Ne jamais passer à
     `true`.
+  - `max_merge_risk: low` — une limite de risque configurée exige une
+    évaluation du risque de fusion couvrant le commit courant. Une PR dont
+    tous les fichiers sont exclus par `path_filters` ne reçoit aucune
+    évaluation : l'approbation est donc retenue plutôt que soumise sans
+    aucune évaluation de risque.
   - `allow_author_approval: false` — l'auteur de la PR ne peut pas
     approuver sa propre PR avec `@coderabbitai approve`. Ne jamais passer
     à `true`.
@@ -69,9 +74,16 @@ ne les transforme pas en blocage.
 `main` exige les contrôles `hygiene`, `python`, `pr-policy` et
 `CodeRabbit` (strict : la branche doit être à jour), **et** 1 revue
 d'approbation avec révocation des approbations périmées à chaque nouveau
-push. Ce dépôt a un seul auteur : en pratique, l'approbation requise est
-la revue `APPROVED` de `coderabbitai[bot]` — il n'y a pas d'approbateur
-humain de repli.
+push. La protection de branche GitHub ne peut pas imposer l'identité de
+l'approbateur — l'approbation de n'importe quelle identité satisfait
+cette règle — elle n'impose donc pas à elle seule cette politique. La
+procédure de fusion ci-dessous doit vérifier que la revue `APPROVED` sur
+le commit de tête courant a été soumise par `coderabbitai[bot]` (si un
+règlement (ruleset) ou une règle de code-owner peut imposer l'identité de
+l'approbateur requis, l'utiliser aussi, sans s'y fier seul). Ce dépôt a
+un seul auteur : en pratique, l'approbation requise est la revue
+`APPROVED` de `coderabbitai[bot]` — il n'y a pas d'approbateur humain de
+repli.
 
 Le commit de tête d'une PR ne peut fusionner que lorsque **toutes** ces
 conditions sont réunies :
@@ -80,7 +92,10 @@ conditions sont réunies :
 2. le contrôle `CodeRabbit` est `Finished`/succès — et non neutre,
    ignoré, limité par le quota, en pause ou annulé ;
 3. `coderabbitai[bot]` a soumis une revue `APPROVED` sur ce commit de
-   tête (tout nouveau push la révoque et consomme du quota de revue) ;
+   tête — vérifier que le login de l'auteur de la revue d'approbation est
+   exactement `coderabbitai[bot]` sur le SHA de tête courant avant de
+   fusionner ; une approbation d'une autre identité ne compte pas (tout
+   nouveau push la révoque et consomme du quota de revue) ;
 4. tous les fils de conversation de relecture sont résolus ; et
 5. la branche est à jour par rapport à `main`, sans contournement
    administrateur.
@@ -139,6 +154,7 @@ et le [guide du fichier de configuration](https://docs.coderabbit.ai/configurati
 | `reviews.fail_commit_status` | `true` | Une revue en erreur fait échouer le contrôle requis et bloque la fusion (les revues limitées par le quota ne font jamais échouer le contrôle ; l'approbation est retenue à la place) |
 | `reviews.auto_approvals.enabled` | `true` | Soumettre une véritable revue GitHub : `APPROVED` seulement sur une revue du dernier commit terminée, fils résolus, contrôles pré-fusion verts et limites de risque satisfaites ; `REQUEST_CHANGES` pour les constats bloquants. Ne fusionne jamais |
 | `reviews.auto_approvals.approve_on_skipped_review` | `false` | Les revues ignorées retiennent l'approbation ; ne jamais passer à `true` |
+| `reviews.auto_approvals.max_merge_risk` | `low` | Une limite configurée exige une évaluation du risque de fusion du commit courant : une PR composée uniquement de fichiers exclus (aucune évaluation) retient l'approbation au lieu d'approuver sans évaluation |
 | `reviews.auto_approvals.allow_author_approval` | `false` | L'auteur de la PR ne peut pas s'auto-approuver avec `@coderabbitai approve` ; l'approbation doit venir d'une revue terminée |
 | `reviews.auto_review.enabled` | `true` | Revue automatique des PR à l'ouverture |
 | `reviews.auto_review.drafts` | `false` | Les brouillons sont ignorés par défaut ; le passage en « prêt » déclenche la première revue |
@@ -189,8 +205,14 @@ application et la protection de branche sont hors du dépôt :
    strictement à jour, exiger 1 revue d'approbation avec révocation des
    approbations périmées à chaque nouveau push, exiger la résolution des
    conversations, et appliquer les règles aux administrateurs aussi (pas
-   de contournement administrateur). Ce dépôt ayant un seul auteur,
-   l'approbateur effectif est `coderabbitai[bot]`.
+   de contournement administrateur). La protection de branche ne peut pas
+   imposer l'identité de l'approbateur (l'approbation de quiconque la
+   satisfait) : la procédure de fusion doit donc vérifier en plus — par
+   exemple avec `gh pr view <N> --json reviews` — qu'une revue `APPROVED`
+   de `coderabbitai[bot]` existe sur le SHA de tête courant juste avant la
+   fusion ; utiliser aussi, si disponible, un règlement (ruleset) ou une
+   règle de code-owner imposant l'identité de l'approbateur. Ce dépôt
+   ayant un seul auteur, l'approbateur effectif est `coderabbitai[bot]`.
 3. Fusionner cette configuration par une PR normale, puis ouvrir (ou
    pousser sur) une PR et suivre le contrôle `CodeRabbit`. Commenter
    `@coderabbitai configuration` sur la PR pour afficher la configuration
@@ -222,7 +244,7 @@ protection en lecture seule avec `gh` :
 ```bash
 python3 -c 'import yaml; yaml.safe_load(open(".coderabbit.yaml"))'   # syntaxe
 coderabbit config validate                                             # si la CLI est installée
-curl -fsSL https://coderabbit.ai/integrations/schema.v2.json -o /tmp/opencode/schema.v2.json
+mkdir -p /tmp/opencode && curl -fsSL https://coderabbit.ai/integrations/schema.v2.json -o /tmp/opencode/schema.v2.json
 python3 -c 'import json,yaml,jsonschema; jsonschema.validate(yaml.safe_load(open(".coderabbit.yaml")), json.load(open("/tmp/opencode/schema.v2.json")))'
 gh pr checks <N>                                                       # états des contrôles sur le commit de tête
 gh pr view <N> --json reviews,reviewDecision,statusCheckRollup         # revue APPROVED du robot sur la tête ?
@@ -237,7 +259,7 @@ gh api repos/Zeusse-Neumbi/pfsense-ha-lab/branches/main/protection     # contrô
 | Aucune revue sur une PR brouillon | `auto_review.drafts: false` (par conception) | Passer la PR en « prêt », ou commenter `@coderabbitai review` |
 | La revue s'arrête après quelques pushes | `auto_pause_after_reviewed_commits: 2` a mis les revues automatiques en pause. Une pause n'est pas une approbation | `@coderabbitai resume` (remet le compteur à zéro) ; le nouveau push est alors relu et l'approbation relue sur le commit de tête |
 | Aucun contrôle `CodeRabbit` du tout | Application non installée/activée, webhook perdu, ou permission Checks/statut de commit absente | Le mainteneur revérifie l'installation et les permissions au tableau de bord, puis `@coderabbitai full review` |
-| « No files to review » / revue ignorée | Tous les fichiers changés correspondent à `path_filters` (par ex. uniquement images, captures ou `config.xml`), ou la revue a été ignorée autrement | Attendu pour les PR d'artefacts seuls ; l'hygiène CI interdit toujours de les committer. Avec `approve_on_skipped_review: false`, aucune approbation n'est soumise — ne fusionnez pas une telle PR dans `main` sans revue terminée |
+| « No files to review » / revue ignorée | Tous les fichiers changés correspondent à `path_filters` (par ex. uniquement images, captures ou `config.xml`), ou la revue a été ignorée autrement | Attendu pour les PR d'artefacts seuls ; l'hygiène CI interdit toujours de les committer. Avec `approve_on_skipped_review: false`, aucune approbation n'est soumise pour une revue ignorée, et avec `max_merge_risk: low` l'approbation est retenue pour une PR composée uniquement de fichiers exclus, faute d'évaluation du risque de fusion — ne fusionnez pas une telle PR dans `main` sans revue terminée et évaluée |
 | « Review rate limited » mais contrôle vert | Quota atteint ; les revues limitées ne font jamais échouer le contrôle, mais l'approbation est retenue | Ne fusionnez pas sur le contrôle vert. Attendre le renouvellement de la fenêtre, puis `@coderabbitai full review` |
 | Contrôle en échec / erreur | La revue a échoué (résumé non publié, délais) ; avec `fail_commit_status: true`, le contrôle requis échoue | `@coderabbitai full review` rejoue le même commit ; traitez les constats, poussez en un seul lot, relisez l'approbation |
 | `REQUEST_CHANGES` ou aucune revue `APPROVED` | Constats bloquants, fils non résolus, ou commit de tête non relu/périmé | Traitez les constats et les fils, poussez en un seul lot, et relisez la nouvelle approbation sur le nouveau commit de tête. Chaque push révoque l'ancienne approbation |

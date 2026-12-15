@@ -32,7 +32,18 @@ variables d'environnement `HYPOTHESIS`, `OPERATOR`, `PFSENSE_VERSION`,
 `CONFIG_SHA256_FW1`, `CONFIG_SHA256_FW2` (hexadécimal de 64 caractères) et
 `SNAPSHOT` (`NOTES` optionnel, `GIT_COMMIT` surchargeable, sinon `HEAD`),
 déduit `started_utc` du run-id, valide les métadonnées avec
-`tools/check_evidence.py` et refuse d'écraser un run existant.
+`tools/check_evidence.py` et refuse d'écraser un run existant. Un artefact
+enregistré sous le nom `metadata.json` est refusé. Les métadonnées prévues
+sont validées par rapport aux hash calculés depuis les fichiers sources
+avant que le répertoire de run ne soit touché ; le run est ensuite préparé
+dans un répertoire temporaire unique à côté de sa destination et publié
+par un renommage atomique (lorsque le répertoire de run contient déjà des
+artefacts sur place, les copies externes sont créées exclusivement et
+`metadata.json` est écrit en dernier). En cas d'échec, le répertoire
+temporaire — et tout fichier copié par cette invocation dans un répertoire
+de run préexistant — est supprimé : aucun run partiel ne subsiste et le
+même run-id peut être réessayé ; des collecteurs concurrents pour un même
+run-id ne peuvent pas écraser le run de l'autre.
 
 ## Contrat de métadonnées
 
@@ -60,10 +71,11 @@ prochaine révision du schéma).
 `python3 tools/check_evidence.py` est un validateur autonome, limité à la
 bibliothèque standard, pour ce schéma ; il s'exécute dans `make check`. Il
 vérifie aussi le SHA-256 (et `bytes`, lorsqu'il est déclaré) de chaque
-artefact présent sous le répertoire de run ou suivi par git ; les captures
-ignorées par git, absentes du disque et de git, ne sont contrôlées qu'au
-niveau du format du hash. Un magasin vide (seul `results/raw/.gitkeep`) est
-accepté.
+artefact présent sous le répertoire de run ou suivi par git ; un artefact
+illisibile est une erreur, et seules les captures `.pcap`/`.pcapng` absentes
+du disque et de git (ignorées par git) ne sont contrôlées qu'au niveau du
+format du hash — un artefact non-capture absent fait échouer la validation.
+Un magasin vide (seul `results/raw/.gitkeep`) est accepté.
 
 ## Règle append-only
 

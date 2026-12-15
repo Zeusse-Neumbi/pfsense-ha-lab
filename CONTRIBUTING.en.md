@@ -103,8 +103,9 @@ make check   # i18n pairing, XML sanity, hygiene, evidence, scripts, python
 ```
 
 `make check` is fully offline (no downloads, no VMs). It needs `shellcheck`
-(`sudo apt install shellcheck` on Debian/Ubuntu) and, optionally, `ruff`
-(`pip install ruff`); CI installs both. Run the individual targets
+(`sudo apt install shellcheck` on Debian/Ubuntu) and `ruff`
+(`pip install ruff==0.12.0`, the version CI pins; `make check-python` fails
+without it); CI installs both. Run the individual targets
 (`make check-i18n`, `make check-xml`, `make check-hygiene`,
 `make check-evidence`, `make check-scripts`, `make check-python`) to
 isolate a failure, and `python3 -m unittest discover -s tools/tests -v`

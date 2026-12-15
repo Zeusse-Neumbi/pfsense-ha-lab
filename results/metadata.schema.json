@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://example.invalid/pfsense-ha-lab/results/metadata.schema.json",
   "title": "pfSense HA lab run metadata",
-  "description": "Contract for results/raw/<run-id>/metadata.json. Validation in tools/check_evidence.py is a self-contained stdlib implementation of this schema. The run_id timestamp must be a real UTC calendar time and must equal started_utc normalized to UTC. Artifact files present under the run directory (or tracked in git) must match their declared sha256 (and bytes when declared); artifacts absent from disk/git (gitignored captures) are checked for hash format only.",
+  "description": "Contract for results/raw/<run-id>/metadata.json. Validation in tools/check_evidence.py is a self-contained stdlib implementation of this schema. The run_id timestamp must be a real UTC calendar time and must equal started_utc normalized to UTC. Artifact files present under the run directory (or tracked in git) must match their declared sha256 (and bytes when declared); an unreadable artifact is an error, and only artifacts absent from disk/git that are .pcap/.pcapng captures (gitignored) are checked for hash format only — an absent non-capture artifact fails validation.",
   "type": "object",
   "required": [
     "run_id",
@@ -35,7 +35,7 @@
     "started_utc": {
       "type": "string",
       "format": "date-time",
-      "pattern": "^\\d{4}-\\d{2}-\\d{2}[Tt]\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?([Zz]|[+-]\\d{2}:\\d{2})$",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}[Tt]\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?([Zz]|[+-]\\d{2}:[0-5]\\d)$",
       "description": "Strict RFC 3339 date-time with offset (no space separator); normalized to UTC it must equal the run_id timestamp, and both must be real calendar times."
     },
     "operator": {
@@ -76,7 +76,7 @@
     "artifacts": {
       "type": "array",
       "minItems": 1,
-      "description": "At least one artifact. Paths are relative to the run directory, must not be absolute, must not contain '..' segments, and must not repeat. Files present on disk or tracked in git must match sha256/bytes; absent gitignored captures are format-checked only.",
+      "description": "At least one artifact. Paths are relative to the run directory, must not be absolute, must not contain '..' segments, and must not repeat. Files present on disk or tracked in git must match sha256/bytes; unreadable files fail; only absent .pcap/.pcapng captures are format-checked — an absent non-capture artifact fails.",
       "items": {
         "type": "object",
         "required": ["path", "sha256"],

@@ -23,8 +23,10 @@ Rules enforced here:
     int);
   - when an artifact file exists under the run directory (or is tracked in
     git), its actual SHA-256 (and bytes, when declared) must match the
-    declared values; gitignored captures absent from disk/git are allowed
-    with only their hash format checked;
+    declared values; an unreadable artifact file is an error, and only
+    absent .pcap/.pcapng captures (gitignored, absent from disk/git) are
+    allowed with only their hash format checked — an absent non-capture
+    artifact fails;
   - additional properties are allowed (forward compatibility).
 
 An empty store (only results/raw/.gitkeep) passes. Exit 1 on any failure.
@@ -81,7 +83,7 @@ NON_EMPTY_STRING_FIELDS = (
 
 _RFC3339_RE = re.compile(
     r"^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})"
-    r"(\.\d+)?([Zz]|[+-]\d{2}:\d{2})$"
+    r"(\.\d+)?([Zz]|[+-]\d{2}:[0-5]\d)$"
 )
 
 
@@ -128,7 +130,10 @@ def _parse_rfc3339_utc(value: str) -> datetime | None:
         )
     except ValueError:
         return None
-    return parsed.astimezone(timezone.utc)
+    try:
+        return parsed.astimezone(timezone.utc)
+    except (OverflowError, ValueError):
+        return None
 
 
 def _parse_datetime(value: str) -> bool:
@@ -216,12 +221,18 @@ def _verify_artifact_files(
         if candidate.is_file():
             try:
                 data = candidate.read_bytes()
-            except OSError:
+            except OSError as exc:
+                err(f"artifacts[{index}] cannot be read ({rel!r}): {exc}")
                 continue
         else:
             data = _git_blob_bytes(run_dir, rel)
             if data is None:
-                continue  # gitignored/absent capture: format check only
+                if not rel.lower().endswith((".pcap", ".pcapng")):
+                    err(
+                        f"artifacts[{index}] file missing ({rel!r}); "
+                        "only gitignored captures may be absent"
+                    )
+                continue  # absent capture: format check only
         actual_sha, actual_size = _sha256_and_size(data)
         where = f"artifacts[{index}]"
         if actual_sha != declared_sha:

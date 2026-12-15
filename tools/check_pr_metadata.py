@@ -50,43 +50,89 @@ VERIFICATION_HINT = (
     "(e.g. 'make check') and their results"
 )
 
-_COMMENT_RE = re.compile(r"<!--.*?(?:-->|$)", re.DOTALL)
 _HEADING_RE = re.compile(r"^##\s+(.+?)\s*$")
+_FENCE_OPEN_RE = re.compile(r"^[ \t]*(`{3,}|~{3,})(.*)$")
+_FENCE_CLOSE_RE = re.compile(r"^[ \t]*(`{3,}|~{3,})[ \t]*$")
+
+
+def _strip_inline_comments(text: str) -> tuple[str, bool]:
+    """Strip HTML comments from one line fragment.
+
+    Returns the visible text and whether an unterminated comment is still
+    open at the end of the fragment.
+    """
+    visible: list[str] = []
+    rest = text
+    while True:
+        start = rest.find("<!--")
+        if start == -1:
+            visible.append(rest)
+            return "".join(visible), False
+        visible.append(rest[:start])
+        end = rest.find("-->", start + 4)
+        if end == -1:
+            return "".join(visible), True
+        rest = rest[end + 3:]
+
+
+def _scan_lines(body: str, *, remove_comments: bool, mask_fences: bool) -> list[str]:
+    """Single pass over the body tracking fenced code and HTML comments.
+
+    Comment markers inside a fence are literal text and fence markers
+    inside a comment do not open a fence. A fence closes only on a line
+    using the opening character, repeated at least the opening length,
+    with nothing but trailing whitespace after it.
+    """
+    out: list[str] = []
+    fence_char: str | None = None
+    fence_len = 0
+    in_comment = False
+    for line in body.splitlines():
+        if fence_char is not None:
+            out.append("" if mask_fences else line)
+            close = _FENCE_CLOSE_RE.match(line)
+            if (
+                close
+                and close.group(1)[0] == fence_char
+                and len(close.group(1)) >= fence_len
+            ):
+                fence_char = None
+            continue
+        if in_comment:
+            end = line.find("-->")
+            if end == -1:
+                out.append("" if remove_comments else line)
+                continue
+            in_comment = False
+            remainder, in_comment = _strip_inline_comments(line[end + 3:])
+            out.append(remainder if remove_comments else line)
+            continue
+        opening = _FENCE_OPEN_RE.match(line)
+        if opening and not (
+            opening.group(1)[0] == "`" and "`" in opening.group(2)
+        ):
+            fence_char = opening.group(1)[0]
+            fence_len = len(opening.group(1))
+            out.append("" if mask_fences else line)
+            continue
+        visible, in_comment = _strip_inline_comments(line)
+        out.append(visible if remove_comments else line)
+    return out
 
 
 def strip_comments(body: str) -> str:
-    """Remove HTML comments (multi-line, or unterminated to end of body)."""
-    return _COMMENT_RE.sub("", body)
+    """Remove HTML comments outside fenced code (unterminated to end)."""
+    return "\n".join(_scan_lines(body or "", remove_comments=True, mask_fences=False))
 
 
 def mask_code_fences(body: str) -> str:
     """Blank out fenced code blocks (``` or ~~~), preserving line count."""
-    lines = body.splitlines()
-    masked: list[str] = []
-    fence: str | None = None
-    for line in lines:
-        stripped = line.lstrip()
-        marker = None
-        if stripped.startswith("```"):
-            marker = "`"
-        elif stripped.startswith("~~~"):
-            marker = "~"
-        if fence is None:
-            if marker is not None:
-                fence = marker
-                masked.append("")
-            else:
-                masked.append(line)
-        else:
-            masked.append("")
-            if marker == fence:
-                fence = None
-    return "\n".join(masked)
+    return "\n".join(_scan_lines(body or "", remove_comments=False, mask_fences=True))
 
 
 def visible_body(body: str) -> str:
     """Body with HTML comments removed and code fences masked out."""
-    return mask_code_fences(strip_comments(body or ""))
+    return "\n".join(_scan_lines(body or "", remove_comments=True, mask_fences=True))
 
 
 def section_body(body: str, heading: str) -> str | None:
