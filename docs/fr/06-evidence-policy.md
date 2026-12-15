@@ -43,28 +43,39 @@ ensuite préparé dans un répertoire temporaire unique hors de
 `results/raw` mais sur le même système de fichiers et publié par un
 renommage atomique (lorsque le répertoire de run contient déjà des
 artefacts sur place, les copies externes sont créées exclusivement et
-`metadata.json` est écrit en dernier). Les copies effectuées par le
-collecteur — copies préparées, copies réelles dans un répertoire de run
-préexistant et fichiers `metadata.json` — sont créées exclusivement avec
-des permissions réservées au propriétaire (`0600`), de sorte que ni
-l'umask du processus ni une source lisible n'élargissent l'accès à une
-capture privée ; le renommage atomique publie les copies préparées
-`0600` inchangées. Le collecteur n'exécute aucune validation du checkout
-après la publication : cet examen est laissé à `make check`, de sorte
-qu'un répertoire invalide sans rapport dans `results/raw` ne peut pas
-faire échouer un run valide déjà publié. Le run réel est validé avant que la
-publication ne soit confirmée, en mode présence requise
-(`--require-present-artifacts`) : chaque artefact, captures comprises,
-doit être présent sur le disque avec un hash et une taille en octets
-correspondants au moment de la publication — une capture déplacée ou
-disparue après la validation de sa copie préparée fait échouer la
-validation du run réel et le run est annulé, au lieu de publier un hash
-dont les octets ont disparu. En cas d'échec, le répertoire temporaire,
-`metadata.json` et tout fichier copié par cette invocation dans un
-répertoire de run préexistant sont supprimés (les artefacts préexistants
-sont préservés) : aucun run partiel ne subsiste et le même run-id peut
-être réessayé ; des collecteurs concurrents pour un même run-id ne
-peuvent pas écraser le run de l'autre.
+`metadata.json` est conservé dans un fichier temporaire caché jusqu'à
+ce que la validation du run réel réussisse, puis lié atomiquement à sa
+place — il n'existe jamais avant la validation). Les copies effectuées
+par le collecteur — copies préparées, copies réelles dans un répertoire
+de run préexistant et fichiers `metadata.json` — sont créées
+exclusivement avec des permissions réservées au propriétaire (`0600`),
+de sorte que ni l'umask du processus ni une source lisible
+n'élargissent l'accès à une capture privée ; le renommage atomique
+publie les copies préparées `0600` inchangées. Le collecteur
+n'exécute aucune validation du checkout après la publication : cet
+examen est laissé à `make check`, de sorte qu'un répertoire invalide
+sans rapport dans `results/raw` ne peut pas faire échouer un run valide
+déjà publié. La publication est validée en mode présence requise
+(`--require-present-artifacts`) avant le point de confirmation : le run
+préparé avant le renommage atomique, et le run réel avant que ses
+métadonnées ne soient liées à leur place — chaque artefact, captures
+comprises, doit être présent sur le disque avec un hash et une taille
+en octets correspondants au moment de la publication — une capture
+déplacée ou disparue après la validation de sa copie préparée fait
+échouer la validation du run réel et le run est annulé, au lieu de
+publier un hash dont les octets ont disparu. Dans les deux flux,
+`metadata.json` est invisible pour les lecteurs du checkout jusqu'à ce
+que la validation réussisse (préparation hors de `results/raw`, ou
+fichier temporaire caché suivi du lien atomique), et il n'y a ni
+validation ni annulation après le point de confirmation (le renommage ou
+le lien), de sorte qu'un run accepté par un lecteur du checkout n'est
+jamais retiré par le collecteur. En cas d'échec avant le point de
+confirmation, le répertoire temporaire, le fichier temporaire caché des
+métadonnées et tout fichier copié par cette invocation dans un
+répertoire de run préexistant sont supprimés (les artefacts
+préexistants sont préservés) : aucun run partiel ne subsiste et le même
+run-id peut être réessayé ; des collecteurs concurrents pour un même
+run-id ne peuvent pas écraser le run de l'autre.
 
 ## Contrat de métadonnées
 
@@ -96,8 +107,13 @@ par morceaux de 1 Mio, de sorte que la vérification d'une grosse capture
 ne nécessite jamais de la charger entièrement en mémoire. Il
 vérifie aussi le SHA-256 (et `bytes`, lorsqu'il est déclaré) de chaque
 artefact présent sous le répertoire de run ou suivi par git ; un artefact
-illisibile est une erreur, et seules les captures `.pcap`/`.pcapng` absentes
-du disque et de git (ignorées par git) ne sont contrôlées qu'au niveau du
+illisibile est une erreur, et un artefact suivi par un lien symbolique
+(ou un chemin qui se résout hors du répertoire de run, par exemple via
+un sous-répertoire lié symboliquement) est rejeté sans lecture de la
+cible, de sorte que les métadonnées ne peuvent pas faire lire au
+validateur des fichiers hors du magasin de preuves. Seules les captures
+`.pcap`/`.pcapng` absentes du disque et de git (ignorées par git) ne sont
+contrôlées qu'au niveau du
 format du hash — un artefact non-capture absent fait échouer la validation.
 Cette tolérance pour les captures absentes vaut pour ce contrôle de
 checkout autonome/de CI (`make check`), qui valide des preuves commitées

@@ -25,17 +25,23 @@
 # from artifact planning through publication and rollback, so a losing
 # collector never removes artifacts another collector published. Metadata
 # is validated against hashes computed from the source files before the
-# run directory is touched, the run is staged in a unique temporary
-# directory outside results/raw but on the same filesystem, and published
-# by an atomic rename (or, when the run directory already holds in-place
-# artifacts, by exclusive file creation with metadata.json last). The live
-# run is validated before publication is committed in require-present
-# mode: every artifact, captures included, must still be present on disk
-# with the staged hash/bytes (the checkout validator's absent-capture
-# allowance does not apply at publication). On failure staging,
-# metadata.json and copies made by this invocation are removed
-# (pre-existing artifacts are preserved), so a failed collection leaves no
-# partial run and stays eligible for retry.
+# run directory is touched, and the run is kept invisible to checkout
+# readers (which accept an absent capture) until it is committed: a new
+# run is staged in a unique temporary directory outside results/raw but
+# on the same filesystem, validated there in require-present mode (every
+# artifact, captures included, present with the staged hash/bytes), and
+# published by the atomic rename itself — the rename is the commit point,
+# with no validation or rollback after it, so metadata.json is never
+# visible before validation has passed. When the run directory already
+# holds in-place artifacts instead, external copies are created
+# exclusively, the metadata is written to a hidden temporary file in the
+# run directory, the live run is validated in require-present mode while
+# metadata.json still does not exist, and only then is the temporary file
+# atomically linked to metadata.json (the commit point; no rollback after
+# the link). On failure before the commit point, staging, the hidden
+# temporary metadata file, and copies made by this invocation are removed
+# (pre-existing artifacts are preserved), so a failed collection leaves
+# no partial run and stays eligible for retry.
 set -euo pipefail
 
 usage() {
@@ -270,7 +276,21 @@ def private_exclusive_fd(path: Path) -> int:
     # under a 022 umask) in staging or in the live run directory. The
     # fchmod pins exactly 0600 regardless.
     fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-    os.fchmod(fd, 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+    except BaseException:
+        # Exclusive creation succeeded, so this call created the file:
+        # close the descriptor and remove it before re-raising, so a
+        # failed fchmod cannot leave an untracked file that blocks retry.
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
     return fd
 
 
@@ -322,7 +342,10 @@ staging_parent = run_dir.parent.parent
 staging_parent.mkdir(parents=True, exist_ok=True)
 staging = Path(tempfile.mkdtemp(prefix=f".{run}.tmp-", dir=str(staging_parent)))
 copied: list[Path] = []
-wrote_metadata = False
+# Hidden temporary metadata file created by this invocation inside a
+# pre-existing run directory (in-place workflow); None once linked away
+# or when the staged-rename workflow is used.
+temp_meta: Path | None = None
 renamed = False
 published = False
 try:
@@ -347,8 +370,13 @@ try:
             print(f"  - {error}", file=sys.stderr)
         sys.exit(1)
     if run_dir.exists():
-        # The run directory already exists (in-place artifacts): publish
-        # externally sourced copies exclusively, metadata.json last.
+        # The run directory already exists (in-place artifacts). Publish
+        # externally sourced copies exclusively, but keep metadata.json
+        # invisible to checkout readers until the live run has passed
+        # require-present validation: the metadata goes to a hidden
+        # temporary file in the run directory first and is linked into
+        # place (the commit point) only after validation succeeds, with
+        # no rollback after the link.
         if (run_dir / "metadata.json").exists():
             print(f"Refusing to overwrite existing run: {run_dir}", file=sys.stderr)
             sys.exit(1)
@@ -362,18 +390,25 @@ try:
             copied.append(dest)  # track before copying so partials roll back
             with (staging / recorded).open("rb") as src_handle, dst_handle:
                 shutil.copyfileobj(src_handle, dst_handle, length=1024 * 1024)
-        out = run_dir / "metadata.json"
-        with os.fdopen(private_exclusive_fd(out), "w", encoding="utf-8") as handle:
-            wrote_metadata = True
+        # Hidden temporary metadata (exclusive, 0600 via mkstemp): a
+        # checkout reader sees a run directory without metadata.json —
+        # incomplete, never a falsely valid run — until the commit below.
+        temp_fd, temp_meta_name = tempfile.mkstemp(
+            prefix=".metadata.json.", suffix=".tmp", dir=str(run_dir)
+        )
+        temp_meta = Path(temp_meta_name)
+        with os.fdopen(temp_fd, "w", encoding="utf-8") as handle:
             handle.write(json.dumps(meta, indent=2) + "\n")
         # Validate the live run (in-place files may have changed or
         # vanished since their staged hashes were computed) inside the
-        # rollback scope, before committing publication. Require-present
+        # rollback scope, before metadata.json exists. Require-present
         # mode: every artifact, captures included, must be on disk with
         # a matching hash — never publish a hash whose bytes are gone.
-        # On failure the finally block removes metadata.json and the
-        # copies made by this invocation only, preserving pre-existing
-        # artifacts and leaving the run eligible for retry.
+        # On failure the finally block removes the hidden temporary
+        # metadata file and the copies made by this invocation only,
+        # preserving pre-existing artifacts and leaving the run eligible
+        # for retry; metadata.json was never published, so nothing a
+        # checkout reader accepted needs retracting.
         errors = module.validate_metadata(
             meta, run_dir_name=run, run_dir=run_dir, require_present_artifacts=True
         )
@@ -382,31 +417,30 @@ try:
             for error in errors:
                 print(f"  - {error}", file=sys.stderr)
             sys.exit(1)
+        out = run_dir / "metadata.json"
+        # Commit point: atomically and exclusively publish the metadata
+        # (link fails rather than overwriting if metadata.json appeared
+        # despite the lock). No validation or rollback after this.
+        os.link(temp_meta, out)
         published = True
+        try:
+            temp_meta.unlink(missing_ok=True)
+            temp_meta = None
+        except OSError:
+            pass  # committed; the finally block retries best-effort
     else:
-        # Atomic publish: rename fails if a concurrent collector already
-        # published a non-empty run directory for this run-id.
-        if run_dir.exists():
-            print(f"Refusing to overwrite existing run: {run_dir}", file=sys.stderr)
-            sys.exit(1)
+        # Atomic publish: the rename is the commit point. The staged run
+        # (outside results/raw, invisible to checkout readers) has just
+        # passed require-present validation above, and the rename fails
+        # if a concurrent collector already published a non-empty run
+        # directory for this run-id. No validation or rollback after the
+        # rename: metadata.json becomes visible only as part of the
+        # already-validated staged run.
         os.rename(staging, run_dir)
         staging = None  # the staged path now is the run directory
         renamed = True
-        out = run_dir / "metadata.json"
-        # Validate the live (renamed) run inside the rollback scope before
-        # committing publication, in require-present mode (all artifacts
-        # on disk with matching hashes); on failure the finally block
-        # removes the directory this invocation renamed into place,
-        # leaving the run-id eligible for retry.
-        errors = module.validate_metadata(
-            meta, run_dir_name=run, run_dir=run_dir, require_present_artifacts=True
-        )
-        if errors:
-            print("collect_evidence: live run would not validate:", file=sys.stderr)
-            for error in errors:
-                print(f"  - {error}", file=sys.stderr)
-            sys.exit(1)
         published = True
+        out = run_dir / "metadata.json"
 except SystemExit:
     raise
 except FileExistsError as exc:
@@ -418,16 +452,24 @@ except OSError as exc:
 finally:
     if not published:
         # Roll back only files this invocation created in a pre-existing
-        # run directory; a staged (unpublished) run is simply removed, so
-        # the run-id stays eligible for a retry. A run directory renamed
-        # into place by this invocation (but not yet validated live) is
-        # removed whole; pre-existing artifacts are never touched.
+        # run directory (external copies and the hidden temporary
+        # metadata file); a staged (unpublished) run is simply removed,
+        # so the run-id stays eligible for a retry. metadata.json is
+        # never removed here: in the in-place workflow it exists only
+        # after the commit link (published=True by then), and in the
+        # rename workflow the rename itself is the validated commit.
+        # The renamed branch covers only an interruption between the
+        # rename and published=True; pre-existing artifacts in a
+        # pre-existing run directory are never touched.
         for created in copied:
             created.unlink(missing_ok=True)
-        if wrote_metadata:
-            (run_dir / "metadata.json").unlink(missing_ok=True)
         if renamed:
             shutil.rmtree(run_dir, ignore_errors=True)
+    if temp_meta is not None:
+        try:
+            temp_meta.unlink(missing_ok=True)
+        except OSError:
+            pass
     if staging is not None:
         shutil.rmtree(staging, ignore_errors=True)
 

@@ -295,12 +295,120 @@ class TestCheckEvidence(unittest.TestCase):
             run_dir = write_run(root, VALID_RUN_ID, valid_metadata())
             (run_dir / "ping.log").write_bytes(PING_LOG_BYTES)
             with mock.patch.object(
-                Path, "open", side_effect=OSError("denied")
+                check_evidence,
+                "_sha256_and_size_of_file",
+                side_effect=OSError("denied"),
             ):
                 errors = check_evidence.validate_metadata(
                     valid_metadata(), run_dir_name=VALID_RUN_ID, run_dir=run_dir
                 )
             self.assertTrue(any("cannot be read" in e for e in errors), errors)
+
+    def test_symlink_artifact_escaping_run_rejected_without_disclosure(self):
+        # A declared artifact that is a symlink to a file outside the run
+        # must be rejected before anything is opened, even when the
+        # target's bytes match the declared hash — and the error must not
+        # disclose the target's computed digest or size.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            outside = root / "outside-secret.log"
+            outside_bytes = b"x" * 424242
+            outside.write_bytes(outside_bytes)
+            outside_sha = hashlib.sha256(outside_bytes).hexdigest()
+            for declared_sha, declared_bytes in (
+                (outside_sha, len(outside_bytes)),  # bytes would validate
+                ("c" * 64, len(PING_LOG_BYTES)),  # mismatch would print actual
+            ):
+                with self.subTest(matching=declared_sha == outside_sha):
+                    metadata = valid_metadata(
+                        artifacts=[
+                            {
+                                "path": "ping.log",
+                                "sha256": declared_sha,
+                                "bytes": declared_bytes,
+                            }
+                        ]
+                    )
+                    run_dir = write_run(root, VALID_RUN_ID, metadata)
+                    link = run_dir / "ping.log"
+                    if link.is_symlink() or link.exists():
+                        link.unlink()
+                    try:
+                        link.symlink_to(outside)
+                    except OSError as exc:  # pragma: no cover - platform w/o symlink
+                        self.skipTest(f"symlinks unavailable: {exc}")
+                    errors, _ = check_evidence.check_root(root)
+                    joined = "\n".join(errors)
+                    self.assertTrue(
+                        any("symlink" in e for e in errors), errors
+                    )
+                    self.assertNotIn(outside_sha, joined)
+                    self.assertNotIn(str(len(outside_bytes)), joined)
+                    # Require-present mode rejects it too (not "missing",
+                    # and never by hashing the outside target).
+                    errors = check_evidence.validate_metadata(
+                        metadata,
+                        run_dir_name=VALID_RUN_ID,
+                        run_dir=run_dir,
+                        require_present_artifacts=True,
+                    )
+                    self.assertTrue(
+                        any("symlink" in e for e in errors), errors
+                    )
+                    link.unlink()
+
+    def test_symlink_directory_traversal_rejected_without_disclosure(self):
+        # artifact path descends through a symlinked directory inside the
+        # run but resolves to a file outside it: rejected by containment,
+        # again without disclosing the outside file's digest/size.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            outside_dir = root / "outside-dir"
+            outside_dir.mkdir()
+            outside_file = outside_dir / "evil.log"
+            outside_bytes = b"y" * 31337
+            outside_file.write_bytes(outside_bytes)
+            outside_sha = hashlib.sha256(outside_bytes).hexdigest()
+            metadata = valid_metadata(
+                artifacts=[
+                    {
+                        "path": "linkdir/evil.log",
+                        "sha256": outside_sha,
+                        "bytes": len(outside_bytes),
+                    }
+                ]
+            )
+            run_dir = write_run(root, VALID_RUN_ID, metadata)
+            try:
+                (run_dir / "linkdir").symlink_to(
+                    outside_dir, target_is_directory=True
+                )
+            except OSError as exc:  # pragma: no cover - platform w/o symlink
+                self.skipTest(f"symlinks unavailable: {exc}")
+            errors, _ = check_evidence.check_root(root)
+            joined = "\n".join(errors)
+            self.assertTrue(any("escapes" in e for e in errors), errors)
+            self.assertNotIn(outside_sha, joined)
+            self.assertNotIn(str(len(outside_bytes)), joined)
+
+    def test_internal_symlink_artifact_rejected_and_regular_file_passes(self):
+        # Even a symlink whose target stays inside the run is rejected:
+        # artifacts on disk must be regular files. Replacing it with a
+        # regular file carrying the declared bytes passes again.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run_dir = write_run(root, VALID_RUN_ID, valid_metadata())
+            (run_dir / "real.log").write_bytes(PING_LOG_BYTES)
+            try:
+                (run_dir / "ping.log").symlink_to(run_dir / "real.log")
+            except OSError as exc:  # pragma: no cover - platform w/o symlink
+                self.skipTest(f"symlinks unavailable: {exc}")
+            errors, _ = check_evidence.check_root(root)
+            self.assertTrue(any("symlink" in e for e in errors), errors)
+            (run_dir / "ping.log").unlink()
+            (run_dir / "ping.log").write_bytes(PING_LOG_BYTES)
+            errors, _ = check_evidence.check_root(root)
+            self.assertEqual(errors, [])
 
     def test_artifact_hashing_streams_in_chunks(self):
         # >1 MiB so the default chunk size reads it in several chunks;
@@ -429,14 +537,21 @@ class TestCheckEvidence(unittest.TestCase):
 class TestCollectEvidencePublication(unittest.TestCase):
     """Collector integration: a capture vanishing before the live
     publication check must fail require-present validation and roll
-    back, instead of publishing metadata hashing absent bytes."""
+    back, instead of publishing metadata hashing absent bytes; and
+    metadata.json must not be visible to checkout readers before the
+    commit point (staged rename, or live validation + atomic link)."""
 
     # Delegates to the real validator; when the env var below names a
     # file, it deletes that file right after the staged-copy
     # validation returns — i.e. an in-place capture disappearing
     # between staged validation and live validation, deterministically.
+    # When COLLECTOR_TEST_RECORD_VISIBILITY names a file, it records —
+    # at each live-run validation (not the staged one) — whether
+    # metadata.json / the hidden temporary metadata file existed in
+    # the run directory at that moment.
     WRAPPER = '''
 import importlib.util
+import json
 import os
 import sys
 from pathlib import Path
@@ -448,6 +563,16 @@ _spec.loader.exec_module(_real)
 
 
 def validate_metadata(data, run_dir_name=None, run_dir=None, **kwargs):
+    record = os.environ.get("COLLECTOR_TEST_RECORD_VISIBILITY")
+    if record and run_dir is not None and ".tmp-" not in Path(run_dir).name:
+        run_path = Path(run_dir)
+        payload = {
+            "metadata_exists": (run_path / "metadata.json").exists(),
+            "temp_metadata_exists": bool(
+                list(run_path.glob(".metadata.json.*.tmp"))
+            ),
+        }
+        Path(record).write_text(json.dumps(payload), encoding="utf-8")
     errors = _real.validate_metadata(
         data, run_dir_name=run_dir_name, run_dir=run_dir, **kwargs
     )
@@ -474,14 +599,15 @@ if __name__ == "__main__":
         source_mode: int | None = None,
         in_place: bool = True,
         umask: int | None = None,
+        record_visibility: bool = False,
     ):
         repo = TOOLS_DIR.parent
-        (tmp / "harness").mkdir(parents=True)
+        (tmp / "harness").mkdir(parents=True, exist_ok=True)
         shutil.copyfile(
             repo / "harness" / "collect_evidence.sh",
             tmp / "harness" / "collect_evidence.sh",
         )
-        (tmp / "tools").mkdir(parents=True)
+        (tmp / "tools").mkdir(parents=True, exist_ok=True)
         real_validator = repo / "tools" / "check_evidence.py"
         (tmp / "tools" / "check_evidence.py").write_text(
             self.WRAPPER.replace("__REAL__", repr(str(real_validator))),
@@ -490,7 +616,7 @@ if __name__ == "__main__":
         run_dir = tmp / "results" / "raw" / VALID_RUN_ID
         capture = run_dir / "capture.pcap"
         if in_place:
-            run_dir.mkdir(parents=True)
+            run_dir.mkdir(parents=True, exist_ok=True)
             capture.write_bytes(b"pcap-bytes\n")
         if unrelated_invalid:
             # A metadata-less directory elsewhere in results/raw: a
@@ -500,7 +626,7 @@ if __name__ == "__main__":
                 parents=True, exist_ok=True
             )
         external = tmp / "external"
-        external.mkdir()
+        external.mkdir(exist_ok=True)
         ping_log = external / "ping.log"
         ping_log.write_bytes(PING_LOG_BYTES)
         if source_mode is not None:
@@ -516,8 +642,13 @@ if __name__ == "__main__":
             "GIT_COMMIT": "0123abc",
         }
         env.pop("COLLECTOR_TEST_DELETE_ON_STAGED_VALIDATION", None)
+        env.pop("COLLECTOR_TEST_RECORD_VISIBILITY", None)
         if delete_capture:
             env["COLLECTOR_TEST_DELETE_ON_STAGED_VALIDATION"] = str(capture)
+        if record_visibility:
+            env["COLLECTOR_TEST_RECORD_VISIBILITY"] = str(
+                tmp / "visibility.json"
+            )
         artifact_args = [str(ping_log)]
         if in_place:
             artifact_args.insert(0, str(capture))
@@ -560,6 +691,11 @@ if __name__ == "__main__":
                 [],
                 output,
             )
+            # The hidden temporary metadata file is rolled back too:
+            # nothing collector-owned is left in the run directory.
+            self.assertEqual(
+                list(run_dir.glob(".metadata.json.*.tmp")), [], output
+            )
 
     def test_present_capture_publishes(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -571,6 +707,122 @@ if __name__ == "__main__":
             self.assertTrue((run_dir / "metadata.json").exists(), output)
             self.assertTrue((run_dir / "ping.log").exists(), output)
             self.assertTrue(capture.exists(), output)
+
+    def test_rolled_back_run_is_retryable(self):
+        # After a live-validation rollback (capture vanished), the same
+        # run-id can be collected again once the capture is restored:
+        # no metadata, copy, or temporary file blocks the retry.
+        with tempfile.TemporaryDirectory() as tmp:
+            result, _run_dir, _capture = self.run_collector(
+                Path(tmp), delete_capture=True
+            )
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            result, run_dir, capture = self.run_collector(
+                Path(tmp), delete_capture=False
+            )
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            self.assertTrue((run_dir / "metadata.json").exists(), output)
+            self.assertTrue((run_dir / "ping.log").exists(), output)
+            self.assertTrue(capture.exists(), output)
+            self.assertEqual(
+                list(run_dir.glob(".metadata.json.*.tmp")), [], output
+            )
+
+    def test_metadata_invisible_until_live_validation_commits(self):
+        # In-place workflow: at live require-present validation time,
+        # metadata.json must not exist yet (only the hidden temporary
+        # metadata file does), so a concurrent checkout reader can never
+        # accept this run and then see the collector retract it. The
+        # atomic link after validation is the commit point.
+        with tempfile.TemporaryDirectory() as tmp:
+            result, run_dir, capture = self.run_collector(
+                Path(tmp), record_visibility=True
+            )
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            visibility = json.loads(
+                (Path(tmp) / "visibility.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(
+                visibility,
+                {"metadata_exists": False, "temp_metadata_exists": True},
+                output,
+            )
+            self.assertTrue((run_dir / "metadata.json").exists(), output)
+            self.assertTrue((run_dir / "ping.log").exists(), output)
+            self.assertTrue(capture.exists(), output)
+            # No hidden temporary metadata or staging left behind.
+            self.assertEqual(
+                list(run_dir.glob(".metadata.json.*.tmp")), [], output
+            )
+            self.assertEqual(
+                list((Path(tmp) / "results").glob(f".{VALID_RUN_ID}.tmp-*")),
+                [],
+                output,
+            )
+
+    def test_new_run_publishes_by_atomic_rename(self):
+        # Rename workflow (no pre-existing run directory): the fully
+        # validated staged run is renamed into results/raw as the
+        # commit point; no staging directory remains and results/raw
+        # contains exactly the published run.
+        with tempfile.TemporaryDirectory() as tmp:
+            result, run_dir, _capture = self.run_collector(
+                Path(tmp), in_place=False
+            )
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            self.assertTrue((run_dir / "metadata.json").exists(), output)
+            self.assertTrue((run_dir / "ping.log").exists(), output)
+            self.assertEqual(
+                list((Path(tmp) / "results").glob(f".{VALID_RUN_ID}.tmp-*")),
+                [],
+                output,
+            )
+            self.assertEqual(
+                [p.name for p in (Path(tmp) / "results" / "raw").iterdir()],
+                [VALID_RUN_ID],
+                output,
+            )
+
+    def test_private_exclusive_fd_fchmod_failure_cleans_up(self):
+        # Regression: if fchmod raises after O_EXCL creation, the fd is
+        # closed and the just-created file removed before re-raising, so
+        # a retry with the same path is not blocked by a leftover file.
+        script = (
+            TOOLS_DIR.parent / "harness" / "collect_evidence.sh"
+        ).read_text(encoding="utf-8")
+        start = script.index("def private_exclusive_fd")
+        end = script.index("# Hashes come from the source files", start)
+        source = script[start:end].rstrip() + "\n"
+        namespace: dict = {"os": os, "Path": Path}
+        exec(compile(source, "private_exclusive_fd", "exec"), namespace)  # noqa: S102
+        private_exclusive_fd = namespace["private_exclusive_fd"]
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "created.log"
+            fd_dir = Path("/proc/self/fd")
+            fds_before = (
+                len(list(fd_dir.iterdir())) if fd_dir.is_dir() else None
+            )
+            with mock.patch.object(
+                os, "fchmod", side_effect=OSError("fchmod boom")
+            ):
+                with self.assertRaises(OSError):
+                    private_exclusive_fd(target)
+            self.assertFalse(target.exists())
+            if fds_before is not None:
+                self.assertLessEqual(
+                    len(list(fd_dir.iterdir())), fds_before
+                )
+            # Retry at the same path now succeeds, owner-only.
+            fd = private_exclusive_fd(target)
+            try:
+                mode = stat.S_IMODE(os.fstat(fd).st_mode)
+            finally:
+                os.close(fd)
+            self.assertEqual(mode, 0o600)
+            self.assertTrue(target.exists())
 
     def test_unrelated_invalid_directory_does_not_fail_published_run(self):
         # No post-publication checkout-wide scan: a valid run publishes

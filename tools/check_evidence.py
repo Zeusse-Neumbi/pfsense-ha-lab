@@ -25,9 +25,14 @@ Rules enforced here:
     git), its actual SHA-256 (and bytes, when declared) must match the
     declared values — hashed by streaming in bounded chunks, never by
     loading a whole artifact (e.g. a large capture) into memory; an
-    unreadable artifact file is an error, and only
-    absent .pcap/.pcapng captures (gitignored, absent from disk/git) are
-    allowed with only their hash format checked — an absent non-capture
+    unreadable artifact file is an error. On-disk artifacts must be
+    contained in the run directory: a symlinked artifact, or a path
+    resolving outside the run (e.g. through a symlinked directory), is
+    rejected without reading or disclosing the target's hash/size, so
+    repository-supplied metadata cannot make the validator read files
+    outside the evidence store. Only absent .pcap/.pcapng captures
+    (gitignored, absent from disk/git) are allowed with only their hash
+    format checked — an absent non-capture
     artifact fails. The collector's publication validation opts into
     require-present mode instead: every artifact, captures included,
     must be present on disk with a matching hash/bytes, so a capture
@@ -39,6 +44,7 @@ An empty store (only results/raw/.gitkeep) passes. Exit 1 on any failure.
 import argparse
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -184,7 +190,12 @@ def _sha256_and_size_from_stream(stream) -> tuple[str, int]:
 
 
 def _sha256_and_size_of_file(path: Path) -> tuple[str, int]:
-    with path.open("rb") as handle:
+    # O_NOFOLLOW where available: never hash through a final-component
+    # symlink swapped in after the containment check (the caller also
+    # rejects symlinks and resolves the path inside the run directory).
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags)
+    with os.fdopen(fd, "rb") as handle:
         return _sha256_and_size_from_stream(handle)
 
 
@@ -256,7 +267,15 @@ def _verify_artifact_files(
     absent-capture allowance and the git-blob fallback do not apply,
     because the collector has just staged or holds the bytes it is
     about to publish.
+
+    On-disk artifacts must stay inside the run directory: a symlinked
+    artifact file, or a path whose resolved location escapes the run
+    (e.g. through a symlinked intermediate directory), is rejected
+    before anything is opened. The error never includes the target's
+    computed digest or size, so checkout-supplied metadata cannot use
+    validation output to probe files outside the evidence store.
     """
+    run_root = run_dir.resolve()
     for index, artifact in enumerate(artifacts):
         if not isinstance(artifact, dict):
             continue
@@ -267,6 +286,23 @@ def _verify_artifact_files(
         if not isinstance(declared_sha, str) or not HEX64_RE.match(declared_sha):
             continue
         candidate = run_dir / rel
+        # Containment first, before opening anything: reject a symlinked
+        # artifact file outright, and any path (e.g. via a symlinked
+        # directory) resolving outside the run directory. Neither error
+        # reports the target's digest or size.
+        if candidate.is_symlink():
+            err(
+                f"artifacts[{index}] path is a symlink ({rel!r}); "
+                "artifacts must be regular files inside the run directory"
+            )
+            continue
+        try:
+            candidate.resolve().relative_to(run_root)
+        except ValueError:
+            err(
+                f"artifacts[{index}] path escapes the run directory ({rel!r})"
+            )
+            continue
         actual: tuple[str, int] | None = None
         if candidate.is_file():
             try:

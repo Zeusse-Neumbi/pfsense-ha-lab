@@ -39,26 +39,34 @@ rollback, so a losing collector leaves a published run and its artifacts
 intact; the run is then staged in a unique temporary directory outside
 `results/raw` but on the same filesystem and published by an atomic
 rename (when the run directory already holds in-place artifacts,
-external copies are created exclusively and `metadata.json` is written
-last). Copies made by the collector — staged copies, live copies into a
-pre-existing run directory, and the `metadata.json` files — are created
-exclusively with owner-only (`0600`) permissions, so neither the process
-umask nor a readable source widens access to a private capture; the
-atomic rename publishes the staged `0600` copies unchanged. The
-collector runs no checkout-wide validation after publication: that scan
-is left to `make check`, so an unrelated invalid directory in
-`results/raw` cannot fail an already-published valid run. The live run
-is validated before publication is committed in
-require-present mode (`--require-present-artifacts`): every artifact,
-captures included, must be present on disk with a matching hash and
-byte size at publication — a capture that moved or vanished after its
-staged copy was validated fails the live check and the run is rolled
-back, instead of publishing a hash whose bytes are gone. On
-failure the staging directory, `metadata.json`, and any file this
-invocation copied into a pre-existing run directory are removed
-(pre-existing artifacts are preserved), so no partial run is left behind
-and the same run-id can be retried; concurrent collectors for one
-run-id cannot overwrite each other's run.
+external copies are created exclusively and `metadata.json` is held in
+a hidden temporary file until the live check passes, then atomically
+linked into place — it never exists before validation). Copies made by
+the collector — staged copies, live copies into a pre-existing run
+directory, and the `metadata.json` files — are created exclusively with
+owner-only (`0600`) permissions, so neither the process umask nor a
+readable source widens access to a private capture; the atomic rename
+publishes the staged `0600` copies unchanged. The collector runs no
+checkout-wide validation after publication: that scan is left to
+`make check`, so an unrelated invalid directory in `results/raw` cannot
+fail an already-published valid run. Publication is validated in
+require-present mode (`--require-present-artifacts`) before the commit
+point — the staged run before the atomic rename, and the live run
+before its metadata is linked into place: every artifact, captures
+included, must be present on disk with a matching hash and byte size at
+publication — a capture that moved or vanished after its staged copy
+was validated fails the live check and the run is rolled back, instead
+of publishing a hash whose bytes are gone. In both workflows
+`metadata.json` is invisible to checkout readers until validation has
+passed (staging outside `results/raw`, or the hidden temporary file
+plus atomic link), and there is no validation or rollback after the
+commit point (the rename or the link), so a run a checkout reader
+accepts is never retracted by the collector. On failure before the
+commit point the staging directory, the hidden temporary metadata
+file, and any file this invocation copied into a pre-existing run
+directory are removed (pre-existing artifacts are preserved), so no
+partial run is left behind and the same run-id can be retried;
+concurrent collectors for one run-id cannot overwrite each other's run.
 
 ## Metadata contract
 
@@ -88,9 +96,13 @@ files (and git blobs) in 1 MiB chunks, so verifying a large capture never
 requires loading it whole into memory. It also verifies the
 SHA-256 (and `bytes`, when declared) of every artifact file present under
 the run directory or tracked in git; an unreadable artifact file is an
-error, and only `.pcap`/`.pcapng` captures absent from disk and git
-(gitignored) are checked for hash format only — an absent non-capture
-artifact fails validation. That absent-capture allowance is for this
+error, and a symlinked artifact (or a path resolving outside the run
+directory, e.g. through a symlinked subdirectory) is rejected without
+reading the target, so metadata cannot make the validator read files
+outside the evidence store. Only `.pcap`/`.pcapng` captures absent from
+disk and git (gitignored) are checked for hash format only — an absent
+non-capture artifact fails validation. That absent-capture allowance is
+for this
 standalone/CI checkout check (`make check`), which validates committed
 evidence whose captures legitimately stay on the original host; the
 collector's own live/publication validation instead requires every
