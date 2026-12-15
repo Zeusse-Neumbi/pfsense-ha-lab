@@ -23,7 +23,9 @@ Rules enforced here:
     int);
   - when an artifact file exists under the run directory (or is tracked in
     git), its actual SHA-256 (and bytes, when declared) must match the
-    declared values; an unreadable artifact file is an error, and only
+    declared values — hashed by streaming in bounded chunks, never by
+    loading a whole artifact (e.g. a large capture) into memory; an
+    unreadable artifact file is an error, and only
     absent .pcap/.pcapng captures (gitignored, absent from disk/git) are
     allowed with only their hash format checked — an absent non-capture
     artifact fails. The collector's publication validation opts into
@@ -165,15 +167,36 @@ def _artifact_path_problem(path: str) -> str | None:
     return None
 
 
-def _sha256_and_size(data: bytes) -> tuple[str, int]:
-    return hashlib.sha256(data).hexdigest(), len(data)
+# Artifacts (captures in particular) are hashed by streaming this many
+# bytes at a time, so verification never depends on fitting a whole
+# artifact in memory.
+_STREAM_CHUNK_SIZE = 1024 * 1024
 
 
-def _git_blob_bytes(run_dir: Path, rel_path: str) -> bytes | None:
-    """Bytes of a tracked/committed artifact from git, or None if absent.
+def _sha256_and_size_from_stream(stream) -> tuple[str, int]:
+    """SHA-256 and byte count of a stream, read in bounded chunks."""
+    digest = hashlib.sha256()
+    size = 0
+    for chunk in iter(lambda: stream.read(_STREAM_CHUNK_SIZE), b""):
+        digest.update(chunk)
+        size += len(chunk)
+    return digest.hexdigest(), size
+
+
+def _sha256_and_size_of_file(path: Path) -> tuple[str, int]:
+    with path.open("rb") as handle:
+        return _sha256_and_size_from_stream(handle)
+
+
+def _git_blob_sha256_and_size(
+    run_dir: Path, rel_path: str
+) -> tuple[str, int] | None:
+    """(SHA-256, bytes) of a tracked/committed artifact from git, or None.
 
     Only used when the file is not on disk but is tracked/committed under
-    the run directory, so a declared hash can still be verified.
+    the run directory, so a declared hash can still be verified. The blob
+    is streamed from ``git show`` in bounded chunks rather than loaded
+    whole into memory.
     """
     # Repository root is results/raw/<run-id>/metadata.json -> parents[3]
     # relative to the run dir is results/, parents[1] is the repo root.
@@ -198,14 +221,26 @@ def _git_blob_bytes(run_dir: Path, rel_path: str) -> bytes | None:
     except ValueError:
         return None
     repo_rel = (run_rel / rel_path).as_posix()
-    result = subprocess.run(
-        ["git", "-C", str(repo_root), "show", f"HEAD:{repo_rel}"],
-        capture_output=True,
-        check=False,
-    )
-    if result.returncode != 0:
+    try:
+        proc = subprocess.Popen(
+            ["git", "-C", str(repo_root), "show", f"HEAD:{repo_rel}"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        )
+    except OSError:
         return None
-    return result.stdout
+    assert proc.stdout is not None
+    try:
+        result = _sha256_and_size_from_stream(proc.stdout)
+    except OSError:
+        proc.kill()
+        proc.wait()
+        return None
+    finally:
+        proc.stdout.close()
+    if proc.wait() != 0:
+        return None
+    return result
 
 
 def _verify_artifact_files(
@@ -232,10 +267,10 @@ def _verify_artifact_files(
         if not isinstance(declared_sha, str) or not HEX64_RE.match(declared_sha):
             continue
         candidate = run_dir / rel
-        data: bytes | None = None
+        actual: tuple[str, int] | None = None
         if candidate.is_file():
             try:
-                data = candidate.read_bytes()
+                actual = _sha256_and_size_of_file(candidate)
             except OSError as exc:
                 err(f"artifacts[{index}] cannot be read ({rel!r}): {exc}")
                 continue
@@ -247,15 +282,15 @@ def _verify_artifact_files(
             )
             continue
         else:
-            data = _git_blob_bytes(run_dir, rel)
-            if data is None:
+            actual = _git_blob_sha256_and_size(run_dir, rel)
+            if actual is None:
                 if not rel.lower().endswith((".pcap", ".pcapng")):
                     err(
                         f"artifacts[{index}] file missing ({rel!r}); "
                         "only gitignored captures may be absent"
                     )
                 continue  # absent capture: format check only
-        actual_sha, actual_size = _sha256_and_size(data)
+        actual_sha, actual_size = actual
         where = f"artifacts[{index}]"
         if actual_sha != declared_sha:
             err(

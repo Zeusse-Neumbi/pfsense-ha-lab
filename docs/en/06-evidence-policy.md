@@ -40,7 +40,15 @@ intact; the run is then staged in a unique temporary directory outside
 `results/raw` but on the same filesystem and published by an atomic
 rename (when the run directory already holds in-place artifacts,
 external copies are created exclusively and `metadata.json` is written
-last). The live run is validated before publication is committed in
+last). Copies made by the collector — staged copies, live copies into a
+pre-existing run directory, and the `metadata.json` files — are created
+exclusively with owner-only (`0600`) permissions, so neither the process
+umask nor a readable source widens access to a private capture; the
+atomic rename publishes the staged `0600` copies unchanged. The
+collector runs no checkout-wide validation after publication: that scan
+is left to `make check`, so an unrelated invalid directory in
+`results/raw` cannot fail an already-published valid run. The live run
+is validated before publication is committed in
 require-present mode (`--require-present-artifacts`): every artifact,
 captures included, must be present on disk with a matching hash and
 byte size at publication — a capture that moved or vanished after its
@@ -75,7 +83,9 @@ Additional properties are allowed everywhere for forward compatibility (new
 fields must still be documented when the schema is next revised).
 
 `python3 tools/check_evidence.py` is a self-contained, stdlib-only validator
-for this schema and runs as part of `make check`. It also verifies the
+for this schema and runs as part of `make check`. Artifact hashing streams
+files (and git blobs) in 1 MiB chunks, so verifying a large capture never
+requires loading it whole into memory. It also verifies the
 SHA-256 (and `bytes`, when declared) of every artifact file present under
 the run directory or tracked in git; an unreadable artifact file is an
 error, and only `.pcap`/`.pcapng` captures absent from disk and git

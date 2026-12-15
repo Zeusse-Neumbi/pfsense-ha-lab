@@ -43,7 +43,16 @@ ensuite préparé dans un répertoire temporaire unique hors de
 `results/raw` mais sur le même système de fichiers et publié par un
 renommage atomique (lorsque le répertoire de run contient déjà des
 artefacts sur place, les copies externes sont créées exclusivement et
-`metadata.json` est écrit en dernier). Le run réel est validé avant que la
+`metadata.json` est écrit en dernier). Les copies effectuées par le
+collecteur — copies préparées, copies réelles dans un répertoire de run
+préexistant et fichiers `metadata.json` — sont créées exclusivement avec
+des permissions réservées au propriétaire (`0600`), de sorte que ni
+l'umask du processus ni une source lisible n'élargissent l'accès à une
+capture privée ; le renommage atomique publie les copies préparées
+`0600` inchangées. Le collecteur n'exécute aucune validation du checkout
+après la publication : cet examen est laissé à `make check`, de sorte
+qu'un répertoire invalide sans rapport dans `results/raw` ne peut pas
+faire échouer un run valide déjà publié. Le run réel est validé avant que la
 publication ne soit confirmée, en mode présence requise
 (`--require-present-artifacts`) : chaque artefact, captures comprises,
 doit être présent sur le disque avec un hash et une taille en octets
@@ -81,7 +90,10 @@ compatibilité ascendante (tout nouveau champ doit être documenté lors de la
 prochaine révision du schéma).
 
 `python3 tools/check_evidence.py` est un validateur autonome, limité à la
-bibliothèque standard, pour ce schéma ; il s'exécute dans `make check`. Il
+bibliothèque standard, pour ce schéma ; il s'exécute dans `make check`.
+Le hachage des artefacts lit les fichiers (et les blobs git) en continu
+par morceaux de 1 Mio, de sorte que la vérification d'une grosse capture
+ne nécessite jamais de la charger entièrement en mémoire. Il
 vérifie aussi le SHA-256 (et `bytes`, lorsqu'il est déclaré) de chaque
 artefact présent sous le répertoire de run ou suivi par git ; un artefact
 illisibile est une erreur, et seules les captures `.pcap`/`.pcapng` absentes

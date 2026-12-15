@@ -14,6 +14,12 @@
 # (YYYYMMDDTHHMMSSZ), so the run-id must be the real UTC start time.
 # Artifacts already inside the run directory are recorded in place;
 # artifacts elsewhere are copied into the run directory by basename.
+# Copies are created exclusively with owner-only (0600) permissions —
+# never widened by the process umask or a world-readable source — in
+# staging and in the live run directory alike, so the atomic rename
+# publishes private copies too. No checkout-wide validation runs after
+# publication (an unrelated invalid directory elsewhere must not fail a
+# valid, already-published run); that scan is left to `make check`.
 # Refuses to overwrite an existing run or artifact file, and refuses an
 # artifact recorded as metadata.json. A per-run lock serializes collectors
 # from artifact planning through publication and rollback, so a losing
@@ -257,6 +263,17 @@ def hash_source(path: Path) -> tuple[str, int]:
     return digest.hexdigest(), size
 
 
+def private_exclusive_fd(path: Path) -> int:
+    # Exclusive creation with a 0600 ceiling: the process umask can only
+    # remove bits from the requested mode, so a copy of a private source
+    # (e.g. a capture) never becomes group/other-readable (e.g. 0644
+    # under a 022 umask) in staging or in the live run directory. The
+    # fchmod pins exactly 0600 regardless.
+    fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    os.fchmod(fd, 0o600)
+    return fd
+
+
 # Hashes come from the source files; nothing has touched run_dir yet.
 artifacts = []
 for source, _dest, recorded in planned:
@@ -312,9 +329,12 @@ try:
     for source, _dest, recorded in planned:
         staged = staging / recorded
         staged.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source, staged)
+        with source.open("rb") as src_handle, os.fdopen(
+            private_exclusive_fd(staged), "wb"
+        ) as dst_handle:
+            shutil.copyfileobj(src_handle, dst_handle, length=1024 * 1024)
     staged_meta = staging / "metadata.json"
-    with staged_meta.open("x", encoding="utf-8") as handle:
+    with os.fdopen(private_exclusive_fd(staged_meta), "w", encoding="utf-8") as handle:
         handle.write(json.dumps(meta, indent=2) + "\n")
     # Re-validate the staged copies (hashes/sizes against the planned meta).
     # Require-present: the staged copies just made must all be on disk.
@@ -336,12 +356,14 @@ try:
             if dest.resolve() == _source:
                 continue  # already in place inside the run directory
             dest.parent.mkdir(parents=True, exist_ok=True)
-            dst_handle = dest.open("xb")  # exclusive: never overwrite
+            # Exclusive and owner-only (0600): never overwrite, and never
+            # widen a private source's access via the process umask.
+            dst_handle = os.fdopen(private_exclusive_fd(dest), "wb")
             copied.append(dest)  # track before copying so partials roll back
             with (staging / recorded).open("rb") as src_handle, dst_handle:
-                shutil.copyfileobj(src_handle, dst_handle)
+                shutil.copyfileobj(src_handle, dst_handle, length=1024 * 1024)
         out = run_dir / "metadata.json"
-        with out.open("x", encoding="utf-8") as handle:
+        with os.fdopen(private_exclusive_fd(out), "w", encoding="utf-8") as handle:
             wrote_metadata = True
             handle.write(json.dumps(meta, indent=2) + "\n")
         # Validate the live run (in-place files may have changed or
@@ -412,8 +434,8 @@ finally:
 print(f"metadata written: {out}")
 PY
 
-# Checkout-wide sanity check in the validator's default (CI) mode: runs
-# committed earlier may reference gitignored captures that exist only on
-# the original host. This run's own publication check above already ran
-# in require-present mode before anything was committed.
-python3 "$ROOT/tools/check_evidence.py" "$ROOT"
+# Deliberately no checkout-wide validation after publication: this run's
+# own require-present check already ran before publication was committed,
+# and an unrelated invalid directory elsewhere in results/raw must not
+# turn a successful collection into a failure. Checkout-wide validation
+# remains `make check`'s job.

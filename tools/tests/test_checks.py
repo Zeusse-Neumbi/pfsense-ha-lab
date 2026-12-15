@@ -9,6 +9,7 @@ import io
 import json
 import os
 import shutil
+import stat
 import subprocess
 import tempfile
 import unittest
@@ -294,12 +295,79 @@ class TestCheckEvidence(unittest.TestCase):
             run_dir = write_run(root, VALID_RUN_ID, valid_metadata())
             (run_dir / "ping.log").write_bytes(PING_LOG_BYTES)
             with mock.patch.object(
-                Path, "read_bytes", side_effect=OSError("denied")
+                Path, "open", side_effect=OSError("denied")
             ):
                 errors = check_evidence.validate_metadata(
                     valid_metadata(), run_dir_name=VALID_RUN_ID, run_dir=run_dir
                 )
             self.assertTrue(any("cannot be read" in e for e in errors), errors)
+
+    def test_artifact_hashing_streams_in_chunks(self):
+        # >1 MiB so the default chunk size reads it in several chunks;
+        # read_bytes (whole-file load) must never be used on this path.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            content = b"0123456789abcdef" * (200 * 1024)
+            metadata = valid_metadata(
+                artifacts=[
+                    {
+                        "path": "big.log",
+                        "sha256": hashlib.sha256(content).hexdigest(),
+                        "bytes": len(content),
+                    }
+                ]
+            )
+            run_dir = write_run(root, VALID_RUN_ID, metadata)
+            (run_dir / "big.log").write_bytes(content)
+            boom = AssertionError("artifact loaded whole into memory")
+            with mock.patch.object(Path, "read_bytes", side_effect=boom):
+                errors = check_evidence.validate_metadata(
+                    metadata, run_dir_name=VALID_RUN_ID, run_dir=run_dir
+                )
+            self.assertEqual(errors, [])
+            (run_dir / "big.log").write_bytes(content[:-1] + b"X")
+            with mock.patch.object(Path, "read_bytes", side_effect=boom):
+                errors = check_evidence.validate_metadata(
+                    metadata, run_dir_name=VALID_RUN_ID, run_dir=run_dir
+                )
+            self.assertTrue(any("sha256" in e for e in errors), errors)
+
+    def test_git_blob_hashing_streams_in_chunks(self):
+        # Artifact absent from disk but committed: the git fallback must
+        # stream `git show` output in chunks, not load the blob whole.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "repo"
+            _make_repo(root)
+            content = b"fedcba9876543210" * (200 * 1024)
+            metadata = valid_metadata(
+                artifacts=[
+                    {
+                        "path": "ping.log",
+                        "sha256": hashlib.sha256(content).hexdigest(),
+                        "bytes": len(content),
+                    }
+                ]
+            )
+            run_dir = write_run(root, VALID_RUN_ID, metadata)
+            (run_dir / "ping.log").write_bytes(content)
+            _commit_all(root, "big artifact")
+            (run_dir / "ping.log").unlink()
+            boom = AssertionError("artifact loaded whole into memory")
+            with mock.patch.object(Path, "read_bytes", side_effect=boom):
+                errors = check_evidence.validate_metadata(
+                    metadata, run_dir_name=VALID_RUN_ID, run_dir=run_dir
+                )
+            self.assertEqual(errors, [])
+            wrong = valid_metadata(
+                artifacts=[
+                    {"path": "ping.log", "sha256": "c" * 64, "bytes": len(content)}
+                ]
+            )
+            with mock.patch.object(Path, "read_bytes", side_effect=boom):
+                errors = check_evidence.validate_metadata(
+                    wrong, run_dir_name=VALID_RUN_ID, run_dir=run_dir
+                )
+            self.assertTrue(any("sha256" in e for e in errors), errors)
 
     def test_schema_constants_match_validator(self):
         schema_path = (
@@ -397,7 +465,16 @@ if __name__ == "__main__":
     sys.exit(main())
 '''
 
-    def run_collector(self, tmp: Path, *, delete_capture: bool):
+    def run_collector(
+        self,
+        tmp: Path,
+        *,
+        delete_capture: bool = False,
+        unrelated_invalid: bool = False,
+        source_mode: int | None = None,
+        in_place: bool = True,
+        umask: int | None = None,
+    ):
         repo = TOOLS_DIR.parent
         (tmp / "harness").mkdir(parents=True)
         shutil.copyfile(
@@ -411,13 +488,23 @@ if __name__ == "__main__":
             encoding="utf-8",
         )
         run_dir = tmp / "results" / "raw" / VALID_RUN_ID
-        run_dir.mkdir(parents=True)
         capture = run_dir / "capture.pcap"
-        capture.write_bytes(b"pcap-bytes\n")
+        if in_place:
+            run_dir.mkdir(parents=True)
+            capture.write_bytes(b"pcap-bytes\n")
+        if unrelated_invalid:
+            # A metadata-less directory elsewhere in results/raw: a
+            # checkout-wide scan would reject it, but it must not fail
+            # publication of this (valid) run.
+            (tmp / "results" / "raw" / "unrelated-invalid").mkdir(
+                parents=True, exist_ok=True
+            )
         external = tmp / "external"
         external.mkdir()
         ping_log = external / "ping.log"
         ping_log.write_bytes(PING_LOG_BYTES)
+        if source_mode is not None:
+            ping_log.chmod(source_mode)
         env = {
             **os.environ,
             "HYPOTHESIS": "H1",
@@ -431,19 +518,25 @@ if __name__ == "__main__":
         env.pop("COLLECTOR_TEST_DELETE_ON_STAGED_VALIDATION", None)
         if delete_capture:
             env["COLLECTOR_TEST_DELETE_ON_STAGED_VALIDATION"] = str(capture)
+        artifact_args = [str(ping_log)]
+        if in_place:
+            artifact_args.insert(0, str(capture))
+        run_kwargs: dict = {}
+        if umask is not None:
+            run_kwargs["preexec_fn"] = lambda: os.umask(umask)
         result = subprocess.run(
             [
                 "bash",
                 str(tmp / "harness" / "collect_evidence.sh"),
                 "E03",
                 VALID_RUN_ID,
-                str(capture),
-                str(ping_log),
+                *artifact_args,
             ],
             capture_output=True,
             text=True,
             env=env,
             check=False,
+            **run_kwargs,
         )
         return result, run_dir, capture
 
@@ -478,6 +571,51 @@ if __name__ == "__main__":
             self.assertTrue((run_dir / "metadata.json").exists(), output)
             self.assertTrue((run_dir / "ping.log").exists(), output)
             self.assertTrue(capture.exists(), output)
+
+    def test_unrelated_invalid_directory_does_not_fail_published_run(self):
+        # No post-publication checkout-wide scan: a valid run publishes
+        # successfully even though another directory in results/raw is
+        # invalid (`make check` owns that scan). Its own live
+        # require-present check still applies (see the rollback test).
+        with tempfile.TemporaryDirectory() as tmp:
+            result, run_dir, _capture = self.run_collector(
+                Path(tmp), unrelated_invalid=True
+            )
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            self.assertTrue((run_dir / "metadata.json").exists(), output)
+            self.assertTrue((run_dir / "ping.log").exists(), output)
+            self.assertTrue(
+                (Path(tmp) / "results" / "raw" / "unrelated-invalid").is_dir(),
+                output,
+            )
+
+    def test_external_copy_permissions_never_widened_by_umask(self):
+        # Under umask 022 a private (0600) source must not become a
+        # group/other-readable (0644) copy — on the exclusive live-copy
+        # path (pre-existing run dir) or the staged/atomic-rename path —
+        # and a world-readable (0644) source is copied at 0600 too.
+        for in_place in (True, False):
+            for source_mode in (0o600, 0o644):
+                with self.subTest(in_place=in_place, source_mode=oct(source_mode)):
+                    with tempfile.TemporaryDirectory() as tmp:
+                        result, run_dir, _capture = self.run_collector(
+                            Path(tmp),
+                            in_place=in_place,
+                            source_mode=source_mode,
+                            umask=0o022,
+                        )
+                        output = result.stdout + result.stderr
+                        self.assertEqual(result.returncode, 0, output)
+                        copied = run_dir / "ping.log"
+                        self.assertTrue(copied.exists(), output)
+                        mode = stat.S_IMODE(copied.stat().st_mode)
+                        self.assertEqual(mode & 0o077, 0, oct(mode))
+                        self.assertEqual(mode, 0o600, oct(mode))
+                        meta_mode = stat.S_IMODE(
+                            (run_dir / "metadata.json").stat().st_mode
+                        )
+                        self.assertEqual(meta_mode & 0o077, 0, oct(meta_mode))
 
 
 class TestCheckEvidencePolicyPure(unittest.TestCase):
