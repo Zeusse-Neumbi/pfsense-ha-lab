@@ -23,7 +23,10 @@
 # directory outside results/raw but on the same filesystem, and published
 # by an atomic rename (or, when the run directory already holds in-place
 # artifacts, by exclusive file creation with metadata.json last). The live
-# run is validated before publication is committed; on failure staging,
+# run is validated before publication is committed in require-present
+# mode: every artifact, captures included, must still be present on disk
+# with the staged hash/bytes (the checkout validator's absent-capture
+# allowance does not apply at publication). On failure staging,
 # metadata.json and copies made by this invocation are removed
 # (pre-existing artifacts are preserved), so a failed collection leaves no
 # partial run and stays eligible for retry.
@@ -314,7 +317,10 @@ try:
     with staged_meta.open("x", encoding="utf-8") as handle:
         handle.write(json.dumps(meta, indent=2) + "\n")
     # Re-validate the staged copies (hashes/sizes against the planned meta).
-    errors = module.validate_metadata(meta, run_dir_name=run, run_dir=staging)
+    # Require-present: the staged copies just made must all be on disk.
+    errors = module.validate_metadata(
+        meta, run_dir_name=run, run_dir=staging, require_present_artifacts=True
+    )
     if errors:
         print("collect_evidence: staged metadata would not validate:", file=sys.stderr)
         for error in errors:
@@ -338,13 +344,17 @@ try:
         with out.open("x", encoding="utf-8") as handle:
             wrote_metadata = True
             handle.write(json.dumps(meta, indent=2) + "\n")
-        # Validate the live run (in-place files may have changed since
-        # their staged hashes were computed) inside the rollback scope,
-        # before committing publication. On failure the finally block
-        # removes metadata.json and the copies made by this invocation
-        # only, preserving pre-existing artifacts and leaving the run
-        # eligible for retry.
-        errors = module.validate_metadata(meta, run_dir_name=run, run_dir=run_dir)
+        # Validate the live run (in-place files may have changed or
+        # vanished since their staged hashes were computed) inside the
+        # rollback scope, before committing publication. Require-present
+        # mode: every artifact, captures included, must be on disk with
+        # a matching hash — never publish a hash whose bytes are gone.
+        # On failure the finally block removes metadata.json and the
+        # copies made by this invocation only, preserving pre-existing
+        # artifacts and leaving the run eligible for retry.
+        errors = module.validate_metadata(
+            meta, run_dir_name=run, run_dir=run_dir, require_present_artifacts=True
+        )
         if errors:
             print("collect_evidence: live run would not validate:", file=sys.stderr)
             for error in errors:
@@ -362,10 +372,13 @@ try:
         renamed = True
         out = run_dir / "metadata.json"
         # Validate the live (renamed) run inside the rollback scope before
-        # committing publication; on failure the finally block removes the
-        # directory this invocation renamed into place, leaving the run-id
-        # eligible for retry.
-        errors = module.validate_metadata(meta, run_dir_name=run, run_dir=run_dir)
+        # committing publication, in require-present mode (all artifacts
+        # on disk with matching hashes); on failure the finally block
+        # removes the directory this invocation renamed into place,
+        # leaving the run-id eligible for retry.
+        errors = module.validate_metadata(
+            meta, run_dir_name=run, run_dir=run_dir, require_present_artifacts=True
+        )
         if errors:
             print("collect_evidence: live run would not validate:", file=sys.stderr)
             for error in errors:
@@ -399,4 +412,8 @@ finally:
 print(f"metadata written: {out}")
 PY
 
+# Checkout-wide sanity check in the validator's default (CI) mode: runs
+# committed earlier may reference gitignored captures that exist only on
+# the original host. This run's own publication check above already ran
+# in require-present mode before anything was committed.
 python3 "$ROOT/tools/check_evidence.py" "$ROOT"

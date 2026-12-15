@@ -47,10 +47,14 @@ reviews:
     base_branches:
       - "^main$"
     auto_incremental_review: true
-    # Conserves the rolling review allowance on push-heavy branches.
-    # A pause is NOT an approval: no new approval is submitted for
-    # unreviewed pushes; resume with `@coderabbitai resume`.
-    auto_pause_after_reviewed_commits: 2
+    # Never auto-pause: 0 disables the auto-pause (schema: "Set to 0
+    # to disable"), so the required CodeRabbit check reviews every
+    # push instead of skipping later pushes on push-heavy branches.
+    # The plan is consumption-based and PR reviews are exempt from
+    # the included-review limit, so conserving the rolling allowance
+    # no longer justifies pausing. (A manual `@coderabbitai pause`
+    # is still possible; a pause is NOT an approval.)
+    auto_pause_after_reviewed_commits: 0
 
   # Exclusions only: any include pattern would turn this list into an
   # allowlist and stop review of everything else (code, docs, config).

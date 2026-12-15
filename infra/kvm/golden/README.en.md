@@ -48,7 +48,7 @@ and never writes a `config.xml` into the git repository.
 | `PFSENSE_USER` | GUI/SSH user (default: `admin`) |
 | `PFSENSE_PASSWORD` | GUI/SSH password. Required for `export-configs`; `verify` runs its SSH checks only when it is set (otherwise they `[SKIP]` and `verify` exits 2 unless `--allow-skip-ssh` is passed). Never pass it as a CLI argument (shell history / process list), never commit it. Until it is changed it is the installer default. |
 | `PFSENSE_HA_ALLOW_BACKUP_IN_REPO=1` | Exceptional override that lets `export-configs` write inside a git working tree. Off by default; see "Backup location" below. |
-| `REQUESTS_CA_BUNDLE` / `CURL_CA_BUNDLE` | CA bundle used to verify GUI TLS when `--ca-file` is omitted (`REQUESTS_CA_BUNDLE` first; must be an existing readable file, validated before any privileged request — an invalid value is rejected, never silently ignored). An explicit `--ca-file` wins over both. With neither, TLS is unverified (loud warning). |
+| `REQUESTS_CA_BUNDLE` / `CURL_CA_BUNDLE` | CA bundle used to verify GUI TLS when `--ca-file` is omitted (`REQUESTS_CA_BUNDLE` first; must be an existing readable file or an existing readable CA directory — Requests accepts a directory as `verify`/capath, and the stdlib GUI checks load it as `capath` — validated before any privileged request; an invalid value is rejected, never silently ignored). An explicit `--ca-file` (also a file or a directory) wins over both. With neither, TLS is unverified (loud warning). |
 
 ```bash
 export PFSENSE_PASSWORD='…'   # from your secret store, not from git

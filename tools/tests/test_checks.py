@@ -8,6 +8,7 @@ import importlib.util
 import io
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -236,6 +237,57 @@ class TestCheckEvidence(unittest.TestCase):
             errors, _ = check_evidence.check_root(root)
             self.assertEqual(errors, [])
 
+    def test_require_present_rejects_absent_capture(self):
+        # CI/checkout mode allows an absent gitignored capture, but the
+        # collector's require-present publication mode must not: there
+        # the operator supplied the bytes, so a vanished capture fails.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            capture_bytes = b"pcap-bytes\n"
+            capture = valid_metadata(
+                artifacts=[
+                    {
+                        "path": "capture.pcap",
+                        "sha256": hashlib.sha256(capture_bytes).hexdigest(),
+                        "bytes": len(capture_bytes),
+                    }
+                ]
+            )
+            run_dir = write_run(root, VALID_RUN_ID, capture)
+            # Default (CI) mode: absent capture passes format-only.
+            errors, _ = check_evidence.check_root(root)
+            self.assertEqual(errors, [])
+            # Require-present mode: the same absent capture fails.
+            errors, _ = check_evidence.check_root(
+                root, require_present_artifacts=True
+            )
+            self.assertTrue(any("file missing" in e for e in errors), errors)
+            errors = check_evidence.validate_metadata(
+                capture,
+                run_dir_name=VALID_RUN_ID,
+                run_dir=run_dir,
+                require_present_artifacts=True,
+            )
+            self.assertTrue(any("file missing" in e for e in errors), errors)
+            # Present with matching hash/bytes passes require-present.
+            (run_dir / "capture.pcap").write_bytes(capture_bytes)
+            errors, _ = check_evidence.check_root(
+                root, require_present_artifacts=True
+            )
+            self.assertEqual(errors, [])
+            # CLI flag mirrors the API; default CLI keeps CI behaviour.
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(check_evidence.main([str(root)]), 0)
+            (run_dir / "capture.pcap").unlink()
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(
+                    check_evidence.main(
+                        ["--require-present-artifacts", str(root)]
+                    ),
+                    1,
+                )
+                self.assertEqual(check_evidence.main([str(root)]), 0)
+
     def test_unreadable_artifact_fails(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -304,6 +356,128 @@ class TestCheckEvidence(unittest.TestCase):
             errors, count = check_evidence.check_root(root)
             self.assertEqual(count, 2)
             self.assertTrue(any("does not match" in e for e in errors), errors)
+
+
+class TestCollectEvidencePublication(unittest.TestCase):
+    """Collector integration: a capture vanishing before the live
+    publication check must fail require-present validation and roll
+    back, instead of publishing metadata hashing absent bytes."""
+
+    # Delegates to the real validator; when the env var below names a
+    # file, it deletes that file right after the staged-copy
+    # validation returns — i.e. an in-place capture disappearing
+    # between staged validation and live validation, deterministically.
+    WRAPPER = '''
+import importlib.util
+import os
+import sys
+from pathlib import Path
+
+_spec = importlib.util.spec_from_file_location("check_evidence_real", __REAL__)
+_real = importlib.util.module_from_spec(_spec)
+assert _spec.loader is not None
+_spec.loader.exec_module(_real)
+
+
+def validate_metadata(data, run_dir_name=None, run_dir=None, **kwargs):
+    errors = _real.validate_metadata(
+        data, run_dir_name=run_dir_name, run_dir=run_dir, **kwargs
+    )
+    target = os.environ.get("COLLECTOR_TEST_DELETE_ON_STAGED_VALIDATION")
+    if target and run_dir is not None and ".tmp-" in Path(run_dir).name:
+        Path(target).unlink(missing_ok=True)
+    return errors
+
+
+def main(argv=None):
+    return _real.main(argv)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+'''
+
+    def run_collector(self, tmp: Path, *, delete_capture: bool):
+        repo = TOOLS_DIR.parent
+        (tmp / "harness").mkdir(parents=True)
+        shutil.copyfile(
+            repo / "harness" / "collect_evidence.sh",
+            tmp / "harness" / "collect_evidence.sh",
+        )
+        (tmp / "tools").mkdir(parents=True)
+        real_validator = repo / "tools" / "check_evidence.py"
+        (tmp / "tools" / "check_evidence.py").write_text(
+            self.WRAPPER.replace("__REAL__", repr(str(real_validator))),
+            encoding="utf-8",
+        )
+        run_dir = tmp / "results" / "raw" / VALID_RUN_ID
+        run_dir.mkdir(parents=True)
+        capture = run_dir / "capture.pcap"
+        capture.write_bytes(b"pcap-bytes\n")
+        external = tmp / "external"
+        external.mkdir()
+        ping_log = external / "ping.log"
+        ping_log.write_bytes(PING_LOG_BYTES)
+        env = {
+            **os.environ,
+            "HYPOTHESIS": "H1",
+            "OPERATOR": "tester",
+            "PFSENSE_VERSION": "2.7.2",
+            "CONFIG_SHA256_FW1": "a" * 64,
+            "CONFIG_SHA256_FW2": "b" * 64,
+            "SNAPSHOT": "ha-working",
+            "GIT_COMMIT": "0123abc",
+        }
+        env.pop("COLLECTOR_TEST_DELETE_ON_STAGED_VALIDATION", None)
+        if delete_capture:
+            env["COLLECTOR_TEST_DELETE_ON_STAGED_VALIDATION"] = str(capture)
+        result = subprocess.run(
+            [
+                "bash",
+                str(tmp / "harness" / "collect_evidence.sh"),
+                "E03",
+                VALID_RUN_ID,
+                str(capture),
+                str(ping_log),
+            ],
+            capture_output=True,
+            text=True,
+            env=env,
+            check=False,
+        )
+        return result, run_dir, capture
+
+    def test_missing_capture_at_publication_fails_and_rolls_back(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result, run_dir, capture = self.run_collector(
+                Path(tmp), delete_capture=True
+            )
+            output = result.stdout + result.stderr
+            self.assertNotEqual(result.returncode, 0, output)
+            self.assertIn("live run would not validate", output)
+            self.assertIn("file missing", output)
+            # Rolled back: no metadata, no copied external artifact,
+            # no staging directory — the run-id stays retryable. The
+            # capture itself is gone (deleted by the simulation).
+            self.assertFalse((run_dir / "metadata.json").exists(), output)
+            self.assertFalse((run_dir / "ping.log").exists(), output)
+            self.assertFalse(capture.exists(), output)
+            self.assertEqual(
+                list((Path(tmp) / "results").glob(f".{VALID_RUN_ID}.tmp-*")),
+                [],
+                output,
+            )
+
+    def test_present_capture_publishes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result, run_dir, capture = self.run_collector(
+                Path(tmp), delete_capture=False
+            )
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            self.assertTrue((run_dir / "metadata.json").exists(), output)
+            self.assertTrue((run_dir / "ping.log").exists(), output)
+            self.assertTrue(capture.exists(), output)
 
 
 class TestCheckEvidencePolicyPure(unittest.TestCase):

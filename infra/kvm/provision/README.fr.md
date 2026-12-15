@@ -133,10 +133,12 @@ ce premier contact — jamais silencieusement.
   avertissement explicite) pour le labo ; passer `--ca-file <bundle>`
   pour vérifier à la place. `pfrestore.py` transmet le bundle
   sélectionné comme `verify` par requête sur chaque requête
-  (connexion, envoi et relecture) : un `--ca-file` explicite l'emporte ;
-  lorsqu'il est omis, un bundle d'environnement
-  `REQUESTS_CA_BUNDLE`/`CURL_CA_BUNDLE` validé (fichier existant et
-  lisible, `REQUESTS_CA_BUNDLE` d'abord) est utilisé au lieu d'être
+  (connexion, envoi et relecture) : un `--ca-file` explicite l'emporte
+  et peut être un fichier bundle de CA lisible ou un répertoire de CA
+  lisible (Requests traite un `verify` répertoire comme un répertoire
+  de CA/capath) ; lorsqu'il est omis, un bundle d'environnement
+  `REQUESTS_CA_BUNDLE`/`CURL_CA_BUNDLE` validé (fichier ou répertoire
+  existant et lisible, `REQUESTS_CA_BUNDLE` d'abord) est utilisé au lieu d'être
   silencieusement ignoré — un bundle invalide est rejeté avant toute
   requête privilégiée — et ce n'est que lorsque ni le flag ni
   l'environnement ne fournit de bundle que l'ancien comportement non

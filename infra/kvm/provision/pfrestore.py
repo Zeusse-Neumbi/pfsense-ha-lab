@@ -289,9 +289,14 @@ def env_ca_bundle(environ=None) -> str | None:
 
     Mirrors Requests precedence (``REQUESTS_CA_BUNDLE`` before
     ``CURL_CA_BUNDLE``): the first non-empty variable wins. A set
-    variable must point at an existing readable file — anything
-    else raises ``ValueError`` so an explicitly configured trust
-    bundle is never silently ignored in favour of unverified TLS.
+    variable must point at an existing readable regular file *or*
+    an existing readable directory: Requests/urllib3 accept a
+    directory as ``verify`` (a CA directory / capath), and setups
+    prepared that way worked before this validation existed, so
+    they keep working. Anything else (nonexistent, unreadable, or
+    neither file nor directory) raises ``ValueError`` so an
+    explicitly configured trust bundle is never silently ignored
+    in favour of unverified TLS.
     """
     env = os.environ if environ is None else environ
     for name in CA_ENV_VARS:
@@ -299,11 +304,14 @@ def env_ca_bundle(environ=None) -> str | None:
         if not value:
             continue
         candidate = Path(value).expanduser()
-        if not candidate.is_file() or not os.access(candidate, os.R_OK):
+        if not os.access(candidate, os.R_OK) or not (
+            candidate.is_file() or candidate.is_dir()
+        ):
             raise ValueError(
                 f"{name} is set to {value!r} but is not an existing "
-                "readable file; fix it or unset it (refusing to "
-                "silently ignore an explicitly configured CA bundle)"
+                "readable file or directory; fix it or unset it "
+                "(refusing to silently ignore an explicitly "
+                "configured CA bundle)"
             )
         return str(candidate)
     return None
@@ -644,9 +652,10 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         default=None,
         help=(
-            "CA bundle to verify the GUI certificate against "
-            "(optional; wins over a REQUESTS_CA_BUNDLE/CURL_CA_BUNDLE "
-            "environment bundle, which is used when this is omitted)"
+            "CA bundle file or CA directory to verify the GUI "
+            "certificate against (optional; wins over a "
+            "REQUESTS_CA_BUNDLE/CURL_CA_BUNDLE environment bundle, "
+            "which is used when this is omitted)"
         ),
     )
     parser.add_argument(
@@ -673,8 +682,10 @@ def main(argv: list[str] | None = None) -> int:
         )
     if not args.config.is_file():
         parser.error(f"config file not found: {args.config}")
-    if args.ca_file is not None and not args.ca_file.is_file():
-        parser.error(f"CA file not found: {args.ca_file}")
+    if args.ca_file is not None and not (
+        args.ca_file.is_file() or args.ca_file.is_dir()
+    ):
+        parser.error(f"CA file or directory not found: {args.ca_file}")
     if args.response_html is not None and is_inside(
         args.response_html, REPO_ROOT
     ):

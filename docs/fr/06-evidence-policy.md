@@ -44,7 +44,13 @@ ensuite préparé dans un répertoire temporaire unique hors de
 renommage atomique (lorsque le répertoire de run contient déjà des
 artefacts sur place, les copies externes sont créées exclusivement et
 `metadata.json` est écrit en dernier). Le run réel est validé avant que la
-publication ne soit confirmée. En cas d'échec, le répertoire temporaire,
+publication ne soit confirmée, en mode présence requise
+(`--require-present-artifacts`) : chaque artefact, captures comprises,
+doit être présent sur le disque avec un hash et une taille en octets
+correspondants au moment de la publication — une capture déplacée ou
+disparue après la validation de sa copie préparée fait échouer la
+validation du run réel et le run est annulé, au lieu de publier un hash
+dont les octets ont disparu. En cas d'échec, le répertoire temporaire,
 `metadata.json` et tout fichier copié par cette invocation dans un
 répertoire de run préexistant sont supprimés (les artefacts préexistants
 sont préservés) : aucun run partiel ne subsiste et le même run-id peut
@@ -81,7 +87,13 @@ artefact présent sous le répertoire de run ou suivi par git ; un artefact
 illisibile est une erreur, et seules les captures `.pcap`/`.pcapng` absentes
 du disque et de git (ignorées par git) ne sont contrôlées qu'au niveau du
 format du hash — un artefact non-capture absent fait échouer la validation.
-Un magasin vide (seul `results/raw/.gitkeep`) est accepté.
+Cette tolérance pour les captures absentes vaut pour ce contrôle de
+checkout autonome/de CI (`make check`), qui valide des preuves commitées
+dont les captures restent légitimement sur l'hôte d'origine ; la
+validation du run réel à la publication, dans le collecteur, exige au
+contraire que chaque artefact soit présent sur le disque (mode présence
+requise, ci-dessus), car au moment de la collecte l'opérateur a fourni
+les octets. Un magasin vide (seul `results/raw/.gitkeep`) est accepté.
 
 ## Règle append-only
 

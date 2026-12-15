@@ -40,7 +40,12 @@ intact; the run is then staged in a unique temporary directory outside
 `results/raw` but on the same filesystem and published by an atomic
 rename (when the run directory already holds in-place artifacts,
 external copies are created exclusively and `metadata.json` is written
-last). The live run is validated before publication is committed. On
+last). The live run is validated before publication is committed in
+require-present mode (`--require-present-artifacts`): every artifact,
+captures included, must be present on disk with a matching hash and
+byte size at publication — a capture that moved or vanished after its
+staged copy was validated fails the live check and the run is rolled
+back, instead of publishing a hash whose bytes are gone. On
 failure the staging directory, `metadata.json`, and any file this
 invocation copied into a pre-existing run directory are removed
 (pre-existing artifacts are preserved), so no partial run is left behind
@@ -75,8 +80,13 @@ SHA-256 (and `bytes`, when declared) of every artifact file present under
 the run directory or tracked in git; an unreadable artifact file is an
 error, and only `.pcap`/`.pcapng` captures absent from disk and git
 (gitignored) are checked for hash format only — an absent non-capture
-artifact fails validation. An empty store (only `results/raw/.gitkeep`)
-passes.
+artifact fails validation. That absent-capture allowance is for this
+standalone/CI checkout check (`make check`), which validates committed
+evidence whose captures legitimately stay on the original host; the
+collector's own live/publication validation instead requires every
+artifact to be present on disk (require-present mode, above), because
+at collection time the operator supplied the bytes. An empty store
+(only `results/raw/.gitkeep`) passes.
 
 ## Append-only rule
 

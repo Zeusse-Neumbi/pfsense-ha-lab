@@ -48,10 +48,12 @@ Environment:
                                 Exceptionally allow export-configs to
                                 write inside a git working tree.
   REQUESTS_CA_BUNDLE / CURL_CA_BUNDLE
-                                CA bundle used to verify GUI TLS when
-                                --ca-file is omitted (validated before
-                                any privileged request; --ca-file wins
-                                when both are given).
+                                CA bundle file or CA directory used
+                                to verify GUI TLS when --ca-file is
+                                omitted (validated before any
+                                privileged request; --ca-file, also a
+                                file or directory, wins when both are
+                                given).
 
 Requirements: Python 3.10+ (stdlib only, except: ``requests`` for
 export-configs and ``paramiko`` for SSH verify, imported lazily so
@@ -127,9 +129,14 @@ def env_ca_bundle(environ=None) -> str | None:
 
     Mirrors Requests precedence (``REQUESTS_CA_BUNDLE`` before
     ``CURL_CA_BUNDLE``): the first non-empty variable wins. A set
-    variable must point at an existing readable file — anything
-    else raises ``GoldenError`` so an explicitly configured trust
-    bundle is never silently ignored in favour of unverified TLS.
+    variable must point at an existing readable regular file *or*
+    an existing readable directory: Requests/urllib3 accept a
+    directory as ``verify`` (a CA directory / capath), and setups
+    prepared that way worked before this validation existed, so
+    they keep working. Anything else (nonexistent, unreadable, or
+    neither file nor directory) raises ``GoldenError`` so an
+    explicitly configured trust bundle is never silently ignored
+    in favour of unverified TLS.
     """
     env = os.environ if environ is None else environ
     for name in CA_ENV_VARS:
@@ -137,11 +144,14 @@ def env_ca_bundle(environ=None) -> str | None:
         if not value:
             continue
         candidate = Path(value).expanduser()
-        if not candidate.is_file() or not os.access(candidate, os.R_OK):
+        if not os.access(candidate, os.R_OK) or not (
+            candidate.is_file() or candidate.is_dir()
+        ):
             raise GoldenError(
                 f"{name} is set to {value!r} but is not an existing "
-                "readable file; fix it or unset it (refusing to "
-                "silently ignore an explicitly configured CA bundle)"
+                "readable file or directory; fix it or unset it "
+                "(refusing to silently ignore an explicitly "
+                "configured CA bundle)"
             )
         return str(candidate)
     return None
@@ -161,12 +171,18 @@ def resolve_ca_verify(
 
 def ssl_context_for(ca_file: Path | str | None) -> ssl.SSLContext:
     """Verified context for --ca-file or a validated environment
-    bundle, else unverified (+ loud warning)."""
-    if ca_file:
-        return ssl.create_default_context(cafile=str(ca_file))
-    env_bundle = env_ca_bundle()
-    if env_bundle is not None:
-        return ssl.create_default_context(cafile=env_bundle)
+    bundle, else unverified (+ loud warning).
+
+    A selected bundle that is a directory is loaded as ``capath``
+    (the stdlib equivalent of the CA directory Requests/urllib3
+    accept as ``verify``); a regular file is loaded as ``cafile``.
+    """
+    selected = str(ca_file) if ca_file else env_ca_bundle()
+    if selected is not None:
+        candidate = Path(selected).expanduser()
+        if candidate.is_dir():
+            return ssl.create_default_context(capath=str(candidate))
+        return ssl.create_default_context(cafile=str(candidate))
     warn_unverified_tls()
     context = ssl.create_default_context()
     context.check_hostname = False
@@ -1161,9 +1177,10 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         default=None,
         help=(
-            "CA bundle to verify the (self-signed) GUI certificates "
-            "against (wins over REQUESTS_CA_BUNDLE/CURL_CA_BUNDLE; "
-            "without either TLS is unverified, loud warning)"
+            "CA bundle file or CA directory to verify the "
+            "(self-signed) GUI certificates against (wins over "
+            "REQUESTS_CA_BUNDLE/CURL_CA_BUNDLE; without either TLS "
+            "is unverified, loud warning)"
         ),
     )
 
@@ -1172,7 +1189,10 @@ def build_parser() -> argparse.ArgumentParser:
             "--ca-file",
             type=Path,
             default=argparse.SUPPRESS,
-            help="CA bundle to verify GUI TLS against (see top-level --ca-file)",
+            help=(
+                "CA bundle file or CA directory to verify GUI TLS "
+                "against (see top-level --ca-file)"
+            ),
         )
 
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -1264,7 +1284,9 @@ def main(argv: list[str] | None = None) -> int:
     if not hasattr(args, "ca_file"):
         args.ca_file = None
     try:
-        if args.ca_file is not None and not Path(args.ca_file).is_file():
+        if args.ca_file is not None and not (
+            Path(args.ca_file).is_file() or Path(args.ca_file).is_dir()
+        ):
             raise GoldenError(f"--ca-file not found: {args.ca_file}")
         return args.func(args)
     except GoldenError as exc:

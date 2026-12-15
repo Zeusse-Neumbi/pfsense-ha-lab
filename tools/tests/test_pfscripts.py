@@ -5,8 +5,10 @@ sessions (no network, no VM): explicit ``--ca-file`` wins over a
 validated ``REQUESTS_CA_BUNDLE``/``CURL_CA_BUNDLE`` environment bundle,
 which in turn is used instead of silently downgrading to unverified
 TLS; ambiguous-restore readbacks follow only same-origin HTTPS
-redirects; and the restore classifier must not call "could not be
-restored" a success.
+redirects; the restore classifier must not call "could not be
+restored" a success; and a correctly prepared CA *directory* from
+``REQUESTS_CA_BUNDLE``/``CURL_CA_BUNDLE`` (or ``--ca-file``) keeps
+working, as Requests accepts a directory as ``verify``.
 
 Run: python3 -m unittest discover -s tools/tests -v
 """
@@ -14,6 +16,7 @@ import contextlib
 import importlib.util
 import io
 import os
+import ssl
 import sys
 import tempfile
 import types
@@ -90,6 +93,12 @@ class FakeSession:
 def make_ca_file(directory, name="ca.pem"):
     path = Path(directory) / name
     path.write_text("test bundle\n", encoding="utf-8")
+    return path
+
+
+def make_ca_dir(directory, name="ca"):
+    path = Path(directory) / name
+    path.mkdir(parents=True, exist_ok=True)
     return path
 
 
@@ -203,6 +212,84 @@ class TestEnvCaResolution(unittest.TestCase):
                         "CURL_CA_BUNDLE": str(valid),
                     },
                 )
+
+    def test_pfrestore_env_directory_accepted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ca_dir = make_ca_dir(tmp)
+            flag = make_ca_file(tmp, "flag.pem")
+            # A directory env bundle is passed through as verify
+            # (Requests/urllib3 treats it as a CA directory/capath).
+            self.assertEqual(
+                pfrestore.env_ca_bundle({"REQUESTS_CA_BUNDLE": str(ca_dir)}),
+                str(ca_dir),
+            )
+            self.assertEqual(
+                pfrestore.resolve_ca_verify(
+                    None, {"CURL_CA_BUNDLE": str(ca_dir)}
+                ),
+                str(ca_dir),
+            )
+            # Explicit --ca-file (file or directory) still wins.
+            self.assertEqual(
+                pfrestore.resolve_ca_verify(
+                    flag, {"REQUESTS_CA_BUNDLE": str(ca_dir)}
+                ),
+                str(flag),
+            )
+            self.assertEqual(
+                pfrestore.resolve_ca_verify(
+                    ca_dir, {"REQUESTS_CA_BUNDLE": str(flag)}
+                ),
+                str(ca_dir),
+            )
+            # Nonexistent paths remain rejected.
+            with self.assertRaises(ValueError):
+                pfrestore.resolve_ca_verify(
+                    None, {"REQUESTS_CA_BUNDLE": str(Path(tmp) / "nope")}
+                )
+
+    def test_golden_env_directory_accepted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ca_dir = make_ca_dir(tmp)
+            flag = make_ca_file(tmp, "flag.pem")
+            self.assertEqual(
+                golden.env_ca_bundle({"REQUESTS_CA_BUNDLE": str(ca_dir)}),
+                str(ca_dir),
+            )
+            self.assertEqual(
+                golden.resolve_ca_verify(
+                    None, {"CURL_CA_BUNDLE": str(ca_dir)}
+                ),
+                str(ca_dir),
+            )
+            self.assertEqual(
+                golden.resolve_ca_verify(
+                    flag, {"REQUESTS_CA_BUNDLE": str(ca_dir)}
+                ),
+                str(flag),
+            )
+            self.assertEqual(
+                golden.resolve_ca_verify(
+                    ca_dir, {"REQUESTS_CA_BUNDLE": str(flag)}
+                ),
+                str(ca_dir),
+            )
+            with self.assertRaises(golden.GoldenError):
+                golden.env_ca_bundle(
+                    {"REQUESTS_CA_BUNDLE": str(Path(tmp) / "nope")}
+                )
+            # The stdlib GUI-check context loads a directory as
+            # capath (not cafile) and stays verified, whether the
+            # directory comes from --ca-file or the environment.
+            context = golden.ssl_context_for(ca_dir)
+            self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
+            self.assertTrue(context.check_hostname)
+            with mock.patch.dict(
+                os.environ, {"REQUESTS_CA_BUNDLE": str(ca_dir)}, clear=True
+            ):
+                env_context = golden.ssl_context_for(None)
+            self.assertEqual(env_context.verify_mode, ssl.CERT_REQUIRED)
+            self.assertTrue(env_context.check_hostname)
 
     def test_golden_flag_wins_and_env_fallback(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -408,6 +495,22 @@ class TestGoldenFetchConfigTls(unittest.TestCase):
             )
             self.assert_all_verify(session, str(flag))
 
+    def test_env_directory_used_on_every_request(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ca_dir = make_ca_dir(tmp)
+            flag = make_ca_file(tmp, "flag.pem")
+            session = self.scripted_session()
+            self.fetch(session, {"REQUESTS_CA_BUNDLE": str(ca_dir)})
+            self.assert_all_verify(session, str(ca_dir))
+            # An explicit --ca-file directory wins over an env file.
+            session = self.scripted_session()
+            self.fetch(
+                session,
+                {"REQUESTS_CA_BUNDLE": str(flag)},
+                ca_file=ca_dir,
+            )
+            self.assert_all_verify(session, str(ca_dir))
+
     def test_neither_flag_nor_env_is_unverified(self):
         session = self.scripted_session()
         self.fetch(session, {})
@@ -456,6 +559,38 @@ class TestPfrestoreMainEnvCa(unittest.TestCase):
             for _method, _url, kwargs, _data in readback_calls:
                 self.assertIs(kwargs["allow_redirects"], False)
 
+    def test_ca_directory_flag_and_env_directory_verify_every_request(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ca_dir = make_ca_dir(tmp)
+            config = Path(tmp) / "fw1-base.xml"
+            config.write_bytes(XML_BYTES)
+            session = FakeSession(
+                gets=[csrf_page("t1"), csrf_page("t2"), csrf_page("t3")],
+                posts=[
+                    FakeResponse("welcome"),
+                    FakeResponse("Done"),  # ambiguous restore response
+                    FakeResponse(content=XML_BYTES),
+                ],
+            )
+            module = fake_requests_module(session)
+            with mock.patch.dict(sys.modules, {"requests": module}):
+                with mock.patch.dict(
+                    os.environ,
+                    {
+                        "PFSENSE_PASSWORD": "secret",
+                        "REQUESTS_CA_BUNDLE": str(ca_dir),
+                    },
+                    clear=True,
+                ):
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        result = pfrestore.main(
+                            [BASE, str(config), "--ca-file", str(ca_dir)]
+                        )
+            self.assertEqual(result, 0)
+            self.assertEqual(session.verify, str(ca_dir))
+            for _method, _url, kwargs, _data in session.calls:
+                self.assertEqual(kwargs["verify"], str(ca_dir))
+
 
 class TestDocsRegression(unittest.TestCase):
     def read(self, relpath):
@@ -498,6 +633,26 @@ class TestDocsRegression(unittest.TestCase):
             text = self.read(relpath)
             self.assertIn("REQUESTS_CA_BUNDLE", text, relpath)
             self.assertIn("CURL_CA_BUNDLE", text, relpath)
+            # CA directories from the environment keep working.
+            if relpath.endswith(".en.md"):
+                self.assertIn("directory", text, relpath)
+            else:
+                self.assertIn("répertoire", text, relpath)
+
+    def test_coderabbit_docs_pin_auto_pause_disabled(self):
+        for relpath in (
+            "docs/en/07-coderabbit.md",
+            "docs/fr/07-coderabbit.md",
+        ):
+            text = self.read(relpath)
+            self.assertIn(
+                "reviews.auto_review.auto_pause_after_reviewed_commits` | `0`",
+                text,
+                relpath,
+            )
+            self.assertIn(
+                "auto_pause_after_reviewed_commits: 0", text, relpath
+            )
 
 
 if __name__ == "__main__":

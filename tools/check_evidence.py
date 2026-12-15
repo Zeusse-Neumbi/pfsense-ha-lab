@@ -26,11 +26,15 @@ Rules enforced here:
     declared values; an unreadable artifact file is an error, and only
     absent .pcap/.pcapng captures (gitignored, absent from disk/git) are
     allowed with only their hash format checked — an absent non-capture
-    artifact fails;
+    artifact fails. The collector's publication validation opts into
+    require-present mode instead: every artifact, captures included,
+    must be present on disk with a matching hash/bytes, so a capture
+    that vanished after staging cannot be published hash-only;
   - additional properties are allowed (forward compatibility).
 
 An empty store (only results/raw/.gitkeep) passes. Exit 1 on any failure.
 """
+import argparse
 import hashlib
 import json
 import re
@@ -205,8 +209,19 @@ def _git_blob_bytes(run_dir: Path, rel_path: str) -> bytes | None:
 
 
 def _verify_artifact_files(
-    artifacts: list, run_dir: Path, err) -> None:
-    """Verify sha256/bytes for artifacts present on disk (or tracked)."""
+    artifacts: list,
+    run_dir: Path,
+    err,
+    require_present_artifacts: bool = False,
+) -> None:
+    """Verify sha256/bytes for artifacts present on disk (or tracked).
+
+    In require-present mode (the evidence collector's publication
+    check) an artifact absent from disk is always an error — the
+    absent-capture allowance and the git-blob fallback do not apply,
+    because the collector has just staged or holds the bytes it is
+    about to publish.
+    """
     for index, artifact in enumerate(artifacts):
         if not isinstance(artifact, dict):
             continue
@@ -224,6 +239,13 @@ def _verify_artifact_files(
             except OSError as exc:
                 err(f"artifacts[{index}] cannot be read ({rel!r}): {exc}")
                 continue
+        elif require_present_artifacts:
+            err(
+                f"artifacts[{index}] file missing ({rel!r}); "
+                "all artifacts must be present on disk in "
+                "require-present mode"
+            )
+            continue
         else:
             data = _git_blob_bytes(run_dir, rel)
             if data is None:
@@ -253,11 +275,14 @@ def validate_metadata(
     data: object,
     run_dir_name: str | None = None,
     run_dir: Path | None = None,
+    require_present_artifacts: bool = False,
 ) -> list[str]:
     """Validate one parsed metadata object. Returns a list of errors.
 
     When run_dir is given, artifact files present under it are also
-    hash-verified against their declared sha256/bytes.
+    hash-verified against their declared sha256/bytes. With
+    require_present_artifacts, every artifact must additionally be
+    present on disk (no absent-capture allowance, no git fallback).
     """
     label = run_dir_name or (data.get("run_id") if isinstance(data, dict) else None) or "<metadata>"
     errors: list[str] = []
@@ -379,12 +404,21 @@ def validate_metadata(
                 ):
                     err(f"{where}.bytes must be a non-negative integer")
             if run_dir is not None:
-                _verify_artifact_files(artifacts, run_dir, err)
+                _verify_artifact_files(
+                    artifacts,
+                    run_dir,
+                    err,
+                    require_present_artifacts=require_present_artifacts,
+                )
 
     return errors
 
 
-def validate_metadata_file(path: Path, run_dir_name: str | None = None) -> list[str]:
+def validate_metadata_file(
+    path: Path,
+    run_dir_name: str | None = None,
+    require_present_artifacts: bool = False,
+) -> list[str]:
     """Validate one metadata.json file on disk (including artifact hashes)."""
     name = run_dir_name or path.parent.name
     try:
@@ -395,7 +429,12 @@ def validate_metadata_file(path: Path, run_dir_name: str | None = None) -> list[
         data = json.loads(text)
     except json.JSONDecodeError as exc:
         return [f"{name}: metadata.json is not valid JSON: {exc}"]
-    return validate_metadata(data, run_dir_name=name, run_dir=path.parent)
+    return validate_metadata(
+        data,
+        run_dir_name=name,
+        run_dir=path.parent,
+        require_present_artifacts=require_present_artifacts,
+    )
 
 
 def run_dirs(raw_dir: Path) -> list[Path]:
@@ -404,7 +443,9 @@ def run_dirs(raw_dir: Path) -> list[Path]:
     return sorted(p for p in raw_dir.iterdir() if p.is_dir())
 
 
-def check_root(root: Path) -> tuple[list[str], int]:
+def check_root(
+    root: Path, require_present_artifacts: bool = False
+) -> tuple[list[str], int]:
     """Validate every run under <root>/results/raw. Returns (errors, run count)."""
     raw_dir = root / RAW_DIRNAME
     errors: list[str] = []
@@ -424,14 +465,41 @@ def check_root(root: Path) -> tuple[list[str], int]:
         if not metadata.is_file():
             errors.append(f"{name}: missing metadata.json")
             continue
-        errors.extend(validate_metadata_file(metadata, run_dir_name=name))
+        errors.extend(
+            validate_metadata_file(
+                metadata,
+                run_dir_name=name,
+                require_present_artifacts=require_present_artifacts,
+            )
+        )
     return errors, len(dirs)
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = list(sys.argv[1:] if argv is None else argv)
-    root = Path(args[0]).resolve() if args else ROOT
-    errors, count = check_root(root)
+    parser = argparse.ArgumentParser(
+        prog="check-evidence",
+        description=(
+            "Validate results/raw runs against metadata.schema.json. "
+            "By default (CI/checkout mode) gitignored .pcap/.pcapng "
+            "captures absent from disk and git are checked for hash "
+            "format only."
+        ),
+    )
+    parser.add_argument(
+        "--require-present-artifacts",
+        action="store_true",
+        help=(
+            "require every artifact, captures included, to be present "
+            "on disk with a matching hash/bytes (the evidence "
+            "collector's publication mode)"
+        ),
+    )
+    parser.add_argument("root", nargs="?", type=Path, default=ROOT)
+    args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
+    root = args.root.resolve()
+    errors, count = check_root(
+        root, require_present_artifacts=args.require_present_artifacts
+    )
     if errors:
         print("check-evidence: FAILED")
         for error in errors:

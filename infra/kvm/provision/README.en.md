@@ -125,10 +125,13 @@ yet in `~/.ssh/known_hosts` fails loudly. Seed the key with
   disable verification by default (with a loud warning) for the lab;
   pass `--ca-file <bundle>` to verify instead. `pfrestore.py` passes
   its selected bundle as per-request `verify` on every request
-  (login, upload, and readback): an explicit `--ca-file` wins; when
-  it is omitted, a validated `REQUESTS_CA_BUNDLE`/`CURL_CA_BUNDLE`
-  environment bundle (existing readable file, `REQUESTS_CA_BUNDLE`
-  first) is used instead of being silently ignored — an invalid
+  (login, upload, and readback): an explicit `--ca-file` wins and
+  may be a readable CA bundle file or a readable CA directory
+  (Requests treats a directory `verify` as a CA directory/capath);
+  when it is omitted, a validated
+  `REQUESTS_CA_BUNDLE`/`CURL_CA_BUNDLE` environment bundle (existing
+  readable file or directory, `REQUESTS_CA_BUNDLE` first) is used
+  instead of being silently ignored — an invalid
   one is rejected before any privileged request — and only when
   neither the flag nor the environment provides a bundle does the
   historical unverified behaviour (loud warning) apply.
