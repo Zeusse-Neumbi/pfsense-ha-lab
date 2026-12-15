@@ -14,7 +14,10 @@ l'activer, et la porte de fusion qu'il impose désormais.
 **Politique : ne jamais fusionner sans l'approbation CodeRabbit.** Une PR
 ne peut fusionner que lorsque son commit de tête porte une revue
 CodeRabbit terminée **et** une véritable revue GitHub `APPROVED` de
-`coderabbitai[bot]` (voir « Règle de fusion » ci-dessous). Un contrôle
+`coderabbitai[bot]` (voir « Règle de fusion » ci-dessous). Cette porte
+ne s'applique que lorsque les étapes d'activation ci-dessous ont fixé
+une source de configuration fiable et vérifié une approbation fraîche
+du robot ; jusque-là, elle n'est pas encore active. Un contrôle
 `CodeRabbit` vert seul ne vaut pas approbation : le succès du contrôle
 signifie seulement qu'une tentative de revue s'est terminée, et ses
 constats restent consultatifs tant que la porte d'approbation ci-dessous
@@ -28,11 +31,12 @@ ne les transforme pas en blocage.
   les Automatic Approvals sont activées — soumet son verdict comme une
   véritable revue GitHub. Du côté du dépôt, la seule entrée est le fichier
   `.coderabbit.yaml`, versionné, que CodeRabbit lit lors de la revue ; une
-  PR issue d'une branche du même dépôt ouverte par un membre utilise le
-  fichier de sa propre branche, de sorte que ce fichier est testé par la PR
-  qui le modifie. Les remplacements globaux du tableau de bord et la source
-  de configuration configurée ne doivent pas l'affaiblir (voir « Étapes
-  d'activation »).
+  PR issue d'une branche du même dépôt ouverte par un membre peut être
+  relue par rapport au fichier de sa propre branche, mais l'activation
+  fiable (voir « Étapes d'activation ») fixe la source de configuration
+  à la branche `main`/par défaut fiable et/ou aux remplacements globaux
+  du tableau de bord, de sorte qu'une branche de PR ne peut pas
+  affaiblir la politique contre laquelle elle est jugée.
 - Il n'y a délibérément **aucun** job `coderabbit` dans
   `.github/workflows/ci.yml`. Dupliquer l'application par un workflow CLI
   exigerait un secret de clé API que ce dépôt ne possède pas,
@@ -93,11 +97,13 @@ conditions sont réunies :
    ignoré, limité par le quota, en pause ou annulé ;
 3. `coderabbitai[bot]` a soumis une revue `APPROVED` sur ce commit de
    tête — vérifier via l'endpoint REST des revues
-   (`gh api repos/Zeusse-Neumbi/pfsense-ha-lab/pulls/<N>/reviews`) qu'une
+   (`gh api --paginate repos/Zeusse-Neumbi/pfsense-ha-lab/pulls/<N>/reviews`) qu'une
    revue a `user.login` exactement `coderabbitai[bot]`, `state` exactement
    `APPROVED` et `commit_id` exactement le SHA de tête courant avant de
    fusionner ; une approbation d'une autre identité ne compte pas (tout
-   nouveau push la révoque et consomme du quota de revue). Ne comparez pas
+   nouveau push la révoque et consomme du quota de revue). `--paginate`
+   récupère toutes les pages, de sorte que l'approbation du commit de
+   tête n'est pas omise sur une PR de plus de 30 revues. Ne comparez pas
    la sortie de `gh pr view --json reviews` : cette requête GraphQL expose
    `author.login` (`coderabbitai`, sans `[bot]`), qui n'est jamais égal au
    `user.login` REST ;
@@ -188,9 +194,15 @@ conventions « Conventional Commits » et liaison d'issue.
 ## Étapes d'activation (mainteneur / orchestrateur)
 
 Fusionner `.coderabbit.yaml` est nécessaire mais insuffisant — le côté
-application et la protection de branche sont hors du dépôt :
+application et la protection de branche sont hors du dépôt. La règle de
+fusion par approbation n'est **pas encore active** : ne l'imposez pas,
+et ne fusionnez pas en vous y fiant, avant d'avoir activé une politique
+fiable et vérifié une approbation fraîche du robot (étapes 1–2). La
+fusion qui place ce fichier sur `main` pour la première fois est
+l'étape d'amorçage qui le rend possible.
 
-1. Dans le tableau de bord CodeRabbit
+1. **Activer d'abord une politique fiable (contrôlée par le
+   mainteneur).** Dans le tableau de bord CodeRabbit
    ([app.coderabbit.ai](https://app.coderabbit.ai)), vérifier que
    l'organisation existe, que ce dépôt est activé, que l'auteur de la PR
    détient un siège, et que le plan inclut les Automatic Approvals
@@ -200,33 +212,62 @@ application et la protection de branche sont hors du dépôt :
    accorde les permissions nécessaires pour publier des check runs ou des
    statuts de commit, commenter les PR et soumettre des revues (Checks ou
    Commit statuses en lecture/écriture, plus Pull requests en
-   lecture/écriture). Vérifier que les remplacements globaux du tableau de
-   bord et la source de configuration n'affaiblissent pas le fichier du
-   dépôt : une branche de PR ne doit pas pouvoir désactiver les
-   approbations, activer `approve_on_skipped_review`, ni réactiver
-   l'auto-approbation de l'auteur.
-2. Dans la protection de branche GitHub de `main`, exiger les contrôles
-   `hygiene`, `python`, `pr-policy` et `CodeRabbit` avec des branches
-   strictement à jour, exiger 1 revue d'approbation avec révocation des
-   approbations périmées à chaque nouveau push, exiger la résolution des
-   conversations, et appliquer les règles aux administrateurs aussi (pas
-   de contournement administrateur). La protection de branche ne peut pas
-   imposer l'identité de l'approbateur (l'approbation de quiconque la
-   satisfait) : la procédure de fusion doit donc vérifier en plus — via
-   l'endpoint REST des revues
-   (`gh api repos/Zeusse-Neumbi/pfsense-ha-lab/pulls/<N>/reviews`), en
-   comparant `user.login` (`coderabbitai[bot]`), `state` (`APPROVED`) et
-   `commit_id` (le SHA de tête courant) — qu'une telle approbation existe
-   sur le SHA de tête courant juste avant la fusion (`gh pr view --json
-   reviews` rapporte le `author.login` GraphQL, `coderabbitai`, non
-   comparable) ; utiliser aussi, si disponible, un règlement (ruleset) ou
-   une règle de code-owner imposant l'identité de l'approbateur. Ce dépôt
-   ayant un seul auteur, l'approbateur effectif est `coderabbitai[bot]`.
-3. Fusionner cette configuration par une PR normale, puis ouvrir (ou
-   pousser sur) une PR et suivre le contrôle `CodeRabbit`. Commenter
-   `@coderabbitai configuration` sur la PR pour afficher la configuration
-   résolue réellement utilisée, et `@coderabbitai full review` pour
-   forcer une revue fraîche.
+   lecture/écriture). Avant de vous fier à une configuration de branche
+   de PR, fixer la source de configuration à la branche `main`/par défaut
+   fiable et/ou activer les remplacements globaux du tableau de bord
+   reflétant ce fichier (`reviews.auto_approvals.enabled: true`,
+   `reviews.fail_commit_status: true`,
+   `reviews.auto_approvals.approve_on_skipped_review: false`,
+   `reviews.auto_approvals.allow_author_approval: false`). Les
+   remplacements globaux sont essentiels tant que `main` porte encore
+   l'ancien fichier qui désactive les approbations : une source `main`
+   seule lirait alors une politique qui ne peut jamais approuver, et la
+   PR de configuration ne pourrait pas obtenir le verdict qu'exige la
+   nouvelle règle. Ne vous fiez pas à une source de branche du même
+   dépôt seule : elle laisse une PR tester son propre fichier, mais
+   laisse aussi les PR suivantes affaiblir la politique contre laquelle
+   elles sont jugées.
+2. **Vérifier une approbation fraîche avant d'imposer la règle de
+   fusion.** Ouvrir ou pousser une PR de test (la PR de configuration
+   elle-même peut servir, jugée selon la politique du tableau de bord de
+   l'étape 1), commenter `@coderabbitai configuration` pour afficher la
+   configuration résolue, `@coderabbitai full review` pour forcer une
+   revue fraîche, puis vérifier via l'endpoint REST paginé des revues
+   (`gh api --paginate repos/Zeusse-Neumbi/pfsense-ha-lab/pulls/<N>/reviews`)
+   que `coderabbitai[bot]` a soumis `APPROVED` sur le SHA de tête courant
+   exact. Tant que ce n'est pas vérifié, la porte d'approbation n'est pas
+   active : ne fusionnez pas en vous y fiant et n'activez pas l'exigence
+   d'approbation dans la protection de branche ; corrigez plutôt le
+   plan, les sièges, les permissions ou la source — ne contournez jamais
+   et n'affaiblissez jamais les réglages pour obtenir une approbation.
+3. **Fusionner cette configuration en amorçage, puis imposer la règle.**
+   Fusionner cette PR de configuration — l'étape d'amorçage qui place le
+   fichier de politique sur `main` ; la politique du tableau de bord de
+   l'étape 1 est ce qui lui permet d'obtenir le `APPROVED` vérifié à
+   l'étape 2. Après la fusion, confirmer que la source de configuration
+   est la branche `main`/par défaut fiable (en gardant les remplacements
+   globaux de l'étape 1 comme garde-fou), et revérifier comme à l'étape 2
+   sur une PR de test fraîche que `coderabbitai[bot]` approuve (`APPROVED`)
+   la tête courante sous la configuration sourcée depuis `main`. Ce n'est
+   qu'ensuite que, dans la protection de branche GitHub de `main`, exiger
+   les contrôles `hygiene`, `python`, `pr-policy` et `CodeRabbit` avec des
+   branches strictement à jour, exiger 1 revue d'approbation avec
+   révocation des approbations périmées à chaque nouveau push, exiger la
+   résolution des conversations, et appliquer les règles aux
+   administrateurs aussi (pas de contournement administrateur). La
+   protection de branche ne peut pas imposer l'identité de l'approbateur
+   (l'approbation de quiconque la satisfait) : la procédure de fusion doit
+   donc vérifier en plus — via l'endpoint REST paginé des revues
+   ci-dessus, en comparant `user.login` (`coderabbitai[bot]`), `state`
+   (`APPROVED`) et `commit_id` (le SHA de tête courant) — qu'une telle
+   approbation existe sur le SHA de tête courant juste avant la fusion
+   (`gh pr view --json reviews` rapporte le `author.login` GraphQL,
+   `coderabbitai`, non comparable) ; utiliser aussi, si disponible, un
+   règlement (ruleset) ou une règle de code-owner imposant l'identité de
+   l'approbateur. Ce dépôt ayant un seul auteur, l'approbateur effectif
+   est `coderabbitai[bot]`. À partir de là, la règle est préservée : une
+   modification de `.coderabbit.yaml` sur une branche de PR seule ne peut
+   pas affaiblir la politique fiable contre laquelle elle est jugée.
 4. Dépenser le quota délibérément : regrouper les commits en un seul
    push, garder les PR en cours en brouillon, et utiliser
    `@coderabbitai pause` / `resume` sur les longues branches (voir les
@@ -257,7 +298,7 @@ mkdir -p /tmp/opencode && curl -fsSL https://coderabbit.ai/integrations/schema.v
 python3 -c 'import json,yaml,jsonschema; jsonschema.validate(yaml.safe_load(open(".coderabbit.yaml")), json.load(open("/tmp/opencode/schema.v2.json")))'
 gh pr checks <N>                                                       # états des contrôles sur le commit de tête
 gh pr view <N> --json headRefOid --jq .headRefOid                      # SHA de tête courant
-gh api repos/Zeusse-Neumbi/pfsense-ha-lab/pulls/<N>/reviews --jq '.[] | select(.user.login == "coderabbitai[bot]" and .state == "APPROVED") | .commit_id'  # commit_id APPROVED du robot : doit inclure le SHA de tête (user.login REST ; pas author.login de gh pr view)
+gh api --paginate repos/Zeusse-Neumbi/pfsense-ha-lab/pulls/<N>/reviews --jq '.[] | select(.user.login == "coderabbitai[bot]" and .state == "APPROVED") | .commit_id'  # commit_id APPROVED du robot : doit inclure le SHA de tête (user.login REST ; pas author.login de gh pr view)
 gh api repos/Zeusse-Neumbi/pfsense-ha-lab/branches/main/protection     # contrôles requis + approbations
 ```
 

@@ -128,7 +128,7 @@ isolé afin qu'il soit sur le `PATH` pour `make check` — un
 externement tels qu'Ubuntu 24.04 :
 
 ```bash
-pipx install --spec 'ruff==0.12.0' ruff
+pipx install 'ruff==0.12.0'
 # ou, avec un environnement virtuel qui reste sur le PATH pour les contrôles :
 python3 -m venv ~/.venvs/ruff-0.12.0
 ~/.venvs/ruff-0.12.0/bin/pip install ruff==0.12.0

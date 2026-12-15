@@ -13,7 +13,10 @@ activate it, and the merge gate it now enforces.
 **Policy: never merge without CodeRabbit approval.** A PR may only merge
 when its head commit carries a completed CodeRabbit review **and** a real
 GitHub `APPROVED` review from `coderabbitai[bot]` (see "Merge rule"
-below). A green `CodeRabbit` check alone is not approval: check success
+below). This gate applies only once the activation steps below have
+pinned a trusted configuration source and verified a fresh bot approval;
+until then it is not yet active. A green `CodeRabbit` check alone is not
+approval: check success
 only means a review attempt ended, and its findings stay advisory unless
 the approval gate below turns them into a block.
 
@@ -24,10 +27,11 @@ the approval gate below turns them into a block.
   directly on each PR head commit, and — with Automatic Approvals enabled
   — submits its verdict as a genuine GitHub review. The repo-side input
   is only the version-controlled `.coderabbit.yaml` file, read by
-  CodeRabbit when it reviews; a same-repository PR from a member uses the
-  file from its own branch, so this file is tested by the PR that changes
-  it. Dashboard global overrides and the configured config source must
-  not weaken it (see "Activation steps").
+  CodeRabbit when it reviews; a same-repository PR from a member may be
+  reviewed against its own branch file, but trusted activation (see
+  "Activation steps") pins the configuration source to the trusted
+  `main`/default branch and/or dashboard global overrides, so a PR
+  branch cannot weaken the policy it is judged against.
 - There is deliberately **no** `coderabbit` job in
   `.github/workflows/ci.yml`. Duplicating the app with a CLI workflow would
   need an API-key secret this repository does not have, would burn the same
@@ -79,11 +83,14 @@ The head commit of a PR may merge only when **all** of these hold:
    rate-limited, paused, or cancelled;
 3. `coderabbitai[bot]` has submitted an `APPROVED` review on that head
    commit — verify via the REST reviews endpoint
-   (`gh api repos/Zeusse-Neumbi/pfsense-ha-lab/pulls/<N>/reviews`) that a
-   review has `user.login` exactly `coderabbitai[bot]`, `state` exactly
+   (`gh api --paginate repos/Zeusse-Neumbi/pfsense-ha-lab/pulls/<N>/reviews`)
+   that a review has `user.login` exactly `coderabbitai[bot]`, `state`
+   exactly
    `APPROVED`, and `commit_id` exactly the current head SHA before
    merging; an approval from any other identity does not count (any new
-   push dismisses it and spends review allowance). Do not compare
+   push dismisses it and spends review allowance). `--paginate` fetches
+   every page, so the current-head approval is not omitted when a PR has
+   more than 30 reviews. Do not compare
    `gh pr view --json reviews` output instead: that GraphQL query exposes
    `author.login` (`coderabbitai`, without `[bot]`), which never equals
    the REST `user.login`;
@@ -164,39 +171,68 @@ this file — and the Conventional-Commits/issue-linkage conventions.
 ## Activation steps (maintainer / orchestrator)
 
 Merging `.coderabbit.yaml` is necessary but not sufficient — the app side
-and branch protection live outside the repo:
+and branch protection live outside the repo. The approval merge rule is
+**not active yet**: do not enforce it, or merge in reliance on it, until
+trusted policy activation and a fresh bot approval have been verified
+(steps 1–2). The merge that first lands this file on `main` is the
+bootstrap step that makes that possible.
 
-1. In the CodeRabbit dashboard ([app.coderabbit.ai](https://app.coderabbit.ai)),
+1. **Activate trusted policy first (maintainer-controlled).** In the
+   CodeRabbit dashboard ([app.coderabbit.ai](https://app.coderabbit.ai)),
    confirm the organization exists, this repository is enabled, the PR
    author holds a seat, and the plan includes Automatic Approvals
    (**Essentials+**; without it no bot `APPROVED` review is ever submitted
    and merges stay blocked — escalate, do not bypass). Confirm the GitHub
    App installation grants the permissions it needs to post check runs or
    commit statuses, comment on PRs, and submit reviews (Checks or Commit
-   statuses read/write, plus Pull requests read/write). Verify the
-   dashboard global overrides and config source do not weaken the
-   repo file: a PR branch must not be able to turn approvals off, enable
-   `approve_on_skipped_review`, or re-enable author approval.
-2. In GitHub branch protection for `main`, require the status checks
-   `hygiene`, `python`, `pr-policy`, and `CodeRabbit` with strict
-   up-to-date branches, require 1 approving review with dismissal of stale
-   approvals on new pushes, require conversation resolution, and apply
-   the rules to administrators too (no admin bypass). Branch protection
-   cannot pin the approver's identity (an approval from anyone satisfies
-   it), so the merge procedure must additionally verify — via the REST
-   reviews endpoint
-   (`gh api repos/Zeusse-Neumbi/pfsense-ha-lab/pulls/<N>/reviews`),
-   comparing `user.login` (`coderabbitai[bot]`), `state` (`APPROVED`) and
-   `commit_id` (the current head SHA) — that such an approval exists on
-   the current head SHA immediately before merging (`gh pr view --json
-   reviews` reports the GraphQL `author.login`, `coderabbitai`, and is not
-   comparable); use a ruleset/code-owner rule pinning the approver
-   identity too, if available. Because this is a solo-author repo, the
-   effective approver is `coderabbitai[bot]`.
-3. Merge this configuration through a normal PR, then open (or push to) a
-   PR and watch the `CodeRabbit` check. Comment `@coderabbitai configuration`
-   on the PR to print the resolved configuration CodeRabbit actually used,
-   and `@coderabbitai full review` to force a fresh review.
+   statuses read/write, plus Pull requests read/write). Before relying on
+   any PR-branch configuration, set the configuration source to the
+   trusted `main`/default branch and/or enable dashboard global overrides
+   mirroring this file (`reviews.auto_approvals.enabled: true`,
+   `reviews.fail_commit_status: true`,
+   `reviews.auto_approvals.approve_on_skipped_review: false`,
+   `reviews.auto_approvals.allow_author_approval: false`). The global
+   overrides are essential while `main` still carries the old file that
+   disables approvals: a `main` source alone would then read a policy
+   that can never approve, so the configuration PR could not obtain the
+   verdict the new rule requires. Do not rely on a same-repository
+   PR-branch source alone — it lets a PR test its own file, but also lets
+   later PRs weaken the policy they are judged against.
+2. **Verify a fresh approval before enforcing the merge rule.** Open or
+   push a test PR (the configuration PR itself can serve, judged under
+   the step-1 dashboard policy), comment `@coderabbitai configuration`
+   to print the resolved configuration, `@coderabbitai full review` to
+   force a fresh review, and verify via the paginated REST reviews
+   endpoint (`gh api --paginate repos/Zeusse-Neumbi/pfsense-ha-lab/pulls/<N>/reviews`)
+   that `coderabbitai[bot]` submitted `APPROVED` on the exact current
+   head SHA. Until that is verified the approval gate is not active: do
+   not merge in reliance on it and do not turn on the branch-protection
+   approval requirement; fix the plan/seat/permissions/source instead —
+   never bypass, and never weaken the settings to obtain an approval.
+3. **Bootstrap-merge this configuration, then enforce.** Merge this
+   configuration PR — the bootstrap step that lands the policy file on
+   `main`; the step-1 dashboard policy is what lets it earn the verified
+   `APPROVED` in step 2. After the merge, confirm the configuration
+   source is the trusted `main`/default branch (keeping the step-1
+   global overrides as a backstop), and re-verify as in step 2 on a
+   fresh test PR that `coderabbitai[bot]` `APPROVED`s the current head
+   under the `main`-sourced configuration. Only then, in GitHub branch
+   protection for `main`, require the status checks `hygiene`, `python`,
+   `pr-policy`, and `CodeRabbit` with strict up-to-date branches, require
+   1 approving review with dismissal of stale approvals on new pushes,
+   require conversation resolution, and apply the rules to administrators
+   too (no admin bypass). Branch protection cannot pin the approver's
+   identity (an approval from anyone satisfies it), so the merge
+   procedure must additionally verify — via the paginated REST reviews
+   endpoint above, comparing `user.login` (`coderabbitai[bot]`), `state`
+   (`APPROVED`) and `commit_id` (the current head SHA) — that such an
+   approval exists on the current head SHA immediately before merging
+   (`gh pr view --json reviews` reports the GraphQL `author.login`,
+   `coderabbitai`, and is not comparable); use a ruleset/code-owner rule
+   pinning the approver identity too, if available. Because this is a
+   solo-author repo, the effective approver is `coderabbitai[bot]`. From
+   then on the rule is preserved: a PR-branch edit to `.coderabbit.yaml`
+   alone cannot weaken the trusted policy it is judged against.
 4. Spend allowance deliberately: batch commits into one push, keep WIP
    PRs as drafts, and use `@coderabbitai pause` / `resume` on long-lived
    branches (see [rate limits](https://docs.coderabbit.ai/management/rate-limits)
@@ -224,7 +260,7 @@ mkdir -p /tmp/opencode && curl -fsSL https://coderabbit.ai/integrations/schema.v
 python3 -c 'import json,yaml,jsonschema; jsonschema.validate(yaml.safe_load(open(".coderabbit.yaml")), json.load(open("/tmp/opencode/schema.v2.json")))'
 gh pr checks <N>                                                       # check states on the head commit
 gh pr view <N> --json headRefOid --jq .headRefOid                      # current head SHA
-gh api repos/Zeusse-Neumbi/pfsense-ha-lab/pulls/<N>/reviews --jq '.[] | select(.user.login == "coderabbitai[bot]" and .state == "APPROVED") | .commit_id'  # bot APPROVED commit_id(s): must include the head SHA (REST user.login; not gh pr view author.login)
+gh api --paginate repos/Zeusse-Neumbi/pfsense-ha-lab/pulls/<N>/reviews --jq '.[] | select(.user.login == "coderabbitai[bot]" and .state == "APPROVED") | .commit_id'  # bot APPROVED commit_id(s): must include the head SHA (REST user.login; not gh pr view author.login)
 gh api repos/Zeusse-Neumbi/pfsense-ha-lab/branches/main/protection     # required checks + approvals
 ```
 

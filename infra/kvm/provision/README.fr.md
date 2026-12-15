@@ -130,7 +130,10 @@ ce premier contact — jamais silencieusement.
 - **TLS :** les GUI pfSense utilisent des certificats auto-signés.
   Les scripts désactivent la vérification par défaut (avec un
   avertissement explicite) pour le labo ; passer `--ca-file <bundle>`
-  pour vérifier à la place.
+  pour vérifier à la place. `pfrestore.py` transmet son bundle
+  `--ca-file` comme `verify` par requête sur chaque requête, de sorte
+  qu'un `REQUESTS_CA_BUNDLE`/`CURL_CA_BUNDLE` ambiant ne peut pas
+  substituer un autre bundle.
 - **Clés hôte SSH :** `pfssh.py` vérifie les clés par défaut ; le
   raccourci TOFU `--auto-add-host-key` est réservé au premier contact
   avec un nœud de labo fraîchement installé.

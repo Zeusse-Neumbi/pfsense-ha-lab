@@ -113,10 +113,13 @@ def _strip_inline_comments(text: str) -> tuple[str, bool]:
                 visible.append(text[index:end])
                 index = end
             continue
-        # Plain text up to the next special token (comment opener or
-        # backtick); comment closers and other text are literal here.
+        # Plain text up to the next special token (comment opener,
+        # backtick, or backslash); comment closers and other text are
+        # literal here. Stopping at backslashes lets the escape handler
+        # above consume an escaped backtick before it can be mistaken
+        # for a code-span opener.
         next_special = len(text)
-        for token in ("<!--", "`"):
+        for token in ("<!--", "`", "\\"):
             found = text.find(token, index + 1)
             if found != -1:
                 next_special = min(next_special, found)

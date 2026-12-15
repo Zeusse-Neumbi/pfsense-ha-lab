@@ -247,9 +247,33 @@ def import_requests():
     return requests
 
 
-def login(session, base: str, username: str, password: str, timeout: int) -> None:
+def _resolve_verify(session, verify: str | bool | None) -> str | bool:
+    """Effective per-request ``verify`` for one GUI request.
+
+    An explicit ``verify`` (``main`` passes the operator-selected
+    ``--ca-file`` bundle, or ``False`` when none was given) always
+    wins. Legacy callers that pass none fall back to the session's
+    own setting, then to the Requests default (``True``).
+    """
+    if verify is not None:
+        return verify
+    session_verify = getattr(session, "verify", True)
+    return session_verify if isinstance(session_verify, (str, bool)) else True
+
+
+def login(
+    session,
+    base: str,
+    username: str,
+    password: str,
+    timeout: int,
+    verify: str | bool | None = None,
+) -> None:
     """Log in to the pfSense GUI, preserving the recovered form fields."""
-    page = session.get(base + "/index.php", timeout=timeout)
+    resolved_verify = _resolve_verify(session, verify)
+    page = session.get(
+        base + "/index.php", timeout=timeout, verify=resolved_verify
+    )
     page.raise_for_status()
     csrf = extract_csrf(page.text, "login page")
     response = session.post(
@@ -261,6 +285,7 @@ def login(session, base: str, username: str, password: str, timeout: int) -> Non
             "login": "Login",
         },
         timeout=timeout,
+        verify=resolved_verify,
     )
     response.raise_for_status()
     if "usernamefld" in getattr(response, "text", ""):
@@ -270,9 +295,15 @@ def login(session, base: str, username: str, password: str, timeout: int) -> Non
         )
 
 
-def backup_csrf(session, base: str, timeout: int) -> str:
+def backup_csrf(
+    session, base: str, timeout: int, verify: str | bool | None = None
+) -> str:
     """Fetch a fresh CSRF token from the backup/restore page."""
-    page = session.get(base + "/diag_backup.php", timeout=timeout)
+    page = session.get(
+        base + "/diag_backup.php",
+        timeout=timeout,
+        verify=_resolve_verify(session, verify),
+    )
     page.raise_for_status()
     if "usernamefld" in page.text:
         raise RuntimeError(
@@ -282,9 +313,11 @@ def backup_csrf(session, base: str, timeout: int) -> str:
     return extract_csrf(page.text, "diag_backup.php")
 
 
-def download_config_bytes(session, base: str, timeout: int) -> bytes:
+def download_config_bytes(
+    session, base: str, timeout: int, verify: str | bool | None = None
+) -> bytes:
     """Download the node's current config.xml (verification path)."""
-    csrf = backup_csrf(session, base, timeout)
+    csrf = backup_csrf(session, base, timeout, verify=verify)
     response = session.post(
         base + "/diag_backup.php",
         data={
@@ -295,6 +328,7 @@ def download_config_bytes(session, base: str, timeout: int) -> bytes:
             "conffile": "",
         },
         timeout=timeout,
+        verify=_resolve_verify(session, verify),
     )
     response.raise_for_status()
     body = response.content
@@ -453,8 +487,19 @@ def main(argv: list[str] | None = None) -> int:
 
     requests = import_requests()
     session = requests.Session()
+    # Pass the selected bundle on every request as well as on the
+    # session: REQUESTS_CA_BUNDLE/CURL_CA_BUNDLE in the environment
+    # would otherwise override session.verify and discard --ca-file,
+    # so the GUI (including the live-config readback below) could be
+    # authenticated against an ambient bundle instead of the
+    # operator-selected one. Per-request verify wins over the
+    # environment. With no --ca-file this stays explicitly False,
+    # preserving the default unverified lab behaviour.
+    ca_verify: str | bool = (
+        str(args.ca_file) if args.ca_file is not None else False
+    )
+    session.verify = ca_verify
     if args.ca_file is None:
-        session.verify = False
         warnings.filterwarnings(
             "ignore", message="Unverified HTTPS request"
         )
@@ -463,12 +508,17 @@ def main(argv: list[str] | None = None) -> int:
             "(self-signed certificate); pass --ca-file to verify",
             file=sys.stderr,
         )
-    else:
-        session.verify = str(args.ca_file)
 
     try:
-        login(session, base, args.username, password, args.timeout)
-        csrf = backup_csrf(session, base, args.timeout)
+        login(
+            session,
+            base,
+            args.username,
+            password,
+            args.timeout,
+            verify=ca_verify,
+        )
+        csrf = backup_csrf(session, base, args.timeout, verify=ca_verify)
         print(
             f"uploading {len(uploaded_bytes)} bytes from {args.config} "
             f"sha256={hashlib.sha256(uploaded_bytes).hexdigest()}"
@@ -489,6 +539,7 @@ def main(argv: list[str] | None = None) -> int:
                 )
             },
             timeout=args.timeout,
+            verify=ca_verify,
         )
     except (requests.RequestException, RuntimeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -568,7 +619,9 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 1
     try:
-        downloaded = download_config_bytes(session, base, args.timeout)
+        downloaded = download_config_bytes(
+            session, base, args.timeout, verify=ca_verify
+        )
         uploaded_canonical = canonical_xml(
             uploaded_bytes, exclude_regenerated=True
         )

@@ -110,7 +110,7 @@ isolated environment so it is on `PATH` for `make check` — a system
 as Ubuntu 24.04:
 
 ```bash
-pipx install --spec 'ruff==0.12.0' ruff
+pipx install 'ruff==0.12.0'
 # or, with a virtualenv that stays on PATH for the checks:
 python3 -m venv ~/.venvs/ruff-0.12.0
 ~/.venvs/ruff-0.12.0/bin/pip install ruff==0.12.0

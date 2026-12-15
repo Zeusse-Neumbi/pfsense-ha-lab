@@ -857,6 +857,14 @@ class TestCheckPrMetadata(unittest.TestCase):
         )
         self.assertEqual(check_pr_metadata.validate("fix: x", body), [])
 
+    def test_escaped_backtick_before_code_span_with_comment_marker(self):
+        body = (
+            "## Linked issue\n\nCloses #3\n\n"
+            "## Summary\n\nEscaped \\` then `<!--` marker.\n\n"
+            "## Verification\n\nran make check\n"
+        )
+        self.assertEqual(check_pr_metadata.validate("fix: x", body), [])
+
     def test_real_unterminated_comment_outside_code_still_hides_sections(self):
         body = (
             "## Linked issue\n\nCloses #3\n\n"

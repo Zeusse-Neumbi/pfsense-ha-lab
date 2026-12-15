@@ -122,7 +122,10 @@ yet in `~/.ssh/known_hosts` fails loudly. Seed the key with
   metadata.
 - **TLS:** the pfSense GUIs use self-signed certificates. The scripts
   disable verification by default (with a loud warning) for the lab;
-  pass `--ca-file <bundle>` to verify instead.
+  pass `--ca-file <bundle>` to verify instead. `pfrestore.py` passes
+  its `--ca-file` bundle as per-request `verify` on every request, so
+  an ambient `REQUESTS_CA_BUNDLE`/`CURL_CA_BUNDLE` cannot substitute
+  another bundle.
 - **SSH host keys:** `pfssh.py` verifies keys by default; the
   `--auto-add-host-key` TOFU shortcut is for first contact with a
   freshly installed lab node only.
