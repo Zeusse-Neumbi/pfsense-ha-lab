@@ -6,7 +6,8 @@
 |---|---|
 | `domain-fw1.xml` / `domain-fw2.xml` | Libvirt domain templates: machine `q35`, 1 vCPU, 2 GB RAM, unattended pfSense CE 2.7.2 ISO on SATA CD-ROM, virtio disk + 3 virtio NICs pinned to legacy bus-0 PCI slots 7 (disk) and 4/5/6 (WAN/LAN/SYNC), boot `hd` then `cdrom`, `<cpu mode='host-passthrough'>`, serial + console (pty), VNC graphics |
 | `build-unattended-iso.sh` | Remasters a pfSense CE 2.7.2 ISO for unattended install: patches `rc.local`/`auto`, swaps in the FreeBSD 14.1 `scriptedpart`, and adds loader.conf serial console (`comconsole,vidconsole`) plus virtio/e1000 module loads (`virtio_load`, `virtio_pci_load`, `virtio_blk_load`, `if_vtnet_load`, `if_em_load`). Requires `xorriso`, `growisofs`, `curl`, `xz`; downloads the FreeBSD 14.1 boot-only ISO from the archive mirror unless `FREEBSD_ISO` is set |
-| `host-bridges.sh` | **Check-only by default**: prints the bridges/shims it would create. `--apply` requires `LAB_CONFIRM=YES` and root |
+| `host-bridges.sh` | Persistent host network via NetworkManager. **Check-only by default** (prints planned commands, changes nothing; `--help` prints usage). `--apply` requires root + `LAB_CONFIRM=YES`; creates/updates `lab-br-lan`/`lab-br-sync`/`lab-br-cloud` + `lab-lan-shim`/`lab-cloud-shim` (autoconnect, STP/multicast-snooping off, `br-sync` address-free), persists `ip_forward`, and verifies the result |
+| `root-bootstrap.sh` | Single reviewed root entrypoint (no arguments accepted): installs missing host packages, runs `host-bridges.sh --apply`, persists forwarding, verifies; logs to `/var/log/pfsense-ha-lab-bootstrap.log`. The only passwordless-sudo path (scoped sudoers, no args) — see the host-network runbook |
 | `cloud-nat.nft` | nftables masquerade for the cloud segment (host NAT via `cloud-shim`) |
 
 ## Non-negotiable template choices (see research protocol)
@@ -31,7 +32,13 @@
 - No snapshots have been taken yet, and the host network (bridges/shims/
   nft/iptables) was ephemeral and lost on the 2026-12-15 reboot — the libvirt
   domains persisted but were shut off. Recovery is tracked in issues #9–#12
-  and #13/#14; persist host setup via the repo scripts above.
+  and #13/#14.
+- Host-network persistence is now scripted (M1 #9/#12): NetworkManager
+  profiles (autoconnect) + sysctl forwarding via `host-bridges.sh` /
+  `root-bootstrap.sh` — see
+  [host-network runbook](../../docs/en/runbooks/host-network.md). Run the
+  one-time `sudo ".../infra/kvm/root-bootstrap.sh"` (no arguments) to
+  apply it on the host; NAT/firewall rules remain M2 (#13).
 
 Define a domain from a template (already used for the FW1/FW2 installs):
 `virsh define domain-fw1.xml`.

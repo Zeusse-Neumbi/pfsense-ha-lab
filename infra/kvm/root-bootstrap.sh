@@ -1,0 +1,178 @@
+#!/usr/bin/env bash
+# Single reviewed root entrypoint for one-time host bootstrap of the
+# pfSense HA lab (M1, issues #9 and #12).
+#
+# This exact no-argument script path is the only command allowed via the
+# scoped passwordless sudoers drop-in /etc/sudoers.d/90-pfsense-ha-lab
+# (no blanket passwordless grant). It therefore refuses any argument, so the
+# passwordless invocation can never be steered into other behaviour.
+#
+# Run exactly once (and safely re-runnable afterwards) as:
+#   sudo "/home/nkz/Projects/Projet SSR/pfsense-ha-lab/infra/kvm/root-bootstrap.sh"
+#
+# It installs missing host packages, applies the persistent lab network
+# via host-bridges.sh --apply, persists IP forwarding, and verifies the
+# result. It does NOT configure NAT/firewall rules; that is M2 (#13).
+set -euo pipefail
+
+LOG_FILE="/var/log/pfsense-ha-lab-bootstrap.log"
+SYSCTL_FILE="/etc/sysctl.d/99-pfsense-ha-lab.conf"
+
+PACKAGES=(
+  qemu-kvm
+  qemu-utils
+  libvirt-daemon-system
+  libvirt-clients
+  virtinst
+  bridge-utils
+  nftables
+  iptables
+  iptables-persistent
+  netfilter-persistent
+  jq
+  sshpass
+  shellcheck
+  xorriso
+  dvd+rw-tools
+  python3-requests
+  python3-paramiko
+  python3-pexpect
+  tcpdump
+  tshark
+  iperf3
+)
+
+usage() {
+  cat <<EOF
+Usage: sudo "$0"
+No arguments are accepted: this script is the single passwordless-sudo
+entrypoint (/etc/sudoers.d/90-pfsense-ha-lab) and must refuse every
+argument so it cannot be steered into other behaviour.
+Log file: $LOG_FILE
+EOF
+}
+
+ensure_packages() {
+  local -a missing=()
+  local pkg status
+  for pkg in "${PACKAGES[@]}"; do
+    status="$(dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null || true)"
+    if [[ "$status" != *"install ok installed"* ]]; then
+      missing+=("$pkg")
+    fi
+  done
+
+  if [[ "${#missing[@]}" -eq 0 ]]; then
+    echo "==> All required host packages are already installed; skipping apt-get update/install."
+    return 0
+  fi
+
+  echo "==> Missing host packages: ${missing[*]}"
+  export DEBIAN_FRONTEND=noninteractive
+  # Preseed so iptables-persistent (and its netfilter-persistent helper)
+  # never prompts during the non-interactive install.
+  if command -v debconf-set-selection >/dev/null 2>&1; then
+    printf '%s\n' \
+      "iptables-persistent iptables-persistent/autosave_v4 boolean true" \
+      "iptables-persistent iptables-persistent/autosave_v6 boolean true" \
+      | debconf-set-selection
+  else
+    echo "WARNING: debconf-set-selection not found; relying on DEBIAN_FRONTEND=noninteractive only." >&2
+  fi
+  apt-get update
+  apt-get install -y "${missing[@]}"
+}
+
+apply_forwarding() {
+  printf 'net.ipv4.ip_forward=1\n' > "$SYSCTL_FILE"
+  chmod 0644 "$SYSCTL_FILE"
+  sysctl -w net.ipv4.ip_forward=1
+  echo "==> Persisted net.ipv4.ip_forward=1 in $SYSCTL_FILE"
+}
+
+verify_network() {
+  local failures=0
+  local dev value
+
+  for dev in br-lan br-sync br-cloud; do
+    if ! ip link show dev "$dev" >/dev/null 2>&1; then
+      echo "FAIL: bridge $dev does not exist" >&2
+      failures=$((failures + 1))
+    fi
+  done
+
+  if ! ip -4 -br addr show dev lan-shim 2>/dev/null | grep -qF '10.10.20.2/24'; then
+    echo "FAIL: lan-shim does not have 10.10.20.2/24" >&2
+    failures=$((failures + 1))
+  fi
+  if ! ip -4 -br addr show dev cloud-shim 2>/dev/null | grep -qF '10.10.10.1/24'; then
+    echo "FAIL: cloud-shim does not have 10.10.10.1/24" >&2
+    failures=$((failures + 1))
+  fi
+  if ip -4 addr show dev br-sync 2>/dev/null | grep -q 'inet '; then
+    echo "FAIL: br-sync must have no IPv4 address" >&2
+    failures=$((failures + 1))
+  fi
+
+  value="$(sysctl -n net.ipv4.ip_forward 2>/dev/null || true)"
+  value="${value//[[:space:]]/}"
+  if [[ "$value" != "1" ]]; then
+    echo "FAIL: sysctl net.ipv4.ip_forward is not 1 (got: ${value:-missing})" >&2
+    failures=$((failures + 1))
+  fi
+  if ! grep -Fxq 'net.ipv4.ip_forward=1' "$SYSCTL_FILE" 2>/dev/null; then
+    echo "FAIL: persisted forwarding line missing in $SYSCTL_FILE" >&2
+    failures=$((failures + 1))
+  fi
+
+  if [[ "$failures" -ne 0 ]]; then
+    echo "Verification FAILED ($failures check(s))" >&2
+    return 1
+  fi
+  echo "==> Verification OK: bridges/shims present, br-sync address-free, forwarding on."
+}
+
+main() {
+  echo "=================================================================="
+  echo "pfsense-ha-lab root bootstrap starting at $(date -Is) (EUID=$EUID)"
+  echo "=================================================================="
+
+  ensure_packages
+
+  echo "==> Applying persistent lab network via host-bridges.sh --apply"
+  LAB_CONFIRM=YES "$(dirname "$0")/host-bridges.sh" --apply
+
+  echo "==> Applying sysctl IP forwarding (already persisted by host-bridges.sh)"
+  apply_forwarding
+
+  echo "==> Verifying host network state"
+  verify_network
+
+  echo "=================================================================="
+  echo "Bootstrap summary:"
+  echo "  - Required host packages: present"
+  echo "  - Persistent NetworkManager profiles: lab-br-lan, lab-br-sync,"
+  echo "    lab-br-cloud, lab-lan-shim, lab-cloud-shim (autoconnect yes)"
+  echo "  - IP forwarding: enabled and persisted in $SYSCTL_FILE"
+  echo "  - NAT/firewall rules: NOT configured here (M2, issue #13)"
+  echo "  - Log: $LOG_FILE"
+  echo "  - Reboot persistence: NetworkManager autoconnect + sysctl.d;"
+  echo "    re-verify after reboot (see docs runbook host-network)."
+  echo "=================================================================="
+  echo "Done. Safe to re-run."
+}
+
+# Refuse every argument before anything privileged or logged happens.
+if [[ $# -ne 0 ]]; then
+  echo "error: root-bootstrap.sh accepts no arguments (got: $*)" >&2
+  usage >&2
+  exit 2
+fi
+if [[ "$EUID" -ne 0 ]]; then
+  echo "error: must run as root (EUID 0). Run exactly:" >&2
+  echo "  sudo \"$0\"" >&2
+  exit 1
+fi
+
+main | tee -a "$LOG_FILE"
+exit "${PIPESTATUS[0]}"

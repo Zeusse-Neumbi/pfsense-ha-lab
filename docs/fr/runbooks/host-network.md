@@ -1,0 +1,158 @@
+# Runbook — Réseau hôte persistant (ponts et shims)
+
+Comment le réseau côté hôte du labo (`br-lan`, `br-sync`, `br-cloud`,
+`lan-shim`, `cloud-shim`) est devenu persistant au redémarrage en M1
+(issues #9 et #12), comment l’appliquer une fois, le vérifier, et le
+démonter.
+
+## Architecture
+
+L’hôte tourne sous Ubuntu 24.04 avec NetworkManager actif
+(systemd-networkd inactif) : les profils de connexion NetworkManager
+sont donc le mécanisme de persistance. `host-bridges.sh` les crée/met à
+jour avec `autoconnect yes` ; NetworkManager recrée les périphériques
+au démarrage.
+
+| Profil NM | Périphérique | Type | Paramètres |
+|---|---|---|---|
+| `lab-br-lan` | `br-lan` | bridge | STP désactivé, multicast snooping désactivé, `ipv4.method disabled`, `ipv6.method disabled` |
+| `lab-br-sync` | `br-sync` | bridge | STP désactivé, multicast snooping désactivé, IPv4/IPv6 désactivés — **jamais d’adresse/interface hôte** |
+| `lab-br-cloud` | `br-cloud` | bridge | STP désactivé, multicast snooping désactivé, `ipv4.method disabled`, `ipv6.method disabled` |
+| `lab-lan-shim` | `lan-shim` | macvlan sur `br-lan`, mode `bridge`, `tap no` | statique `10.10.20.2/24` |
+| `lab-cloud-shim` | `cloud-shim` | macvlan sur `br-cloud`, mode `bridge`, `tap no` | statique `10.10.10.1/24` |
+
+- Le STP désactivé évite les délais de blocage de port au démarrage
+  des VM.
+- Le multicast snooping **désactivé** est obligatoire sur le pont LAN
+  (et appliqué à tous les ponts du labo) : sans querier/port routeur,
+  le snooping peut filtrer le multicast CARP `224.0.0.18` et casser la
+  HA.
+- Les NIC pfSense s’attachent aux ponts en type libvirt `bridge`
+  (WAN→`br-cloud`, LAN→`br-lan`, SYNC→`br-sync` ; voir les modèles de
+  domaine).
+- Le forwarding IP est persisté dans
+  `/etc/sysctl.d/99-pfsense-ha-lab.conf`
+  (`net.ipv4.ip_forward=1`).
+- Ce runbook ne couvre que la persistance des liens/adresses. Les
+  règles NAT/firewall de l’hôte ne sont **pas** créées ici ; c’est M2
+  (#13).
+
+```
+fw1/fw2 virtio NICs ── br-cloud ── cloud-shim 10.10.10.1 (NAT hôte, M2)
+                  └── br-lan   ── lan-shim   10.10.20.2 (mgmt hôte)
+                  └── br-sync  ── (aucune interface hôte du tout)
+```
+
+## Application unique (la seule commande sudo sans mot de passe)
+
+```bash
+sudo "/home/nkz/Projects/Projet SSR/pfsense-ha-lab/infra/kvm/root-bootstrap.sh"
+```
+
+L’exécuter **sans aucun argument**. Ce chemin de script exact est la
+seule entrée du drop-in sudoers restreint
+`/etc/sudoers.d/90-pfsense-ha-lab` (installé une fois à la main en
+root, relu via le processus de revue du dépôt) :
+
+```
+nkz ALL=(root) NOPASSWD: "/home/nkz/Projects/Projet SSR/pfsense-ha-lab/infra/kvm/root-bootstrap.sh"
+```
+
+Compromis de sécurité, dit clairement :
+
+- Il n’y a **aucun `NOPASSWD:ALL`** ni de sudo sans mot de passe pour
+  une commande arbitraire. Seul ce chemin de script relu peut s’exécuter
+  sans mot de passe, et le script lui-même **refuse tout argument**
+  (exit 2) et exige EUID 0 : la voie sans mot de passe ne peut donc pas
+  être détournée vers un autre comportement. Aucun outil graphique
+  d’élévation de privilèges n’est utilisé nulle part.
+- Le compromis est réel : quiconque peut agir en tant qu’utilisateur
+  `nkz` sur cet hôte peut exécuter ce script en root sans demande de
+  mot de passe. La parade est procédurale — le script est relu comme du
+  code (via PR) avant de pouvoir changer, il est idempotent, il
+  n’installe que les paquets listés, n’applique que les profils
+  NetworkManager et le réglage sysctl listés, puis vérifie. Si le
+  checkout devenait un jour inscriptible par des utilisateurs non
+  fiables, cette entrée sudoers devrait être supprimée/re-délimitée.
+
+Ce que fait le bootstrap, dans l’ordre :
+
+1. Installe les paquets hôte manquants de façon non interactive
+   (`DEBIAN_FRONTEND=noninteractive`, debconf pré-amorcé pour que
+   `iptables-persistent` ne demande jamais rien ; `apt-get update` +
+   installation seulement si quelque chose manque).
+2. Exécute `host-bridges.sh --apply` avec `LAB_CONFIRM=YES` (crée ou met
+   à jour les cinq profils NetworkManager et les active).
+3. (Ré)écrit et applique le sysctl de forwarding IP persistant.
+4. Vérifie l’état réel et affiche un bilan. La sortie complète est
+   journalisée dans `/var/log/pfsense-ha-lab-bootstrap.log`.
+
+Le relancer est sans danger : les profils existants sont mis à jour via
+`nmcli connection modify` + `up` au lieu d’être recréés (cela peut
+réactiver brièvement un lien ; arrêter les VM avant si cela gêne).
+
+## Simulation (ne change rien)
+
+```bash
+infra/kvm/host-bridges.sh            # ou avec un chemin absolu
+```
+
+Le mode vérification affiche les commandes planifiées `[check] …`,
+n’exige pas root et ne modifie rien. `host-bridges.sh --help` affiche
+l’usage. Appliquer `host-bridges.sh --apply` directement exige toujours
+root **et** `LAB_CONFIRM=YES` ; la voie sans mot de passe ci-dessus est
+réservée à `root-bootstrap.sh` sans argument.
+
+## Vérification
+
+```bash
+# Les profils existent, sont en autoconnect et actifs sur les bons périphériques
+nmcli connection show --active | grep lab-
+nmcli -g connection.autoconnect connection show lab-br-lan   # yes
+nmcli -f bridge.stp,bridge.multicast-snooping,ipv4.method,ipv6.method connection show lab-br-lan
+nmcli -f macvlan.mode,macvlan.parent,ipv4.addresses connection show lab-lan-shim
+
+# Périphériques et adresses
+ip -br link
+ip -br addr show dev lan-shim        # 10.10.20.2/24
+ip -br addr show dev cloud-shim      # 10.10.10.1/24
+ip -4 addr show dev br-sync          # aucune ligne "inet", jamais
+cat /sys/class/net/br-lan/bridge/stp_state            # 0
+cat /sys/class/net/br-lan/bridge/multicast_snooping   # 0
+sysctl net.ipv4.ip_forward           # = 1
+grep . /etc/sysctl.d/99-pfsense-ha-lab.conf
+
+# Optionnel : les NIC des VM tombent sur les bons ponts une fois les domaines définis/démarrés
+virsh -c qemu:///system domiflist fw1
+```
+
+`host-bridges.sh --apply` (et donc le bootstrap) exécute déjà ces
+vérifications et sort en erreur au premier écart.
+
+## Persistance au redémarrage
+
+Après un redémarrage, NetworkManager reconnecte automatiquement les
+cinq profils `lab-*` (stockés sous
+`/etc/NetworkManager/system-connections/`), recréant
+`br-lan`/`br-sync`/`br-cloud` et les deux shims macvlan avec leurs
+adresses, et systemd applique
+`/etc/sysctl.d/99-pfsense-ha-lab.conf`. Relancer les commandes de
+vérification ci-dessus après chaque redémarrage, avant de démarrer les
+domaines. La persistance du *réseau* ne démarre pas les domaines
+libvirt eux-mêmes ; les démarrer explicitement comme d’habitude.
+
+## Démontage / réinitialisation (commandes root manuelles, non scriptées)
+
+Arrêter d’abord les VM, puis supprimer les profils dans l’ordre
+shim→pont :
+
+```bash
+virsh -c qemu:///system shutdown fw1   # et fw2 ; ou destroy si bloqué
+sudo nmcli connection delete lab-lan-shim lab-cloud-shim \
+  lab-br-lan lab-br-sync lab-br-cloud
+sudo rm /etc/sysctl.d/99-pfsense-ha-lab.conf
+sudo sysctl -w net.ipv4.ip_forward=0   # seulement pour revenir au défaut
+```
+
+Pour repartir proprement, relancer simplement la commande bootstrap
+unique ci-dessus : elle recrée ce qui manque et met à jour le reste.
