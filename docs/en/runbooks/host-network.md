@@ -1,0 +1,147 @@
+# Runbook — Persistent host network (bridges & shims)
+
+How the lab's host-side network (`br-lan`, `br-sync`, `br-cloud`,
+`lan-shim`, `cloud-shim`) became reboot-persistent in M1 (issues #9 and
+#12), how to apply it once, how to verify it, and how to tear it down.
+
+## Architecture
+
+The host runs Ubuntu 24.04 with NetworkManager active (systemd-networkd
+inactive), so NetworkManager connection profiles are the persistence
+mechanism. `host-bridges.sh` creates/updates them with
+`autoconnect yes`; NetworkManager recreates the devices at boot.
+
+| NM profile | Device | Type | Settings |
+|---|---|---|---|
+| `lab-br-lan` | `br-lan` | bridge | STP off, multicast snooping off, `ipv4.method disabled`, `ipv6.method disabled` |
+| `lab-br-sync` | `br-sync` | bridge | STP off, multicast snooping off, IPv4/IPv6 disabled — **never a host address/interface** |
+| `lab-br-cloud` | `br-cloud` | bridge | STP off, multicast snooping off, `ipv4.method disabled`, `ipv6.method disabled` |
+| `lab-lan-shim` | `lan-shim` | macvlan on `br-lan`, mode `bridge`, `tap no` | static `10.10.20.2/24` |
+| `lab-cloud-shim` | `cloud-shim` | macvlan on `br-cloud`, mode `bridge`, `tap no` | static `10.10.10.1/24` |
+
+- STP off avoids port-blocking delays when the VMs start.
+- Multicast snooping **off** is mandatory on the LAN bridge (and applied
+  to all lab bridges): snooping without a querier/router port can filter
+  CARP multicast `224.0.0.18`, breaking HA.
+- The pfSense NICs attach to the bridges as libvirt `type='bridge'`
+  (WAN→`br-cloud`, LAN→`br-lan`, SYNC→`br-sync`; see the domain
+  templates).
+- IP forwarding is persisted in `/etc/sysctl.d/99-pfsense-ha-lab.conf`
+  (`net.ipv4.ip_forward=1`).
+- This runbook covers link/address persistence only. Host NAT/firewall
+  rules are **not** created here; that is M2 (#13).
+
+```
+fw1/fw2 virtio NICs ── br-cloud ── cloud-shim 10.10.10.1 (host NAT, M2)
+                  └── br-lan   ── lan-shim   10.10.20.2 (host mgmt)
+                  └── br-sync  ── (no host interface at all)
+```
+
+## One-time application (the only passwordless-sudo command)
+
+```bash
+sudo "/home/nkz/Projects/Projet SSR/pfsense-ha-lab/infra/kvm/root-bootstrap.sh"
+```
+
+Run it with **no arguments**. That exact script path is the single entry
+in the scoped sudoers drop-in `/etc/sudoers.d/90-pfsense-ha-lab`
+(documented here, installed once by hand as root):
+
+```
+nkz ALL=(root) NOPASSWD: "/home/nkz/Projects/Projet SSR/pfsense-ha-lab/infra/kvm/root-bootstrap.sh"
+```
+
+Security tradeoff, stated plainly:
+
+- There is **no `NOPASSWD:ALL`** and no arbitrary-command passwordless
+  sudo. Only that one reviewed script path may run passwordlessly, and
+  the script itself **refuses every argument** (exit 2) and requires
+  EUID 0, so the passwordless route cannot be steered into other
+  behaviour. No graphical privilege-escalation helper is used anywhere.
+- The tradeoff is real: anyone able to act as user `nkz` on this host
+  can run that script as root without a password prompt. The mitigation
+  is procedural — the script is reviewed like code (via PRs) before it
+  may change, is idempotent, and only installs the listed packages,
+  applies the listed NetworkManager profiles and sysctl setting, then
+  verifies. If the checkout ever becomes writable by untrusted users,
+  this sudoers entry must be removed/re-scoped.
+
+What the bootstrap does, in order:
+
+1. Installs any missing host packages non-interactively
+   (`DEBIAN_FRONTEND=noninteractive`, debconf-preseeded so
+   `iptables-persistent` never prompts; `apt-get update` + install run
+   only when something is missing).
+2. Runs `host-bridges.sh --apply` with `LAB_CONFIRM=YES` (creates or
+   updates the five NetworkManager profiles and activates them).
+3. (Re)writes and applies the persistent IP-forwarding sysctl.
+4. Verifies the live state and prints a summary. Full output is logged
+   to `/var/log/pfsense-ha-lab-bootstrap.log`.
+
+It is safe to re-run: existing profiles are updated with
+`nmcli connection modify` + `up` instead of being re-created (this may
+briefly reactivate a link; stop the VMs first if that matters).
+
+## Dry run (changes nothing)
+
+```bash
+infra/kvm/host-bridges.sh            # or with an absolute path
+```
+
+Check mode prints `[check] …` planned commands, requires no root, and
+mutates nothing. `host-bridges.sh --help` prints usage. Applying
+`host-bridges.sh --apply` directly still requires root **and**
+`LAB_CONFIRM=YES`; the passwordless route above is only for
+`root-bootstrap.sh` with no arguments.
+
+## Verification
+
+```bash
+# Profiles exist, autoconnect, and are active on the expected devices
+nmcli connection show --active | grep lab-
+nmcli -g connection.autoconnect connection show lab-br-lan   # yes
+nmcli -f bridge.stp,bridge.multicast-snooping,ipv4.method,ipv6.method connection show lab-br-lan
+nmcli -f macvlan.mode,macvlan.parent,ipv4.addresses connection show lab-lan-shim
+
+# Devices and addresses
+ip -br link
+ip -br addr show dev lan-shim        # 10.10.20.2/24
+ip -br addr show dev cloud-shim      # 10.10.10.1/24
+ip -4 addr show dev br-sync          # no "inet" line, ever
+cat /sys/class/net/br-lan/bridge/stp_state            # 0
+cat /sys/class/net/br-lan/bridge/multicast_snooping   # 0
+sysctl net.ipv4.ip_forward           # = 1
+grep . /etc/sysctl.d/99-pfsense-ha-lab.conf
+
+# Optional: VM NICs land on the right bridges once domains are defined/started
+virsh -c qemu:///system domiflist fw1
+```
+
+`host-bridges.sh --apply` (and therefore the bootstrap) already runs
+these checks and exits non-zero on any mismatch.
+
+## Reboot persistence expectation
+
+After a reboot, NetworkManager autoconnects the five `lab-*` profiles
+(stored under `/etc/NetworkManager/system-connections/`), recreating
+`br-lan`/`br-sync`/`br-cloud` and the two macvlan shims with their
+addresses, and systemd applies
+`/etc/sysctl.d/99-pfsense-ha-lab.conf`. Re-run the verification commands
+above after every reboot before starting the domains. Persistence of
+the *network* does not autostart the libvirt domains themselves; start
+them explicitly as usual.
+
+## Teardown / reset (manual root commands, not scripted)
+
+Stop the VMs first, then remove the profiles in shim→bridge order:
+
+```bash
+virsh -c qemu:///system shutdown fw1   # and fw2; or destroy if stuck
+sudo nmcli connection delete lab-lan-shim lab-cloud-shim \
+  lab-br-lan lab-br-sync lab-br-cloud
+sudo rm /etc/sysctl.d/99-pfsense-ha-lab.conf
+sudo sysctl -w net.ipv4.ip_forward=0   # only if restoring the default
+```
+
+To reset and re-apply cleanly, just re-run the one-time bootstrap
+command above: it re-creates anything missing and updates the rest.

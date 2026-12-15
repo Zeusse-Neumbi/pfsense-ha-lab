@@ -6,7 +6,8 @@
 |---|---|
 | `domain-fw1.xml` / `domain-fw2.xml` | Modèles de domaine libvirt : machine `q35`, 1 vCPU, 2 Go de RAM, ISO unattended pfSense CE 2.7.2 sur CD-ROM SATA, disque virtio + 3 NIC virtio épinglés aux slots PCI hérités 7 (disque) et 4/5/6 (WAN/LAN/SYNC) du bus 0, démarrage `hd` puis `cdrom`, `<cpu mode='host-passthrough'>`, série + console (pty), graphiques VNC |
 | `build-unattended-iso.sh` | Reconstruit une ISO pfSense CE 2.7.2 pour une installation sans surveillance : corrige `rc.local`/`auto`, remplace `scriptedpart` par celui de FreeBSD 14.1, et ajoute dans loader.conf la console série (`comconsole,vidconsole`) ainsi que les chargements de modules virtio/e1000 (`virtio_load`, `virtio_pci_load`, `virtio_blk_load`, `if_vtnet_load`, `if_em_load`). Exige `xorriso`, `growisofs`, `curl`, `xz` ; télécharge l’ISO boot-only FreeBSD 14.1 depuis le miroir d’archive sauf si `FREEBSD_ISO` est défini |
-| `host-bridges.sh` | **Vérification seule par défaut** : affiche les ponts/shim qu'il créerait. `--apply` exige `LAB_CONFIRM=YES` et root |
+| `host-bridges.sh` | Réseau hôte persistant via NetworkManager. **Vérification seule par défaut** (affiche les commandes planifiées, ne change rien ; `--help` affiche l’usage). `--apply` exige root + `LAB_CONFIRM=YES` ; crée/met à jour `lab-br-lan`/`lab-br-sync`/`lab-br-cloud` + `lab-lan-shim`/`lab-cloud-shim` (autoconnect, STP/multicast-snooping désactivés, `br-sync` sans adresse), persiste `ip_forward` et vérifie le résultat |
+| `root-bootstrap.sh` | Unique point d’entrée root relu (aucun argument accepté) : installe les paquets hôte manquants, exécute `host-bridges.sh --apply`, persiste le forwarding, vérifie ; journalise dans `/var/log/pfsense-ha-lab-bootstrap.log`. Seul chemin sudo sans mot de passe (sudoers restreint, sans argument) — voir le runbook host-network |
 | `cloud-nat.nft` | Masquerade nftables pour le segment cloud (NAT hôte via `cloud-shim`) |
 
 ## Choix de modèle non négociables (voir le protocole de recherche)
@@ -34,8 +35,14 @@
 - Aucun snapshot n’a encore été pris, et le réseau hôte (ponts/shims/nft/
   iptables) était éphémère et perdu lors du redémarrage du 2026-12-15 —
   les domaines libvirt ont persisté mais étaient arrêtés. La récupération
-  est suivie dans les issues #9–#12 et #13/#14 ; persister la configuration
-  hôte via les scripts du dépôt ci-dessus.
+  est suivie dans les issues #9–#12 et #13/#14.
+- La persistance du réseau hôte est désormais scriptée (M1 #9/#12) :
+  profils NetworkManager (autoconnect) + sysctl forwarding via
+  `host-bridges.sh` / `root-bootstrap.sh` — voir le
+  [runbook host-network](../../docs/fr/runbooks/host-network.md).
+  Exécuter la commande unique
+  `sudo ".../infra/kvm/root-bootstrap.sh"` (sans argument) pour
+  l’appliquer sur l’hôte ; les règles NAT/firewall restent M2 (#13).
 
 Définir un domaine à partir d’un modèle (déjà utilisé pour les installations
 FW1/FW2) : `virsh define domain-fw1.xml`.
