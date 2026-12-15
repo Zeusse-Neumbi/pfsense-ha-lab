@@ -34,18 +34,38 @@ reproductibles et l'absence de secrets dans git. Elles sont appliquées par
 - Référencez aussi l'issue dans le corps du commit, par exemple
   `Refs #3 #4 #5`, afin que l'historique reste compréhensible sans ouvrir
   la PR.
+- Préservez le quota de revues CodeRabbit : regroupez les commits en un
+  seul push, gardez les PR en cours en brouillon jusqu'à ce qu'elles
+  soient prêtes, et ne poussez pas de correctifs spéculatifs un commit à
+  la fois. Chaque push révoque une approbation CodeRabbit et consomme une
+  revue.
 
 ## `main` protégée
 
-`main` est protégée et accessible uniquement par pull request :
+`main` est protégée et accessible uniquement par pull request.
+**Ne fusionnez jamais sans l'approbation CodeRabbit** (voir
+`docs/fr/07-coderabbit.md`) :
 
 - historique linéaire (rebase ou squash-merge ; pas de merge commits),
 - les vérifications requises doivent réussir (`hygiene`, `python`,
-  `pr-policy`),
+  `pr-policy`, `CodeRabbit`), avec une branche strictement à jour,
+- une revue `APPROVED` de `coderabbitai[bot]` doit être présente sur le
+  commit de tête (1 revue d'approbation requise ; les approbations
+  périmées sont révoquées à chaque nouveau push), ainsi qu'un contrôle
+  `CodeRabbit` `Finished`/réussi,
 - toutes les conversations de relecture doivent être résolues avant la
   fusion,
 - les force-pushes et la suppression de la branche sont interdits pour
-  `main`.
+  `main`, et il n'y a pas de contournement administrateur.
+
+Si CodeRabbit ne peut pas relire (en file, limité par le quota, en
+erreur, annulé, en pause ou ignoré), la PR reste ouverte : attendez le
+renouvellement de la fenêtre de quota, demandez
+`@coderabbitai full review`, traitez les constats éventuels en un seul
+push groupé, et relisez l'approbation sur le nouveau commit de tête avant
+de fusionner. Ne passez jamais `approve_on_skipped_review` à `true` et
+n'utilisez jamais le raccourci d'auteur `@coderabbitai approve` pour
+contourner une approbation absente.
 
 ## Règles de preuve (append-only)
 

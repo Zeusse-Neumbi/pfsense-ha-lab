@@ -13,14 +13,28 @@ reviews:
   abort_on_close: true
   review_progress: true
   commit_status: true
-  fail_commit_status: false
+  # Gating (policy: "Never merge without CodeRabbit approval", see
+  # docs/en/07-coderabbit.md): a review that stops because of an error is
+  # reported as a failed check, so the required `CodeRabbit` check blocks
+  # merging. Rate-limited reviews never fail the check; they are withheld
+  # by the approval settings below instead.
+  fail_commit_status: true
   poem: false
   in_progress_fortune: false
-  # Advisory only: the legacy request_changes_workflow key is a deprecated
-  # alias of auto_approvals.enabled in the current schema, so the modern
-  # key is set explicitly instead. CodeRabbit neither approves nor blocks.
+  # Automatic Approvals (Essentials plan or higher feature): submit a real GitHub
+  # review -- APPROVED only when the latest commit completed review,
+  # required threads are resolved, pre-merge checks pass, and risk limits
+  # are satisfied; REQUEST_CHANGES for blocking findings. It never merges.
+  # Keys verified against the official schema v2: `enabled`,
+  # `approve_on_skipped_review`, `allow_author_approval`.
   auto_approvals:
-    enabled: false
+    enabled: true
+    # Skipped (draft/file-limit) reviews withhold approval: no approval
+    # shortcut for a review that did not run. Never set this to true.
+    approve_on_skipped_review: false
+    # The PR author may not `@coderabbitai approve` their own PR; approval
+    # must come from a completed review. Never set this to true.
+    allow_author_approval: false
 
   auto_review:
     enabled: true
@@ -28,6 +42,9 @@ reviews:
     base_branches:
       - "^main$"
     auto_incremental_review: true
+    # Conserves the rolling review allowance on push-heavy branches.
+    # A pause is NOT an approval: no new approval is submitted for
+    # unreviewed pushes; resume with `@coderabbitai resume`.
     auto_pause_after_reviewed_commits: 2
 
   # Exclusions only: any include pattern would turn this list into an
@@ -96,7 +113,7 @@ reviews:
         Infrastructure as committed here is templates and examples only: KVM domain XML must stay well-formed (make check-xml), addresses must stay consistent with docs/en/02-address-plan.md, and inventory files must remain examples. Flag committed disk images, ISOs, captures, config.xml backups, vault files, or real credentials; flag hardcoded secrets or host paths that break on another machine. Disk and installer artefacts belong in the gitignored infra/kvm/images directory, never in git.
     - path: ".github/**"
       instructions: |
-        GitHub workflow conventions: PR titles use Conventional Commits and PR bodies link the issue with Closes #N or Refs #N plus Summary and Verification sections, enforced deterministically by the pr-policy CI job (tools/check_pr_metadata.py) and the pull request template. Workflow jobs keep least-privilege permissions (contents read, pull-requests read), reference actions by major-version tags as in the existing ci.yml, and never embed secrets. Flag any change that weakens the required checks hygiene, python, or pr-policy, or that adds a step needing a secret this repository does not have. Issue and PR templates stay English-only canonical text.
+        GitHub workflow conventions: PR titles use Conventional Commits and PR bodies link the issue with Closes #N or Refs #N plus Summary and Verification sections, enforced deterministically by the pr-policy CI job (tools/check_pr_metadata.py) and the pull request template. Workflow jobs keep least-privilege permissions (contents read, pull-requests read), reference actions by major-version tags as in the existing ci.yml, and never embed secrets. Flag any change that weakens the required checks hygiene, python, pr-policy, or CodeRabbit, or that weakens the required CodeRabbit approval (auto_approvals, allow_author_approval, approve_on_skipped_review) in .coderabbit.yaml, or that adds a step needing a secret this repository does not have. Issue and PR templates stay English-only canonical text.
     - path: "experiments/**"
       instructions: |
         Experiment protocols (E01 to E08) are reviewed and merged before anything runs: hypothesis first, results second. Flag a protocol change that drops repetitions or pass/fail criteria, edits results instead of appending a new run, or changes only one of the README.en.md / README.fr.md twins.

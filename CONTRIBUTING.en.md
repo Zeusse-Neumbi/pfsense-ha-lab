@@ -31,15 +31,32 @@ enforced by `make check` and by CI on every pull request.
   `.github/PULL_REQUEST_TEMPLATE.md`). The `pr-policy` CI job checks this.
 - Reference the issue in the commit body too, e.g. `Refs #3 #4 #5`, so the
   history stays intelligible without opening the PR.
+- Conserve the CodeRabbit review allowance: batch commits into a single
+  push, keep work-in-progress PRs as drafts until they are ready, and do
+  not push speculative fixes one commit at a time. Every push dismisses a
+  CodeRabbit approval and spends a review.
 
 ## Protected `main`
 
-`main` is protected and PR-only:
+`main` is protected and PR-only. **Never merge without CodeRabbit
+approval** (see `docs/en/07-coderabbit.md`):
 
 - linear history (rebase or squash-merge; no merge commits),
-- required status checks must pass (`hygiene`, `python`, `pr-policy`),
+- required status checks must pass (`hygiene`, `python`, `pr-policy`,
+  `CodeRabbit`), with the branch strict/up-to-date,
+- a `coderabbitai[bot]` `APPROVED` review must be present on the head
+  commit (1 approving review required; stale approvals are dismissed on
+  new pushes), together with a `Finished`/successful `CodeRabbit` check,
 - all review conversations must be resolved before merging,
-- force-pushes and branch deletion are forbidden for `main`.
+- force-pushes and branch deletion are forbidden for `main`, and there is
+  no admin bypass.
+
+If CodeRabbit cannot review (queued, rate-limited, errored, cancelled,
+paused, or skipped), the PR stays open: wait for the allowance window,
+request `@coderabbitai full review`, resolve any findings in one batched
+push, and re-read the approval on the new head commit before merging.
+Never set `approve_on_skipped_review: true` or use the author
+`@coderabbitai approve` shortcut to work around a missing approval.
 
 ## Evidence rules (append-only)
 

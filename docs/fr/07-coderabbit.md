@@ -9,57 +9,122 @@ appartenant à l'application `coderabbitai` (et non `github-actions`), et
 aucun fichier de workflow, secret ou jeton de ce dépôt n'intervient dans
 sa production. Ce document consigne ce qui est configuré dans
 [`.coderabbit.yaml`](../../.coderabbit.yaml) (racine du dépôt), comment
-l'activer, et ce que signifie réellement son état `pending` sur les PR
-récentes.
+l'activer, et la porte de fusion qu'il impose désormais.
+
+**Politique : ne jamais fusionner sans l'approbation CodeRabbit.** Une PR
+ne peut fusionner que lorsque son commit de tête porte une revue
+CodeRabbit terminée **et** une véritable revue GitHub `APPROVED` de
+`coderabbitai[bot]` (voir « Règle de fusion » ci-dessous). Un contrôle
+`CodeRabbit` vert seul ne vaut pas approbation : le succès du contrôle
+signifie seulement qu'une tentative de revue s'est terminée, et ses
+constats restent consultatifs tant que la porte d'approbation ci-dessous
+ne les transforme pas en blocage.
 
 ## Comment il fonctionne ici
 
 - L'application GitHub installée sur `Zeusse-Neumbi/pfsense-ha-lab` publie
   le check run `CodeRabbit` (et, lorsque `review_progress` est activé, sa
-  progression) directement sur le commit de tête de chaque PR. Du côté du
-  dépôt, la seule entrée est le fichier `.coderabbit.yaml`, versionné,
-  que CodeRabbit lit lors de la revue ; une PR issue d'une branche du même
-  dépôt ouverte par un membre utilise le fichier de sa propre branche, de
-  sorte que ce fichier est testé par la PR qui le modifie.
+  progression) directement sur le commit de tête de chaque PR et — lorsque
+  les Automatic Approvals sont activées — soumet son verdict comme une
+  véritable revue GitHub. Du côté du dépôt, la seule entrée est le fichier
+  `.coderabbit.yaml`, versionné, que CodeRabbit lit lors de la revue ; une
+  PR issue d'une branche du même dépôt ouverte par un membre utilise le
+  fichier de sa propre branche, de sorte que ce fichier est testé par la PR
+  qui le modifie. Les remplacements globaux du tableau de bord et la source
+  de configuration configurée ne doivent pas l'affaiblir (voir « Étapes
+  d'activation »).
 - Il n'y a délibérément **aucun** job `coderabbit` dans
   `.github/workflows/ci.yml`. Dupliquer l'application par un workflow CLI
   exigerait un secret de clé API que ce dépôt ne possède pas,
   consommerait le même quota de revues par développeur, et risquerait les
-  contrôles obligatoires. Les portes déterministes restent dans la CI :
-  `hygiene`, `python` et `pr-policy` sont les contrôles requis sur `main`
-  (protection de branche, vérifiée en lecture seule), et `make check`
-  reste hors-ligne et limité à la bibliothèque standard.
-- CodeRabbit est **consultatif**. `reviews.auto_approvals.enabled` vaut
-  `false` (la clé actuelle du schéma ; `reviews.request_changes_workflow`
-  n'en est que l'ancien alias déprécié), de sorte qu'il n'approuve ni ne
-  demande formellement de changements, et `reviews.fail_commit_status`
-  vaut `false`, de sorte qu'une revue en erreur se termine en neutre au
-  lieu de faire échouer le contrôle.
+  contrôles obligatoires. Les portes déterministes restent dans la CI, et
+  `make check` reste hors-ligne et limité à la bibliothèque standard.
+- Le blocage repose sur deux couches, car aucune ne suffit seule :
+  - `reviews.fail_commit_status: true` — une revue arrêtée par une erreur
+    est signalée comme un contrôle **en échec**, donc les erreurs
+    bloquent. Sans cela, une revue en erreur se terminait en neutre et
+    passait.
+  - `reviews.auto_approvals.enabled: true` (Automatic Approvals,
+    fonctionnalité du plan Essentials ou supérieur — « Essentials+ ») — CodeRabbit soumet une
+    véritable revue GitHub : `APPROVED` seulement lorsque la revue du
+    dernier commit est terminée, que les fils requis sont résolus, que
+    les contrôles pré-fusion passent et que les limites de risque
+    configurées sont satisfaites ; `REQUEST_CHANGES` en présence de
+    constats bloquants. Il ne fusionne jamais rien lui-même.
+  - `approve_on_skipped_review: false` — les revues ignorées (brouillon,
+    limite de fichiers, …) retiennent l'approbation. Ne jamais passer à
+    `true`.
+  - `allow_author_approval: false` — l'auteur de la PR ne peut pas
+    approuver sa propre PR avec `@coderabbitai approve`. Ne jamais passer
+    à `true`.
+  - Les revues ignorées, limitées par le quota, en erreur ou annulées
+    retiennent toutes l'approbation. Noter l'asymétrie : une revue limitée
+    par le quota ne *fait jamais échouer* le contrôle `CodeRabbit`, donc
+    le contrôle peut être vert alors que l'approbation est retenue — c'est
+    précisément pour cela que la règle d'approbation requise ci-dessous
+    existe.
+
+## Règle de fusion (protection de branche sur `main`)
+
+`main` exige les contrôles `hygiene`, `python`, `pr-policy` et
+`CodeRabbit` (strict : la branche doit être à jour), **et** 1 revue
+d'approbation avec révocation des approbations périmées à chaque nouveau
+push. Ce dépôt a un seul auteur : en pratique, l'approbation requise est
+la revue `APPROVED` de `coderabbitai[bot]` — il n'y a pas d'approbateur
+humain de repli.
+
+Le commit de tête d'une PR ne peut fusionner que lorsque **toutes** ces
+conditions sont réunies :
+
+1. tous les contrôles requis sont verts, y compris `CodeRabbit` ;
+2. le contrôle `CodeRabbit` est `Finished`/succès — et non neutre,
+   ignoré, limité par le quota, en pause ou annulé ;
+3. `coderabbitai[bot]` a soumis une revue `APPROVED` sur ce commit de
+   tête (tout nouveau push la révoque et consomme du quota de revue) ;
+4. tous les fils de conversation de relecture sont résolus ; et
+5. la branche est à jour par rapport à `main`, sans contournement
+   administrateur.
+
+Si CodeRabbit ne peut pas terminer une revue — en file, limitée par le
+quota, en erreur, annulée, en pause ou ignorée — **ne fusionnez pas**.
+Attendez le renouvellement de la fenêtre de quota
+(`@coderabbitai reviews remaining?`), puis demandez
+`@coderabbitai full review` ; traitez les constats, poussez-les en un
+seul lot, et relisez la nouvelle approbation avant de fusionner. Ne
+contournez jamais une approbation absente en passant
+`approve_on_skipped_review` à `true`, en utilisant le raccourci d'auteur
+`@coderabbitai approve`, ou par un contournement administrateur. Si le
+plan n'offre pas les Automatic Approvals (Essentials+ et un siège sont
+requis), les fusions restent bloquées jusqu'à résolution du plan/des
+sièges — escaladez au mainteneur ; ne contournez pas.
 
 ## État observé (2026-12-15, inspection en lecture seule)
 
-- L'application **est** installée : les PR #28 à #31 portent chacune un
-  check run `CodeRabbit` de l'application `coderabbitai`, et
-  `coderabbitai[bot]` a publié des commentaires (par ex. les runs Verify
-  sur #29 à #31). La fusion n'en a jamais été bloquée, car `CodeRabbit`
-  ne figure pas parmi les contextes requis (`hygiene`, `python`,
-  `pr-policy`).
-- Le contrôle restait en `queued` / « Review queued » avec le résumé
-  « CodeRabbit has received this pull request and queued it for review.
-  It will start automatically as soon as capacity opens. » Sur #29, il
-  s'est finalement terminé en `cancelled`. Cette formulation désigne la
-  **capacité de revue** (le quota glissant par développeur des plans
-  gratuits / par siège), et non la CI de ce dépôt : plusieurs PR ont été
-  ouvertes et poussées à quelques minutes d'intervalle le même matin, et
-  chaque push consomme une revue. Depuis l'intérieur du dépôt, on ne peut
-  pas distinguer avec certitude cette cause d'une inscription au tableau
-  de bord incomplète, d'un siège manquant ou de permissions d'application
-  absentes — les vérifications pour le mainteneur ci-dessous tranchent.
+- L'application **est** installée : les PR portent un check run
+  `CodeRabbit` de l'application `coderabbitai`, et `coderabbitai[bot]`
+  publie des commentaires et des revues.
+- La PR #33 a terminé sa revue ; les PR #34 à #37 restaient en `queued`
+  (« Review queued ») et la #38 s'est terminée en `cancelled`. Plusieurs
+  PR ont été fusionnées sans approbation CodeRabbit avant l'entrée en
+  vigueur de cette politique — à l'époque, `CodeRabbit` était seulement
+  consultatif (`auto_approvals.enabled: false`,
+  `fail_commit_status: false`) et ne figurait pas parmi les contrôles
+  requis. C'est la leçon que cette configuration encode désormais : un
+  signal CodeRabbit vert ou absent ne doit plus jamais être lu comme
+  « relu ».
+- Cette formulation désigne la **capacité de revue** (le quota glissant
+  par développeur des plans gratuits / par siège), et non la CI de ce
+  dépôt : plusieurs PR ont été ouvertes et poussées à quelques minutes
+  d'intervalle le même matin, et chaque push consomme une revue. Depuis
+  l'intérieur du dépôt, on ne peut pas distinguer avec certitude cette
+  cause d'une inscription au tableau de bord incomplète, d'un siège
+  manquant ou de permissions d'application absentes — les vérifications
+  pour le mainteneur ci-dessous tranchent.
 
 ## Résumé de la configuration
 
 Schéma V2 (validé par rapport au
-[`schema.v2.json`](https://www.coderabbit.ai/integrations/schema.v2.json)
+[`schema.v2.json`](https://coderabbit.ai/integrations/schema.v2.json)
 officiel ; voir la
 [référence de configuration](https://docs.coderabbit.ai/reference/configuration)
 et le [guide du fichier de configuration](https://docs.coderabbit.ai/configuration/file)) :
@@ -67,15 +132,18 @@ et le [guide du fichier de configuration](https://docs.coderabbit.ai/configurati
 | Réglage | Valeur ici | Raison |
 |---|---|---|
 | `language` / `tone_instructions` | `en-US`, ton concis citant les règles | Le code, les modèles et les commits sont canoniquement en anglais dans ce dépôt |
-| `reviews.profile` | `chill` | Retour équilibré, sans le bruit du profil `assertive` |
+| `reviews.profile` | `chill` | Ton de la revue uniquement ; n'affecte pas le blocage (approbation/attente) |
 | `reviews.high_level_summary` | `true` (+ instructions) | Le résumé doit signaler les jumeaux bilingues, les runs de preuve, les secrets, l'issue liée |
 | `reviews.abort_on_close` | `true` | Arrêter le travail sur une PR fermée ou fusionnée |
 | `reviews.review_progress` / `commit_status` | `true` / `true` | Check run `CodeRabbit` visible, repli en statut de commit conservé |
-| `reviews.fail_commit_status` | `false` | Une erreur CodeRabbit ne doit jamais bloquer la fusion (voir la politique des contrôles requis) |
+| `reviews.fail_commit_status` | `true` | Une revue en erreur fait échouer le contrôle requis et bloque la fusion (les revues limitées par le quota ne font jamais échouer le contrôle ; l'approbation est retenue à la place) |
+| `reviews.auto_approvals.enabled` | `true` | Soumettre une véritable revue GitHub : `APPROVED` seulement sur une revue du dernier commit terminée, fils résolus, contrôles pré-fusion verts et limites de risque satisfaites ; `REQUEST_CHANGES` pour les constats bloquants. Ne fusionne jamais |
+| `reviews.auto_approvals.approve_on_skipped_review` | `false` | Les revues ignorées retiennent l'approbation ; ne jamais passer à `true` |
+| `reviews.auto_approvals.allow_author_approval` | `false` | L'auteur de la PR ne peut pas s'auto-approuver avec `@coderabbitai approve` ; l'approbation doit venir d'une revue terminée |
 | `reviews.auto_review.enabled` | `true` | Revue automatique des PR à l'ouverture |
 | `reviews.auto_review.drafts` | `false` | Les brouillons sont ignorés par défaut ; le passage en « prêt » déclenche la première revue |
 | `reviews.auto_review.base_branches` | `["^main$"]` | Cible explicite (`main` est aussi la branche par défaut, donc ceci est une ceinture de sécurité) |
-| `reviews.auto_review.auto_pause_after_reviewed_commits` | `2` | Préserve le quota horaire sur les branches d'agents à pushes fréquents ; `@coderabbitai resume` réactive |
+| `reviews.auto_review.auto_pause_after_reviewed_commits` | `2` | Préserve le quota glissant sur les branches d'agents à pushes fréquents. Une pause n'est **pas** une approbation — aucune approbation n'est soumise pour les pushes non relus ; `@coderabbitai resume` réactive |
 | `reviews.path_filters` | exclusions uniquement | Images/ISO/captures/`config.xml`/secrets/`__pycache__` exclus ; un motif d'inclusion transformerait la liste en liste blanche et sauterait le code, la doc et la config hors liste |
 | `reviews.path_instructions` | 12 entrées | Jumeaux bilingues, preuves append-only, gardes dry-run shell, outils stdlib uniquement, modèles d'infra, conventions GitHub, protocoles d'expérience |
 | `reviews.tools` | shellcheck, ruff, yamllint, actionlint, gitleaks | Miroir des linters et portes que ce dépôt utilise réellement |
@@ -87,49 +155,54 @@ absent ou périmé (la règle
 `tools/check_i18n.py`) ; `results/raw/**` signale toute modification d'un
 run existant et vérifie le contrat `metadata.json` par rapport à
 `results/metadata.schema.json` et à
-`docs/fr/06-evidence-policy.md` ; `**/*.sh` et `harness/**` exigent le
+`docs/en/06-evidence-policy.md` ; `**/*.sh` et `harness/**` exigent le
 motif sûr par défaut de `harness/inject_fault.sh` (affichage seul, sauf
 `--apply` plus `LAB_CONFIRM=YES`, `set -euo pipefail`, expansions
 guillemetées) ; `tools/**/*.py` exige des vérificateurs hors-ligne et
 stdlib uniquement, avec tests ; `infra/**` n'autorise que des modèles et
-des exemples ; `.github/**` protège les contrôles requis et les
+des exemples ; `.github/**` protège les contrôles requis — y compris
+`CodeRabbit` et les réglages d'approbation de ce fichier — et les
 conventions « Conventional Commits » et liaison d'issue.
 
 ## Étapes d'activation (mainteneur / orchestrateur)
 
 Fusionner `.coderabbit.yaml` est nécessaire mais insuffisant — le côté
-application est hors du dépôt :
+application et la protection de branche sont hors du dépôt :
 
 1. Dans le tableau de bord CodeRabbit
    ([app.coderabbit.ai](https://app.coderabbit.ai)), vérifier que
    l'organisation existe, que ce dépôt est activé, que l'auteur de la PR
-   détient un siège (ou que le quota gratuit est visé), et que
-   l'installation de l'application GitHub accorde les permissions
-   nécessaires pour publier des check runs ou des statuts de commit et
-   commenter les PR (Checks ou Commit statuses en lecture/écriture, plus
-   Pull requests en lecture/écriture).
-2. Fusionner cette configuration par une PR normale, puis ouvrir (ou
+   détient un siège, et que le plan inclut les Automatic Approvals
+   (**Essentials+** ; sans cela, aucune revue `APPROVED` du robot n'est
+   jamais soumise et les fusions restent bloquées — escaladez, ne
+   contournez pas). Vérifier que l'installation de l'application GitHub
+   accorde les permissions nécessaires pour publier des check runs ou des
+   statuts de commit, commenter les PR et soumettre des revues (Checks ou
+   Commit statuses en lecture/écriture, plus Pull requests en
+   lecture/écriture). Vérifier que les remplacements globaux du tableau de
+   bord et la source de configuration n'affaiblissent pas le fichier du
+   dépôt : une branche de PR ne doit pas pouvoir désactiver les
+   approbations, activer `approve_on_skipped_review`, ni réactiver
+   l'auto-approbation de l'auteur.
+2. Dans la protection de branche GitHub de `main`, exiger les contrôles
+   `hygiene`, `python`, `pr-policy` et `CodeRabbit` avec des branches
+   strictement à jour, exiger 1 revue d'approbation avec révocation des
+   approbations périmées à chaque nouveau push, exiger la résolution des
+   conversations, et appliquer les règles aux administrateurs aussi (pas
+   de contournement administrateur). Ce dépôt ayant un seul auteur,
+   l'approbateur effectif est `coderabbitai[bot]`.
+3. Fusionner cette configuration par une PR normale, puis ouvrir (ou
    pousser sur) une PR et suivre le contrôle `CodeRabbit`. Commenter
    `@coderabbitai configuration` sur la PR pour afficher la configuration
    résolue réellement utilisée, et `@coderabbitai full review` pour
    forcer une revue fraîche.
-3. **Politique des contrôles requis :** garder `CodeRabbit` *hors* des
-   contrôles requis tant que plusieurs revues consécutives ne se sont
-   pas terminées avec succès. Une revue en file bloquerait sinon la
-   fusion indéfiniment (exactement l'état vu sur #28 à #31). Même
-   ensuite, noter la sémantique : les revues ignorées, mises en pause ou
-   limitées *passent* un contrôle requis, et avec
-   `fail_commit_status: false` les erreurs passent aussi — un contrôle
-   `CodeRabbit` requis garantit « une tentative de revue s'est
-   terminée », et non « une revue a eu lieu ». Si le mainteneur souhaite
-   la garantie forte, le suivi est `fail_commit_status: true` plus des
-   approbations humaines requises, décidé et appliqué dans les réglages
-   de protection de branche GitHub, pas ici.
 4. Dépenser le quota délibérément : regrouper les commits en un seul
    push, garder les PR en cours en brouillon, et utiliser
    `@coderabbitai pause` / `resume` sur les longues branches (voir les
    [limites de débit](https://docs.coderabbit.ai/management/rate-limits)
    et [quand les revues tournent](https://docs.coderabbit.ai/pr-reviews/when-reviews-run)).
+   Chaque push révoque l'approbation précédente et consomme du quota ;
+   relisez donc l'approbation sur le commit de tête juste avant la fusion.
 
 ## Alternative locale (optionnelle, hors CI)
 
@@ -143,29 +216,36 @@ GitHub relit déjà chaque PR. `make check` ne valide pas non plus
 `.coderabbit.yaml` intentionnellement : les outils sous `tools/` sont
 limités à la bibliothèque standard et PyYAML n'est pas garanti sur le
 runner CI. Valider le fichier localement avec l'un des moyens
-disponibles :
+disponibles, et inspecter l'état réel de la PR, des contrôles et de la
+protection en lecture seule avec `gh` :
 
 ```bash
 python3 -c 'import yaml; yaml.safe_load(open(".coderabbit.yaml"))'   # syntaxe
 coderabbit config validate                                             # si la CLI est installée
-curl -fsSL https://www.coderabbit.ai/integrations/schema.v2.json -o /tmp/schema.v2.json
-python3 -c 'import json,yaml,jsonschema; jsonschema.validate(yaml.safe_load(open(".coderabbit.yaml")), json.load(open("/tmp/schema.v2.json")))'
+curl -fsSL https://coderabbit.ai/integrations/schema.v2.json -o /tmp/opencode/schema.v2.json
+python3 -c 'import json,yaml,jsonschema; jsonschema.validate(yaml.safe_load(open(".coderabbit.yaml")), json.load(open("/tmp/opencode/schema.v2.json")))'
+gh pr checks <N>                                                       # états des contrôles sur le commit de tête
+gh pr view <N> --json reviews,reviewDecision,statusCheckRollup         # revue APPROVED du robot sur la tête ?
+gh api repos/Zeusse-Neumbi/pfsense-ha-lab/branches/main/protection     # contrôles requis + approbations
 ```
 
 ## Dépannage
 
 | Symptôme | Cause probable | Action |
 |---|---|---|
-| Contrôle bloqué en `queued` / « Review queued » | Quota épuisé ou capacité indisponible (limite glissante par développeur) ; plusieurs PR/pushes en peu de temps | `@coderabbitai reviews remaining?`, attendre le renouvellement de la fenêtre, regrouper les pushes ; vérifier sièges/plan au tableau de bord |
+| Contrôle bloqué en `queued` / « Review queued » | Quota épuisé ou capacité indisponible (limite glissante par développeur) ; plusieurs PR/pushes en peu de temps | `@coderabbitai reviews remaining?`, attendre le renouvellement de la fenêtre, regrouper les pushes ; vérifier sièges/plan au tableau de bord. Ne fusionnez pas : aucune approbation n'existe |
 | Aucune revue sur une PR brouillon | `auto_review.drafts: false` (par conception) | Passer la PR en « prêt », ou commenter `@coderabbitai review` |
-| La revue s'arrête après quelques pushes | `auto_pause_after_reviewed_commits: 2` a mis les revues automatiques en pause | `@coderabbitai resume` (remet le compteur à zéro) ou `@coderabbitai review` |
+| La revue s'arrête après quelques pushes | `auto_pause_after_reviewed_commits: 2` a mis les revues automatiques en pause. Une pause n'est pas une approbation | `@coderabbitai resume` (remet le compteur à zéro) ; le nouveau push est alors relu et l'approbation relue sur le commit de tête |
 | Aucun contrôle `CodeRabbit` du tout | Application non installée/activée, webhook perdu, ou permission Checks/statut de commit absente | Le mainteneur revérifie l'installation et les permissions au tableau de bord, puis `@coderabbitai full review` |
-| « No files to review » / revue ignorée | Tous les fichiers changés correspondent à `path_filters` (par ex. uniquement images, captures ou `config.xml`) | Attendu pour les PR d'artefacts seuls ; l'hygiène CI interdit toujours de les committer |
-| « Review rate limited » mais contrôle vert | Quota atteint ; le contrôle passe par conception pour ne jamais bloquer la fusion | Attendre, puis demander une revue manuellement |
-| Contrôle en échec / erreur neutre | La revue a échoué (résumé non publié, délais) | `@coderabbitai full review` rejoue le même commit ; avec `fail_commit_status: false`, elle ne bloque jamais la fusion |
-| Changement de config apparemment ignoré | Règles de branche source de la PR, ou erreur d'analyse silencieusement retombée sur les défauts | `@coderabbitai configuration` affiche la config effective ; chercher un avertissement d'analyse dans le résumé de la PR |
+| « No files to review » / revue ignorée | Tous les fichiers changés correspondent à `path_filters` (par ex. uniquement images, captures ou `config.xml`), ou la revue a été ignorée autrement | Attendu pour les PR d'artefacts seuls ; l'hygiène CI interdit toujours de les committer. Avec `approve_on_skipped_review: false`, aucune approbation n'est soumise — ne fusionnez pas une telle PR dans `main` sans revue terminée |
+| « Review rate limited » mais contrôle vert | Quota atteint ; les revues limitées ne font jamais échouer le contrôle, mais l'approbation est retenue | Ne fusionnez pas sur le contrôle vert. Attendre le renouvellement de la fenêtre, puis `@coderabbitai full review` |
+| Contrôle en échec / erreur | La revue a échoué (résumé non publié, délais) ; avec `fail_commit_status: true`, le contrôle requis échoue | `@coderabbitai full review` rejoue le même commit ; traitez les constats, poussez en un seul lot, relisez l'approbation |
+| `REQUEST_CHANGES` ou aucune revue `APPROVED` | Constats bloquants, fils non résolus, ou commit de tête non relu/périmé | Traitez les constats et les fils, poussez en un seul lot, et relisez la nouvelle approbation sur le nouveau commit de tête. Chaque push révoque l'ancienne approbation |
+| Les revues se terminent mais n'approuvent jamais | Le plan n'offre pas les Automatic Approvals (Essentials+ requis), un remplacement du tableau de bord les désactive, ou les limites de risque ne sont pas satisfaites | Le mainteneur corrige plan/sièges/config source du tableau de bord ; ne contournez pas et n'activez pas `approve_on_skipped_review` |
+| Changement de config apparemment ignoré | Les remplacements globaux/config source du tableau de bord remplacent le fichier du dépôt, ou erreur d'analyse silencieusement retombée sur les défauts | `@coderabbitai configuration` affiche la config effective ; chercher un avertissement d'analyse dans le résumé de la PR |
 
 Lectures complémentaires : [sémantique du contrôle de statut](https://docs.coderabbit.ai/pr-reviews/status-check),
+[automatic approvals](https://docs.coderabbit.ai/pr-reviews/automatic-approvals),
 [filtres de fichiers](https://docs.coderabbit.ai/pr-reviews/which-files).
 Les règles de preuve, de bilinguisme et de secrets que les instructions
 par chemin appliquent sont définies dans `CONTRIBUTING.fr.md`,
