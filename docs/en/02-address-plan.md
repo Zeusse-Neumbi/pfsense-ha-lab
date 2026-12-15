@@ -31,11 +31,16 @@ Filter Host IDs: FW1=`1`, FW2=`2` (must differ). pfsync peer IPs are crossed
 |---|---|---|
 | web | `10.10.20.10` | nginx HTTP server (base-topology web server) |
 | dns | `10.10.20.11` | dnsmasq (base-topology DNS; AD deviation — see matrix) |
-| syslog | `10.10.20.12` | central log collector (monitoring-lite) |
+| syslog *(core/default)* | `10.10.20.12` | central log collector (monitoring-lite; core/default service, no profile) |
 | linuxsrv *(optional VM, off by default)* | `10.10.20.13` | dedicated Linux endpoint if a VM endpoint is needed |
+| elasticsearch *(profile `elastic`, optional/heavy, off by default)* | `10.10.20.14` | optional heavy Elasticsearch, only on demand |
 | client | `10.10.20.100` | Alpine test client (ping/curl/ssh/iperf3) |
 | kali *(profile `attack`)* | `10.10.20.101` | Kali CLI tools container |
 | cloud-tester *(on `br-cloud`)* | `10.10.10.100` | WAN-side tester for VIP/port-forward tests |
 
+Core/default services (no profile): `web`, `dns`, `syslog`, `client`, and
+(on `br-cloud`) `cloud-tester`. `kali` is profile `attack`;
+`elasticsearch` is profile `elastic` (heavy, off by default).
+
 Reserved / never allocated by DHCP or Docker IPAM: `.1` (cloud gateway),
-`.2` (lan-shim), `.10`–`.13`, `.100`–`.101`, `.252`, `.253`, `.254`.
+`.2` (lan-shim), `.10`–`.13`, `.14` (elastic), `.100`–`.101`, `.252`, `.253`, `.254`.

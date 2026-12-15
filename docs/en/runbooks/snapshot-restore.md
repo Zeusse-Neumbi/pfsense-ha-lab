@@ -13,10 +13,15 @@ Canonical checkpoints (libvirt internal/qcow2 snapshots):
 | `ha-working-pfsync-off` | Derived from `ha-working`, pfsync disabled (E04 ablation) |
 
 ```bash
-virsh snapshot-list fw1
-virsh snapshot-create-as fw1 ha-working "CARP up, FW1 MASTER"
-virsh snapshot-revert fw1 ha-working   # restore point-in-time state
+virsh -c qemu:///system snapshot-list fw1
+virsh -c qemu:///system snapshot-create-as fw1 ha-working "CARP up, FW1 MASTER"
+virsh -c qemu:///system snapshot-revert fw1 ha-working   # restore point-in-time state
 ```
+
+> Note: for a non-root user, a bare `virsh` invocation defaults to
+> `qemu:///session` and shows no system domains; the lab domains live on
+> `qemu:///system`, so always pass `-c qemu:///system` (or set
+> `LIBVIRT_DEFAULT_URI=qemu:///system`).
 
 Rules: snapshot only from a known state; restore `ha-working` before every
 experiment run; a snapshot is not a backup — also export `config.xml`

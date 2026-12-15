@@ -1,7 +1,8 @@
 # pfSense HA lab — LAN/cloud satellite containers (macvlan, fixed IPs).
 # Networks lab-lan / lab-cloud are EXTERNAL: create them first with
 # create-networks.sh (Phase 4). Nothing here is pulled by the scaffold;
-# pin image digests at first pull in Phase 4 and record them in the build log.
+# pin image digests at first pull in Phase 4 — digests MUST be pinned before
+# experiments begin and recorded in the build log.
 name: pfsense-ha-lab
 
 services:
@@ -32,7 +33,6 @@ services:
   syslog:
     image: rsyslog/rsyslog:latest
     container_name: lab-syslog
-    profiles: ["monitoring"]
     restart: "no"
     mem_limit: 128m
     networks:

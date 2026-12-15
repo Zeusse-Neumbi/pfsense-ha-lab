@@ -17,8 +17,8 @@ redémarrage, contrairement au mode maintenance.
 ## Basculement non planifié
 
 ```bash
-virsh destroy fw1     # perte de courant simulée (expériences E03/E04)
-virsh start fw1       # retour : FW1 reprend MASTER par préemption
+virsh -c qemu:///system destroy fw1     # perte de courant simulée (expériences E03/E04)
+virsh -c qemu:///system start fw1       # retour : FW1 reprend MASTER par préemption
 ```
 
 Surveiller les pings continus depuis le conteneur client pendant toute

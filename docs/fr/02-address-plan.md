@@ -32,11 +32,16 @@ n'existe **que sur FW1**.
 |---|---|---|
 | web | `10.10.20.10` | serveur HTTP nginx (serveur web de la topologie de base) |
 | dns | `10.10.20.11` | dnsmasq (DNS de la topologie de base ; écart AD — voir matrice) |
-| syslog | `10.10.20.12` | collecteur central de journaux (monitoring léger) |
+| syslog *(core/par défaut)* | `10.10.20.12` | collecteur central de journaux (monitoring léger ; service core/par défaut, sans profil) |
 | linuxsrv *(VM optionnelle, éteinte par défaut)* | `10.10.20.13` | endpoint Linux dédié si une VM endpoint est nécessaire |
+| elasticsearch *(profil `elastic`, optionnel/lourd, éteint par défaut)* | `10.10.20.14` | Elasticsearch optionnel et lourd, seulement à la demande |
 | client | `10.10.20.100` | client de test Alpine (ping/curl/ssh/iperf3) |
 | kali *(profil `attack`)* | `10.10.20.101` | conteneur d'outils CLI Kali |
 | cloud-tester *(sur `br-cloud`)* | `10.10.10.100` | testeur côté WAN pour VIP/port-forward |
 
+Services core/par défaut (sans profil) : `web`, `dns`, `syslog`, `client`,
+et (sur `br-cloud`) `cloud-tester`. `kali` relève du profil `attack` ;
+`elasticsearch` relève du profil `elastic` (lourd, éteint par défaut).
+
 Réservées / jamais allouées par le DHCP ni l'IPAM Docker : `.1` (passerelle
-cloud), `.2` (lan-shim), `.10`–`.13`, `.100`–`.101`, `.252`, `.253`, `.254`.
+cloud), `.2` (lan-shim), `.10`–`.13`, `.14` (elastic), `.100`–`.101`, `.252`, `.253`, `.254`.
