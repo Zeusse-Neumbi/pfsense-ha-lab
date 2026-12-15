@@ -78,14 +78,37 @@ Recovery:
    confirm the intended checkpoint exists on the node whose revert
    failed (per-node names: `fw1-clean` only on fw1, `fw2-clean`
    only on fw2; `fw-clean` on both).
-3. Fix the cause, then retry **only the failed revert** and re-check
-   both nodes' states before starting the pair.
+3. Fix the cause, then complete **every pending revert** before
+   starting either node: retry the failed revert **and any revert
+   the `&&` chain skipped** — e.g. if the fw1 revert failed, the
+   fw2 revert was never attempted, even though both nodes can
+   report `shut off`. Re-run `snapshot-revert` for both nodes (at
+   minimum the failed and every skipped revert), then re-check
+   both nodes' states before starting the pair. Never leave a
+   skipped revert pending while starting the other node.
 4. If the pair cannot be completed that way (e.g. the checkpoint
    is missing on one node), leave both nodes shut off and restore
    the pair by another verified route on **both** nodes — e.g.
    restore the exported `config.xml` backups, or recreate the pair
    checkpoint from the same verified state on both nodes. Never
-   start a mismatched pair.
+   start a mismatched pair. The `pfrestore.py` GUI restore needs
+   a *running* node, so restore the backups **one node at a time,
+   isolated**: keep the other node shut off for the whole
+   operation (no sync/CARP/XMLRPC peer is running; `br-sync` has
+   no host interface, so there is no sync traffic to a shut-off
+   peer), start **only** the target node with
+   `virsh -c qemu:///system start fwX` (never `golden.py start`,
+   which starts both), wait until its GUI is reachable, run
+   `pfrestore.py` for that node only (for an ambiguous response
+   its verification readback additionally needs TLS-verified
+   HTTPS — pass `--ca-file`), wait out any reboot it triggers
+   and verify the node, then **shut the target node off again
+   and confirm `shut off` before touching the other node** —
+   never leave a restored node running against an unrestored
+   peer. Repeat for the second node with its own backup. Only
+   once **both** nodes are restored and verified and both are
+   shut off may you start the pair together
+   (`golden.py start`, then `verify`).
 
 ### Restoring an active (running) snapshot, e.g. `ha-working`
 
@@ -108,9 +131,19 @@ virsh -c qemu:///system resume fw2 &&
 ```
 
 If either paused revert fails, apply the same STOP/recovery rule:
-resume **neither** node, keep the successfully reverted node paused
-(or shut it off), fix the cause, retry only the failed revert, and
-resume the pair only once both have succeeded.
+resume **neither** node, keep the successfully reverted node paused,
+fix the cause, then complete **every pending revert** before
+resuming either node — retry the failed revert **and any revert
+the `&&` chain skipped** (e.g. if the fw1 `--paused` revert
+failed, fw2 was never attempted; re-running the already-succeeded
+`--paused` revert is harmless and keeps the chain simple: re-run
+both), and resume the pair only once both reverts have succeeded
+and both domains report `paused`. If the successfully reverted
+node was **shut off** instead of left paused, `virsh resume`
+cannot resume it: run `snapshot-revert --paused` **again** for
+that node first (this returns it to the checkpoint in the paused
+state), and only then — with both reverts succeeded and both
+nodes `paused` — resume the pair.
 
 Per-node-only alternative (intentional single-node rollback): revert
 `fw1-clean` on `fw1` **and** `fw2-clean` on `fw2`, again with both

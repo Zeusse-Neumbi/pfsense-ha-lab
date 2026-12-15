@@ -82,16 +82,39 @@ lancer `golden.py start` : il démarrerait les deux nœuds dans des
    nœud dont le revert a échoué (noms par nœud : `fw1-clean`
    seulement sur fw1, `fw2-clean` seulement sur fw2 ; `fw-clean`
    sur les deux).
-3. Corriger la cause, puis réessayer **seulement le revert en
-   échec** et revérifier l'état des deux nœuds avant de démarrer
-   la paire.
+3. Corriger la cause, puis terminer **chaque revert en attente**
+   avant de démarrer l'un ou l'autre nœud : réessayer le revert en
+   échec **et tout revert sauté par la chaîne `&&`** — p. ex. si le
+   revert de fw1 a échoué, celui de fw2 n'a jamais été tenté, même
+   si les deux nœuds peuvent indiquer `shut off`. Relancer
+   `snapshot-revert` pour les deux nœuds (au minimum le revert en
+   échec et chaque revert sauté), puis revérifier l'état des deux
+   nœuds avant de démarrer la paire. Ne jamais laisser un revert
+   sauté en attente en démarrant l'autre nœud.
 4. Si la paire ne peut pas être complétée ainsi (p. ex. point de
    contrôle manquant sur un nœud), laisser les deux nœuds à l'arrêt
    et restaurer la paire par une autre voie vérifiée sur les
    **deux** nœuds — p. ex. restaurer les sauvegardes `config.xml`
    exportées, ou recréer le point de paire depuis le même état
    vérifié sur les deux nœuds. Ne jamais démarrer une paire
-   désaccordée.
+   désaccordée. La restauration GUI `pfrestore.py` exige un nœud
+   *en marche* : restaurer donc les sauvegardes **un nœud à la
+   fois, isolé** : garder l'autre nœud à l'arrêt pendant toute
+   l'opération (aucun pair de synchronisation/CARP/XMLRPC ne
+   tourne ; `br-sync` n'a aucune interface hôte, donc aucun trafic
+   de synchronisation vers un pair éteint), démarrer **seulement**
+   le nœud cible avec `virsh -c qemu:///system start fwX` (jamais
+   `golden.py start`, qui démarre les deux), attendre que son GUI
+   soit joignable, lancer `pfrestore.py` pour ce seul nœud (pour
+   une réponse ambiguë, sa relecture de vérification exige en
+   outre un HTTPS à TLS vérifié — passer `--ca-file`), attendre
+   tout redémarrage déclenché et vérifier le nœud, puis **éteindre
+   à nouveau le nœud cible et confirmer `shut off` avant de toucher
+   l'autre nœud** — ne jamais laisser un nœud restauré tourner face
+   à un pair non restauré. Répéter pour le second nœud avec sa
+   propre sauvegarde. Seulement lorsque **les deux** nœuds sont
+   restaurés et vérifiés et tous deux éteints, démarrer la paire
+   ensemble (`golden.py start`, puis `verify`).
 
 ### Restaurer un snapshot actif (VM en marche), p. ex. `ha-working`
 
@@ -117,9 +140,20 @@ virsh -c qemu:///system resume fw2 &&
 
 Si l'un des revert en pause échoue, appliquer la même règle
 STOP/récupération : ne reprendre **aucun** des deux nœuds, garder le
-nœud reverté avec succès en pause (ou l'éteindre), corriger la
-cause, réessayer seulement le revert en échec, et ne reprendre la
-paire que lorsque les deux ont réussi.
+nœud reverté avec succès en pause, corriger la cause, puis
+terminer **chaque revert en attente** avant de reprendre l'un ou
+l'autre nœud — réessayer le revert en échec **et tout revert sauté
+par la chaîne `&&`** (p. ex. si le revert `--paused` de fw1 a
+échoué, fw2 n'a jamais été tenté ; relancer le revert `--paused`
+déjà réussi est sans danger et simplifie la chaîne : relancer les
+deux), et ne reprendre la paire que lorsque les deux revert ont
+réussi et que les deux domaines indiquent `paused`. Si le nœud
+reverté avec succès a été **éteint** au lieu d'être laissé en
+pause, `virsh resume` ne peut pas le reprendre : relancer d'abord
+`snapshot-revert --paused` **à nouveau** pour ce nœud (cela le
+ramène au point de contrôle à l'état en pause), et seulement
+alors — les deux revert réussis et les deux nœuds `paused` —
+reprendre la paire.
 
 Alternative par nœud seul (retour volontaire d'un seul nœud) : reverter
 `fw1-clean` sur `fw1` **et** `fw2-clean` sur `fw2`, toujours les deux

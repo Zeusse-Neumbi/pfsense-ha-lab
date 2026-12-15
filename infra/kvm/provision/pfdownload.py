@@ -53,13 +53,18 @@ def positive_int(value: str) -> int:
     return number
 
 
-def ensure_private_parent(path: Path) -> None:
+def ensure_private_parent(path: Path) -> Path:
     """Create ``path.parent`` (and missing ancestors) with mode 0700.
 
     The parent is resolved first, so ``..`` components (or symlinks)
     cannot make a pre-existing directory look missing and get it
     chmodded: only directories that are genuinely created here are
     chmodded, and only ancestors at/above the resolved parent.
+    Returns the resolved destination path; callers must write to
+    that returned path, not the original, so a path such as
+    ``missing/../configs/file`` (with ``missing`` absent) writes
+    into the directory actually created instead of raising
+    ``FileNotFoundError`` on the un-normalized path.
     """
     parent = path.parent.resolve()
     missing = []
@@ -72,6 +77,7 @@ def ensure_private_parent(path: Path) -> None:
     parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     for directory in missing:
         directory.chmod(0o700)
+    return parent / path.name
 
 
 def write_private(path: Path, data: bytes) -> None:
@@ -81,15 +87,15 @@ def write_private(path: Path, data: bytes) -> None:
     pre-existing file never keeps a wider mode during the write, and a
     partial-write loop so no bytes are silently dropped.
     """
-    ensure_private_parent(path)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    resolved = ensure_private_parent(path)
+    fd = os.open(resolved, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
         os.fchmod(fd, 0o600)
         view = memoryview(data)
         while view:
             written = os.write(fd, view)
             if written == 0:
-                raise OSError(f"short write to {path}")
+                raise OSError(f"short write to {resolved}")
             view = view[written:]
     finally:
         os.close(fd)

@@ -138,7 +138,10 @@ def read_channels(stdout, stderr, channel=None) -> tuple[bytes, bytes]:
 
     If either reader fails, close the shared channel so the other
     reader unblocks instead of hanging the join, join both readers,
-    then re-raise the first failure.
+    then re-raise the first failure. The same closing happens when
+    Ctrl-C (``KeyboardInterrupt``) interrupts a join, so the
+    caller's ``finally: client.close()`` runs instead of non-daemon
+    readers keeping the process alive until EOF/timeout.
     """
     if channel is None:
         channel = getattr(stdout, "channel", None) or getattr(
@@ -157,20 +160,36 @@ def read_channels(stdout, stderr, channel=None) -> tuple[bytes, bytes]:
         threading.Thread(target=drain, args=("stdout", stdout)),
         threading.Thread(target=drain, args=("stderr", stderr)),
     ]
+    def close_channel() -> None:
+        if channel is not None:
+            try:
+                channel.close()
+            except Exception:  # noqa: BLE001 - readers are joined anyway
+                pass
+
     for thread in threads:
         thread.start()
-    while any(thread.is_alive() for thread in threads):
-        for thread in threads:
-            thread.join(timeout=0.1)
-        if errors:
-            if channel is not None:
-                try:
-                    channel.close()
-                except Exception:  # noqa: BLE001 - readers are joined anyway
-                    pass
-            break
+    interrupted: BaseException | None = None
+    try:
+        while any(thread.is_alive() for thread in threads):
+            for thread in threads:
+                thread.join(timeout=0.1)
+            if errors:
+                break
+    except BaseException as exc:  # Ctrl-C during a join, or any failure
+        interrupted = exc
+    if errors or interrupted is not None:
+        close_channel()
     for thread in threads:
-        thread.join()
+        while thread.is_alive():
+            try:
+                thread.join(timeout=0.1)
+            except KeyboardInterrupt as exc:
+                if interrupted is None:
+                    interrupted = exc
+                close_channel()
+    if interrupted is not None:
+        raise interrupted
     if errors:
         raise next(iter(errors.values()))
     return chunks.get("stdout", b""), chunks.get("stderr", b"")

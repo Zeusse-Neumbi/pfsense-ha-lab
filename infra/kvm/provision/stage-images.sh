@@ -30,7 +30,10 @@ cleanup_tmp() {
     rm -f -- "$tmp_iso"
   fi
 }
-trap cleanup_tmp EXIT
+# NOTE: no trap is armed yet. Cleanup is armed only after a temp file
+# has actually been created with mktemp in confirmed apply mode
+# (below), so check mode / unconfirmed runs never assign a deletable
+# pathname and can never remove a pre-existing file.
 
 usage() {
   echo "Usage: $0 [--apply] [--src-dir DIR] [--img-dir DIR] [--disk-size SIZE]"
@@ -112,8 +115,9 @@ run mkdir -p "$IMG_DIR"
 # failed above if it is missing). A missing stock ISO is skipped with a
 # warning. Never truncate a destination ISO in place (`cp -f` would
 # corrupt it under a running guest): refuse when it is attached to a
-# non-shut-off domain, otherwise copy to a temp file in the same
-# directory and atomically rename it over the destination.
+# non-shut-off domain, otherwise copy to a mktemp file in the same
+# directory (apply mode only; check mode creates nothing and arms
+# no cleanup trap) and atomically rename it over the destination.
 for iso in pfSense-CE-2.7.2-RELEASE-amd64.iso pfSense-CE-2.7.2-unattended.iso; do
   dest_iso="$IMG_DIR/$iso"
   if [[ -f "$SRC_DIR/$iso" ]]; then
@@ -121,11 +125,21 @@ for iso in pfSense-CE-2.7.2-RELEASE-amd64.iso pfSense-CE-2.7.2-unattended.iso; d
       echo "error: refusing to stage $iso: $dest_iso is attached to a running (non-shut-off) fw1/fw2 domain; shut the domain(s) off first" >&2
       exit 1
     fi
-    tmp_iso="$dest_iso.tmp.$$"
-    run cp -f "$SRC_DIR/$iso" "$tmp_iso"
-    run chown root:libvirt-qemu "$tmp_iso"
-    run chmod 644 "$tmp_iso"
-    run mv -f "$tmp_iso" "$dest_iso"
+    if [[ "$APPLY" == "1" ]]; then
+      # Confirmed apply only: create the staging file with mktemp
+      # (unique, never a pre-existing predictable path) and arm
+      # cleanup only after creation. Check mode assigns no
+      # deletable pathname (tmp_iso stays empty, no trap armed).
+      tmp_iso="$(mktemp "$dest_iso.tmp.XXXXXX")"
+      trap cleanup_tmp EXIT
+      stage_tmp="$tmp_iso"
+    else
+      stage_tmp="$dest_iso.tmp.XXXXXX"
+    fi
+    run cp -f "$SRC_DIR/$iso" "$stage_tmp"
+    run chown root:libvirt-qemu "$stage_tmp"
+    run chmod 644 "$stage_tmp"
+    run mv -f "$stage_tmp" "$dest_iso"
     tmp_iso=""
   else
     echo "warning: source ISO not found, skipping: $SRC_DIR/$iso" >&2

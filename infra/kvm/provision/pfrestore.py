@@ -37,11 +37,22 @@ rewrite meanwhile) under the comparison scope of
 canonically, except top-level ``<rrddata>``/``<sshdata>`` sections,
 which pfSense strips from the config after a restore and (for RRD
 data) appends afresh on download — regenerated content, not
-preserved configuration. Timeouts and unresolved ambiguous responses
-return non-zero. A refusal does not undo an upload the node may
-already have applied: establish the node's current state (wait out
-any reboot, then check the GUI/downloaded config) before retrying
-or rebooting anything.
+preserved configuration. The ambiguous-response readback downloads
+the node's full live config, which can contain secrets absent from
+the upload, so it runs **only over TLS-verified HTTPS** (an
+``https://`` base URL with ``--ca-file``): over an unverified
+session (the default self-signed lab GUI without ``--ca-file``, or
+plaintext ``http://``) an interceptor could compromise that
+readback's confidentiality and integrity, so an ambiguous response
+then fails *without* any download — pass ``--ca-file`` with a
+trusted bundle to enable the readback, or establish the node's
+state by another verified route. Explicit success, the
+full-restore reboot notice, and classified errors never fetch the
+live config. Timeouts and unresolved ambiguous responses return
+non-zero. A refusal does not undo an upload the node may already
+have applied: establish the node's current state (wait out any
+reboot, then check the GUI/downloaded config) before retrying or
+rebooting anything.
 """
 
 from __future__ import annotations
@@ -53,6 +64,7 @@ import io
 import os
 import re
 import sys
+import urllib.parse
 import warnings
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -112,13 +124,18 @@ def positive_int(value: str) -> int:
     return number
 
 
-def ensure_private_parent(path: Path) -> None:
+def ensure_private_parent(path: Path) -> Path:
     """Create ``path.parent`` (and missing ancestors) with mode 0700.
 
     The parent is resolved first, so ``..`` components (or symlinks)
     cannot make a pre-existing directory look missing and get it
     chmodded: only directories that are genuinely created here are
     chmodded, and only ancestors at/above the resolved parent.
+    Returns the resolved destination path; callers must write to
+    that returned path, not the original, so a path such as
+    ``missing/../configs/file`` (with ``missing`` absent) writes
+    into the directory actually created instead of raising
+    ``FileNotFoundError`` on the un-normalized path.
     """
     parent = path.parent.resolve()
     missing = []
@@ -131,19 +148,20 @@ def ensure_private_parent(path: Path) -> None:
     parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     for directory in missing:
         directory.chmod(0o700)
+    return parent / path.name
 
 
 def write_private(path: Path, data: bytes) -> None:
     """Write ``data`` mode 0600 from creation (``fchmod`` before writing)."""
-    ensure_private_parent(path)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    resolved = ensure_private_parent(path)
+    fd = os.open(resolved, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
         os.fchmod(fd, 0o600)
         view = memoryview(data)
         while view:
             written = os.write(fd, view)
             if written == 0:
-                raise OSError(f"short write to {path}")
+                raise OSError(f"short write to {resolved}")
             view = view[written:]
     finally:
         os.close(fd)
@@ -371,7 +389,10 @@ def build_parser() -> argparse.ArgumentParser:
             "re-download the config and require a canonical XML "
             "match (excluding regenerated top-level "
             "<rrddata>/<sshdata>) with the bytes this invocation "
-            "uploaded (default: on)"
+            "uploaded (default: on). The readback runs only over "
+            "TLS-verified HTTPS (https base URL plus --ca-file); "
+            "without verified TLS an ambiguous response fails "
+            "without downloading the live config"
         ),
     )
     parser.add_argument(
@@ -523,6 +544,26 @@ def main(argv: list[str] | None = None) -> int:
         print(
             "error: ambiguous restore response and "
             f"--no-verify-download given; {recovery}",
+            file=sys.stderr,
+        )
+        return 1
+    # The readback transfers the node's full live config (secrets
+    # beyond the upload). Only fetch it over TLS-verified HTTPS:
+    # without --ca-file the session does not authenticate the GUI
+    # (session.verify=False), and http:// has no TLS at all, so an
+    # interceptor could read or forge the readback. Fail closed
+    # (no download) and leave the ambiguous result unconfirmed.
+    tls_verified = (
+        args.ca_file is not None
+        and urllib.parse.urlparse(base).scheme.lower() == "https"
+    )
+    if not tls_verified:
+        print(
+            "error: ambiguous restore response and no TLS-verified "
+            "HTTPS (--ca-file with an https:// base URL) for the "
+            "verification readback; refusing to download the live "
+            "config over an unverified session — pass --ca-file "
+            f"with a trusted CA bundle to enable it; {recovery}",
             file=sys.stderr,
         )
         return 1

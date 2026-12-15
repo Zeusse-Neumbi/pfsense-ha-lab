@@ -63,7 +63,11 @@ def read_channels(stdout, stderr, channel=None) -> tuple[bytes, bytes]:
     timeout while the remote keeps writing to stderr), the shared
     channel is closed so the other reader unblocks instead of the
     join waiting forever; both readers are then joined and the first
-    failure is re-raised to the caller.
+    failure is re-raised to the caller. The same closing happens
+    when Ctrl-C (``KeyboardInterrupt``) interrupts a join: the
+    channel is closed, both readers are joined, and the interrupt
+    is re-raised so the caller's ``finally`` can close the client
+    instead of non-daemon readers keeping the process alive.
     """
     if channel is None:
         channel = getattr(stdout, "channel", None) or getattr(
@@ -82,20 +86,38 @@ def read_channels(stdout, stderr, channel=None) -> tuple[bytes, bytes]:
         threading.Thread(target=drain, args=("stdout", stdout)),
         threading.Thread(target=drain, args=("stderr", stderr)),
     ]
+    def close_channel() -> None:
+        if channel is not None:
+            try:
+                channel.close()
+            except Exception:  # noqa: BLE001 - readers are joined anyway
+                pass
+
     for thread in threads:
         thread.start()
-    while any(thread.is_alive() for thread in threads):
-        for thread in threads:
-            thread.join(timeout=0.1)
-        if errors:
-            if channel is not None:
-                try:
-                    channel.close()
-                except Exception:  # noqa: BLE001 - readers are joined anyway
-                    pass
-            break
+    interrupted: BaseException | None = None
+    try:
+        while any(thread.is_alive() for thread in threads):
+            for thread in threads:
+                thread.join(timeout=0.1)
+            if errors:
+                break
+    except BaseException as exc:  # Ctrl-C during a join, or any failure
+        interrupted = exc
+    if errors or interrupted is not None:
+        close_channel()
     for thread in threads:
-        thread.join()
+        while thread.is_alive():
+            try:
+                thread.join(timeout=0.1)
+            except KeyboardInterrupt as exc:
+                # Keep joining (the channel close above unblocks the
+                # readers); re-raise the first interrupt afterwards.
+                if interrupted is None:
+                    interrupted = exc
+                close_channel()
+    if interrupted is not None:
+        raise interrupted
     if errors:
         raise next(iter(errors.values()))
     return chunks.get("stdout", b""), chunks.get("stderr", b"")
@@ -235,40 +257,45 @@ def main(argv: list[str] | None = None) -> int:
     else:
         client.set_missing_host_key_policy(paramiko.RejectPolicy())
 
+    # ``finally`` closes the client on every path — including
+    # KeyboardInterrupt (Ctrl-C) during the reader joins, which
+    # ``except Exception`` would otherwise bypass, leaving the
+    # non-daemon reader threads (and the connection) hanging.
     try:
-        client.connect(
-            args.host,
-            port=args.port,
-            username=args.username,
-            password=password,
-            timeout=args.timeout,
-            look_for_keys=False,
-            allow_agent=False,
-        )
-    except Exception as exc:
-        print(f"SSH CONNECT FAIL {args.host} {exc}", file=sys.stderr)
-        return 1
+        try:
+            client.connect(
+                args.host,
+                port=args.port,
+                username=args.username,
+                password=password,
+                timeout=args.timeout,
+                look_for_keys=False,
+                allow_agent=False,
+            )
+        except Exception as exc:
+            print(f"SSH CONNECT FAIL {args.host} {exc}", file=sys.stderr)
+            return 1
 
-    try:
-        _stdin, stdout, stderr = client.exec_command(
-            command, timeout=args.command_timeout
-        )
-        out_bytes, err_bytes = read_channels(
-            stdout, stderr, channel=getattr(stdout, "channel", None)
-        )
-        out_text = out_bytes.decode(errors="replace")
-        err_text = err_bytes.decode(errors="replace")
-        status = stdout.channel.recv_exit_status()
-    except Exception as exc:
-        print(f"SSH COMMAND FAIL {args.host}: {exc}", file=sys.stderr)
+        try:
+            _stdin, stdout, stderr = client.exec_command(
+                command, timeout=args.command_timeout
+            )
+            out_bytes, err_bytes = read_channels(
+                stdout, stderr, channel=getattr(stdout, "channel", None)
+            )
+            out_text = out_bytes.decode(errors="replace")
+            err_text = err_bytes.decode(errors="replace")
+            status = stdout.channel.recv_exit_status()
+        except Exception as exc:
+            print(f"SSH COMMAND FAIL {args.host}: {exc}", file=sys.stderr)
+            return 1
+        if out_text:
+            print(out_text, end="" if out_text.endswith("\n") else "\n")
+        if err_text.strip():
+            print("STDERR:", err_text)
+        return status
+    finally:
         client.close()
-        return 1
-    if out_text:
-        print(out_text, end="" if out_text.endswith("\n") else "\n")
-    if err_text.strip():
-        print("STDERR:", err_text)
-    client.close()
-    return status
 
 
 if __name__ == "__main__":
