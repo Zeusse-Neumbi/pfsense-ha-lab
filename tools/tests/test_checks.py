@@ -14,10 +14,10 @@ from pathlib import Path
 TOOLS_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS_DIR))
 
-import check_evidence  # noqa: E402
-import check_evidence_policy  # noqa: E402
-import check_hygiene  # noqa: E402
-import check_pr_metadata  # noqa: E402
+import check_evidence
+import check_evidence_policy
+import check_hygiene
+import check_pr_metadata
 
 HEX64 = "a" * 64
 VALID_RUN_ID = "20261212T120000Z-e03-r01"
