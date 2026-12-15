@@ -70,6 +70,7 @@ sed -ir 's/IMODE=.*/IMODE=Install/; /IMODE=Install/{n;N;N;N;N;d}; /^exec 3>&1/d;
 # --- Patch auto (bsdinstall) ---
 sed -ir 's/PARTMODE=.*/PARTMODE="Auto (UFS)"/; /PARTMODE="Auto (UFS)"/{n;N;N;N;N;N;d}' auto
 sed -ir 's|^exec 3>&1|export PARTITIONS="DEFAULT"|; /export PARTITIONS=.*/a export nonInteractive="YES"' auto
+# shellcheck disable=SC2016  # "$PARTITIONS" must stay literal in the patched bsdinstall script.
 sed -ir 's|bsdinstall autopart|bsdinstall scriptedpart "$PARTITIONS"|; /bsdinstall fix_fstab.*/d' auto
 
 # --- Fixed scriptedpart from FreeBSD 14.1 boot-only ISO ---
