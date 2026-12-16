@@ -6,14 +6,83 @@ Containers appear as physical hosts on the lab segments via the **macvlan**
 driver (unique MAC per container, parent = host bridge). Rootful Docker on
 the Linux host is required (macvlan is unsupported rootless).
 
+## Deployed state (2026-12-16)
+
+| Container | Service | Segment / IP | State |
+|---|---|---|---|
+| `lab-web` | `web` | lab-lan `10.10.20.10` | running |
+| `lab-dns` | `dns` | lab-lan `10.10.20.11` | running |
+| `lab-syslog` | `syslog` | lab-lan `10.10.20.12` | running |
+| `lab-client` | `client` | lab-lan `10.10.20.100` | running |
+| `lab-kali` | `kali` (profile `attack`) | lab-lan `10.10.20.101` | running |
+| `lab-cloud-tester` | `cloud-tester` | lab-cloud `10.10.10.100` | running |
+
+`lab-kali` belongs to the optional `attack` profile and was started with
+`--profile attack`; `elasticsearch` (`elastic` profile) is not started.
+Basic L2 checks passed: `client` → `web` HTTP and ICMP, dnsmasq listening on
+UDP/TCP 53, and syslog receiving a UDP probe from `client`. The full
+connectivity matrix, CARP VIP and Internet access are **not** claimed here
+(HA VIPs are configured later).
+
+## Pinned images
+
+| Service | Image reference |
+|---|---|
+| `web` | `nginx:alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8` |
+| `dns` | `andyshinn/dnsmasq:latest@sha256:4fea93e30551a5971e8934c4b47f70d293c2774a9c7dae1edb1a663e2b2402a3` |
+| `syslog` | `rsyslog/rsyslog:latest@sha256:cac80b5513d78de76c301151e4d248547bcf2b5161d9c891a4b10c302f76dd56` |
+| `kali` | `kalilinux/kali-rolling:latest@sha256:a79b63a1439fb97f56f1029996d85769660f739127ea1137e7f633b95aed9b93` |
+| `client` base | `alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc` |
+| `elasticsearch` | `docker.elastic.co/elasticsearch/elasticsearch:8.15.0@sha256:84a73ced8390c059e7bc2858595c68dc36e6f8bdb98895dcab0074eda35ac96e` |
+
+All core images were pulled and pinned by digest on 2026-12-16.
+`elasticsearch` is pinned to the registry index digest but was **not**
+pulled (optional heavy profile, ~2 GB).
+
+The local test-client image is built from `client/Dockerfile` (pinned Alpine
+base + `bind-tools curl iproute2 iputils iperf3 openssh-client tcpdump`) and
+tagged `pfsense-ha-lab-client:local`; it is used by `client` and
+`cloud-tester`. It has no registry digest: rebuild with
+`docker build -t pfsense-ha-lab-client:local client`. The built image ID on
+2026-12-16 was `sha256:0ba88563724ead038923c0281d7606e9079b89e4bf41f58e3a0b34c2aadcec06`.
+
+## Usage
+
+```bash
+# 1. External macvlan networks (once; check-only by default, idempotent)
+LAB_CONFIRM=YES ./create-networks.sh --apply
+
+# 2. Deploy the default set + Kali tools (kali is profile "attack")
+docker compose --profile attack up -d --build
+
+# 3. Status, IPs and logs
+docker compose --profile attack ps -a
+docker inspect --format '{{.Name}} {{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' \
+  lab-web lab-dns lab-syslog lab-client lab-kali lab-cloud-tester
+docker logs lab-dns
+```
+
+Optional Elasticsearch (`10.10.20.14`, ~2 GB): `docker compose --profile elastic up -d elasticsearch`.
+
+## Files
+
 | File | Purpose |
 |---|---|
-| `create-networks.sh` | **Check-only by default**: prints the two `docker network create` commands (external macvlan nets `lab-lan` on `br-lan`, `lab-cloud` on `br-cloud`, with `--aux-addresses` reserving firewall/VIP/shim IPs). `--apply` needs `LAB_CONFIRM=YES` |
-| `compose.yaml` | Services with fixed IPs and resource caps. Profiles: `attack` (Kali tools), `elastic` (optional, heavy — only on demand, `elasticsearch` .14). `syslog` has no profile and is part of the default `core` set |
+| `create-networks.sh` | Check-only by default; `--apply` (with `LAB_CONFIRM=YES`) creates the external macvlan networks `lab-lan` (`br-lan`) and `lab-cloud` (`br-cloud`). Existing networks are skipped. `--aux-address` reserves only non-container hosts (shims, pfSense interfaces, WAN VIP); container IPs are fixed in `compose.yaml` and must not be reserved there. |
+| `compose.yaml` | Services with fixed IPs, resource caps and pinned digests. Profiles: `attack` (Kali tools), `elastic` (optional, heavy). |
+| `client/Dockerfile` | Test-client tool image (also used by `cloud-tester`). |
+| `syslog/rsyslog.conf` | Minimal rsyslog collector: UDP/TCP 514, logs to stdout (`docker logs`). |
+| `web-root/` | Static site served by `web`. |
 
-Default profile (`core`, no profile selector needed): `web` (nginx, .10),
-`dns` (dnsmasq, .11), `syslog` (.12), `client` (Alpine test client, .100),
-`cloud-tester` (Alpine on cloud net, .100). Image tags are **not pinned by
-digest yet** — digests must be pinned in Phase 4 at first pull, before
-experiments begin, and recorded in the build log (the scaffold downloads
-nothing).
+## Notes
+
+- macvlan containers cannot reach the host shims directly by design; the
+  host management path is `10.10.20.2` / `10.10.10.1`.
+- `dns` uses the legacy but pinned `andyshinn/dnsmasq` image. Its entrypoint
+  already runs `dnsmasq -k`, so the compose command only adds
+  `--no-resolv --server=10.10.20.254 --log-queries` (pfSense resolver via the
+  CARP VIP is the only upstream).
+- `syslog` listens on 514 but has no persistent volume: logs live in the
+  container stdout for now.
+- `kali` is the Kali rolling base image (tools are installed on demand) and
+  stays in profile `attack`, consistent with the address plan.
