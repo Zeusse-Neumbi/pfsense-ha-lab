@@ -55,7 +55,8 @@ The collector requires `HYPOTHESIS`, `OPERATOR`, `PFSENSE_VERSION`,
 hashes the given artifacts by basename. It copies them into a private staging
 directory (`0700`, files `0600`) on the same filesystem, validates the staged
 metadata require-present — every artifact present with matching SHA-256 and
-size, captures included — and only then publishes by atomic rename to
+size, captures included — and only then publishes by atomic exclusive
+(no-replace) rename to
 `results/raw/<run-id>`. An existing destination (file, directory, or symlink)
 is refused before and at publication; on any failure the staging directory is
 removed and no partial run appears, so the run-id can be retried.

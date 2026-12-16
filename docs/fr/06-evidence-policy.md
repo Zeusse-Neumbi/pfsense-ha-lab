@@ -58,7 +58,8 @@ hache les artefacts fournis par nom de base. Il les copie dans un répertoire
 de staging privé (`0700`, fichiers `0600`) sur le même système de fichiers,
 valide les métadonnées stagées en mode require-present — chaque artefact
 présent avec SHA-256 et taille concordants, captures incluses — puis publie
-par renommage atomique vers `results/raw/<run-id>`. Une destination existante
+par renommage atomique exclusif (sans écrasement) vers
+`results/raw/<run-id>`. Une destination existante
 (fichier, répertoire ou lien symbolique) est refusée avant et lors de la
 publication ; en cas d'échec, le staging est supprimé sans run partiel, et le
 run-id peut être réessayé.

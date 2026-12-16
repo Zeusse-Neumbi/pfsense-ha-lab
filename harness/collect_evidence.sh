@@ -5,8 +5,8 @@
 #   collect_evidence.sh <E0X> <run-id> <artifact> [artifact...]
 # Contract: run-id must be new (existing file/dir/symlink refused). Artifacts
 # are copied by basename to a private staging dir (0700, files 0600) on the
-# same filesystem, validated require-present there, then published by atomic
-# rename. On failure staging is removed; no partial run is published.
+# same filesystem, validated require-present there, then published by an
+# atomic exclusive (no-replace) rename. On failure staging is removed.
 set -euo pipefail
 umask 077
 
@@ -31,11 +31,28 @@ done
 if [[ -n "${GIT_COMMIT:-}" && ! "$GIT_COMMIT" =~ ^[0-9a-f]{7,40}$ ]]; then
   echo "collect_evidence: GIT_COMMIT must be 7-40 lowercase hex" >&2; exit 1
 fi
-refuse_existing() { if [[ -e "$DEST" || -L "$DEST" ]]; then echo "Refusing to overwrite existing run: $DEST" >&2; exit 1; fi; }
+refuse_existing() {
+  if [[ -e "$DEST" || -L "$DEST" ]]; then
+    echo "Refusing to overwrite existing run: $DEST" >&2; exit 1
+  fi
+  # Parent containment: refuse if the resolved parent lies inside an
+  # existing run (run-id-named ancestor); symlinked elsewhere is allowed.
+  local cur
+  cur="$(realpath -m -- "$RAW")"
+  while [[ "$cur" != "/" ]]; do
+    if [[ "$(basename -- "$cur")" =~ ^[0-9]{8}T[0-9]{6}Z-e0[1-8]-r[0-9]{2}$ ]]; then
+      echo "Refusing to overwrite existing run: destination parent $RAW resolves inside existing run directory $cur" >&2; exit 1
+    fi
+    cur="$(dirname -- "$cur")"
+  done
+}
 refuse_existing
 
-mkdir -p "$ROOT/results"
-STAGING="$(mktemp -d "$ROOT/results/.${RUN}.tmp-XXXXXX")"
+# Stage beside the resolved destination parent (same filesystem as DEST
+# even when results/raw is symlinked elsewhere), outside RAW itself.
+STAGING_PARENT="$(dirname -- "$(realpath -m -- "$RAW")")"
+mkdir -p "$STAGING_PARENT"
+STAGING="$(mktemp -d "$STAGING_PARENT/.${RUN}.tmp-XXXXXX")"
 chmod 0700 "$STAGING"
 cleanup() {
   if [[ -n "${STAGING:-}" && -d "$STAGING" ]]; then rm -rf -- "$STAGING"; fi
@@ -129,8 +146,41 @@ if errors:
     fail("staged run would not validate require-present: " + "; ".join(errors))
 PY
 
+refuse_existing
 mkdir -p "$RAW"
 refuse_existing
-mv "$STAGING" "$DEST"  # atomic rename: the commit point
+# Atomic exclusive publication: renameat2(RENAME_NOREPLACE) makes absence
+# of DEST part of the commit itself (plain mv would nest staging inside it).
+python3 - "$STAGING" "$DEST" <<'PY'
+import ctypes, os, sys
+src, dst = sys.argv[1], sys.argv[2]
+def fail(msg):
+    print(f"collect_evidence: {msg}", file=sys.stderr); sys.exit(1)
+if src.endswith("/") or dst.endswith("/"):
+    fail("staging and destination must not have a trailing slash")
+if os.path.islink(src) or not os.path.isdir(src):
+    fail(f"staging directory missing: {src}")
+try:
+    libc = ctypes.CDLL("libc.so.6", use_errno=True)
+except OSError as exc:
+    fail(f"cannot load libc for exclusive rename: {exc}")
+AT_FDCWD, RENAME_NOREPLACE = -100, 1
+ctypes.set_errno(0)
+if not hasattr(libc, "renameat2"):  # glibc >= 2.28; fail closed, never fall back to mv
+    fail("libc renameat2 unavailable; refusing unsafe publication")
+fn = libc.renameat2
+fn.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+fn.restype = ctypes.c_int
+result = fn(AT_FDCWD, os.fsencode(src), AT_FDCWD, os.fsencode(dst), RENAME_NOREPLACE)
+error = ctypes.get_errno()
+if result != 0:
+    if error == 17:  # EEXIST: destination appeared (race) or was pre-created
+        fail(f"Refusing to overwrite existing run: {dst} (exclusive rename: {os.strerror(error)})")
+    fail(f"exclusive publication rename failed for {dst}: {os.strerror(error)}")
+# Confirm the commit landed at the canonical destination (not nested).
+if os.path.lexists(src) or os.path.islink(dst) or not os.path.isdir(dst) \
+        or not os.path.isfile(os.path.join(dst, "metadata.json")):
+    fail(f"publication verification failed for {dst}")
+PY
 STAGING=""
 echo "metadata written: $DEST/metadata.json"
