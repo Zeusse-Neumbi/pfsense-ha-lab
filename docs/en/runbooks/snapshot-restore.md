@@ -4,18 +4,26 @@ Canonical checkpoints (libvirt internal/qcow2 snapshots):
 
 | Snapshot | Meaning |
 |---|---|
-| `fw1-clean`, `fw2-clean` | Verified per-node base config (M1 golden state; **not** fresh-install captures — the base configs were already applied on disk) |
-| `fw-clean` | Pair checkpoint on both nodes: identical interface order, unique per-node base IPs (same verified M1 golden state) |
+| `fw1-clean`, `fw2-clean` | Verified per-node base config (M1 golden state; **not** fresh-install captures — the base configs were already applied on disk). They predate the offline sudo package (M2 #14): restoring one alone removes the Ansible sudo prerequisite. |
+| `fw-clean` | Pair checkpoint on both nodes: identical interface order, unique per-node base IPs (same verified M1 golden state; also predates the offline sudo package) |
+| `ha-pre` | Pair checkpoint taken before the M3 HA changes (fallback; superseded by `ha-working`) |
 | `pfsync-on` | SYNC rules + pfsync configured both nodes |
 | `xmlrpc-on` | Configuration sync verified |
-| `ha-working` | CARP VIPs up: FW1 MASTER / FW2 BACKUP — **reference for experiments** |
+| `ha-working` | M3 #15 HA verified: pfsync/XMLRPC/CARP up, FW1 MASTER / FW2 BACKUP. Pair checkpoint taken **disk-only with both VMs gracefully shut off** on 2026-12-16; **reference for experiments** |
 | `services-ready` | NAT + Kea HA + DNS complete |
 | `ha-working-pfsync-off` | Derived from `ha-working`, pfsync disabled (E04 ablation) |
+
+> Caveat: the golden checkpoints predate the offline sudo package
+> (M2 #14). Restoring one alone removes `pfSense-pkg-sudo` and breaks the
+> Ansible prerequisite; reinstall the pinned package before running Ansible.
+> The M3 checkpoints `ha-pre` and `ha-working` were added alongside the
+> golden snapshots, which were left untouched.
 
 ## Creating a checkpoint
 
 Create pair checkpoints on **both** nodes from the same verified
-state (example: the `ha-working` reference):
+state, with both VMs shut off for a disk-only checkpoint (example: the
+`ha-working` reference, created 2026-12-16):
 
 ```bash
 virsh -c qemu:///system snapshot-list fw1
@@ -24,8 +32,9 @@ virsh -c qemu:///system snapshot-create-as fw1 ha-working "CARP up, FW1 MASTER"
 virsh -c qemu:///system snapshot-create-as fw2 ha-working "CARP up, FW2 BACKUP"
 ```
 
-The M1 golden checkpoints (`fw1-clean` on fw1, `fw2-clean` on fw2,
-and `fw-clean` on both nodes) are created by
+`ha-working` already exists on both nodes; do not recreate it in place.
+Derive a new name for a new state. The M1 golden checkpoints (`fw1-clean`
+on fw1, `fw2-clean` on fw2, and `fw-clean` on both nodes) are created by
 [`infra/kvm/golden/golden.py`](../../../infra/kvm/golden/README.en.md):
 run `start -> verify -> export-configs -> snapshot` from the repo
 root. `snapshot` gracefully shuts the VMs down first, skips existing
@@ -38,7 +47,7 @@ the build log (see the golden README for the backup location).
 
 > Reverting only `fw1` to a pair checkpoint while `fw2` stays on a
 > different state desynchronises the pair. Pair snapshots
-> (`fw-clean`, `pfsync-on`, `xmlrpc-on`, `ha-working`,
+> (`fw-clean`, `ha-pre`, `pfsync-on`, `xmlrpc-on`, `ha-working`,
 > `services-ready`, …) must always be reverted on **both** nodes.
 > For snapshots taken shut off, both VMs are shut off first
 > (below); for snapshots taken while running, see "Restoring an
@@ -110,17 +119,19 @@ nodes in different states. Recovery:
    are restored and verified and both are shut off may you start
    the pair together (`golden.py start`, then `verify`).
 
-### Restoring an active snapshot (taken while running), e.g. `ha-working`
+### Restoring an active snapshot (taken while running)
 
-Snapshots created while the VMs were running (`ha-working` above,
-without `--disk-only`) are *active* (disk and RAM): a plain revert
-would return fw1 to running immediately, before fw2 is reverted.
-Revert both **paused** instead, and resume only after both
-reverts succeed:
+Snapshots created while the VMs were running (without `--disk-only`)
+are *active* (disk and RAM): a plain revert would return fw1 to
+running immediately, before fw2 is reverted. The 2026-12-16
+`ha-working` checkpoint is **disk-only** (both VMs were shut off), so
+restore it with the shut-off workflow above. For an active checkpoint,
+revert both **paused** instead, and resume only after both reverts
+succeed (replace `active-checkpoint` with its name):
 
 ```bash
-virsh -c qemu:///system snapshot-revert --paused fw1 ha-working &&
-virsh -c qemu:///system snapshot-revert --paused fw2 ha-working &&
+virsh -c qemu:///system snapshot-revert --paused fw1 active-checkpoint &&
+virsh -c qemu:///system snapshot-revert --paused fw2 active-checkpoint &&
 test "$(virsh -c qemu:///system domstate fw1)" = "paused" &&
 test "$(virsh -c qemu:///system domstate fw2)" = "paused" &&
 
@@ -159,11 +170,11 @@ snapshot.
 > `LIBVIRT_DEFAULT_URI=qemu:///system`).
 
 Rules: snapshot only from a known state; revert the pair checkpoint
-(`ha-working` before every experiment run) on **both** nodes —
-shut-off snapshots with both nodes off, active snapshots with
-`--paused` — and start/resume neither node until both reverts have
-succeeded; a snapshot is not a backup — also export `config.xml`
-at each gate and record its SHA-256 in the build log. Those
+(`ha-working` before every experiment run; disk-only as of 2026-12-16)
+on **both** nodes — shut-off snapshots with both nodes off, active
+snapshots with `--paused` — and start/resume neither node until both
+reverts have succeeded; a snapshot is not a backup — also export
+`config.xml` at each gate and record its SHA-256 in the build log. Those
 exported backups are **plaintext** files, **not encrypted**, kept
 outside the repo and git-ignored: `golden.py export-configs`
 writes them mode `0600` in a `0700` directory under

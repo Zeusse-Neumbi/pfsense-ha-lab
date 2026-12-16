@@ -5,9 +5,11 @@ design and the lab as it actually exists on the host. Epic: **#1**.
 Documentation truth pass: **#2**. Evidence rules for every run claimed under
 this plan: [`docs/en/06-evidence-policy.md`](06-evidence-policy.md).
 **M0, M1 and M2 are complete (M0/M1 2026-12-15; M2 verified 2026-12-16;
-#13/#14 verified); next is M3 (#15–#17).** Live host-reboot persistence was
-verified on 2026-12-16 (profiles/shims, `ip_forward` and the lab NAT service
-came up automatically); container reachability on LAN/cloud is still pending
+#13/#14 verified); M3 #15 is verified (G3–G5, `ha-working` snapshot,
+2026-12-16) and M3 remains open for #16–#17.** Live host-reboot persistence
+was verified on 2026-12-16 (profiles/shims, `ip_forward` and the lab NAT
+service came up automatically); container reachability on LAN/cloud is still
+pending
 (#17), so full G1 proof is not claimed.
 
 > French twin: [`docs/fr/05-remediation-plan.md`](../fr/05-remediation-plan.md)
@@ -51,10 +53,11 @@ came up automatically); container reachability on LAN/cloud is still pending
   is still pending, so full G1 proof is not claimed.
   See the verified facts in
   [`docs/en/00-host-inventory.md`](00-host-inventory.md).
-- **No experiment evidence yet.** Golden snapshots exist, but there is no
-  `ha-working`/`services-ready` snapshot, no `results/raw/<run-id>/`
-  evidence, and **zero experiments have been run**. The M1 golden `verify`
-  is build verification, not experiment evidence. Nothing experimental may
+- **No experiment evidence yet.** Golden snapshots exist and `ha-working`
+  now exists (M3 #15, 2026-12-16), but there is no `services-ready`
+  snapshot, no `results/raw/<run-id>/` evidence, and **zero experiments
+  have been run**. The M1 golden `verify` and the M3 #15 live checks are
+  build verification, not experiment evidence. Nothing experimental may
   therefore be claimed as measured.
 - **Repository and docs were stale.** The READMEs still said “Phase 0 scaffold
   only. No images…”, and the host inventory still described 2026-12-12
@@ -64,7 +67,7 @@ came up automatically); container reachability on LAN/cloud is still pending
 - **Binding constraints have moved.** Disk (and RAM) are no longer the scarce
   resources (see inventory). Persistence basics, the privileged-bootstrap
   path (M1) and NAT/connectivity (M2, verified 2026-12-16) are delivered; what
-  blocks trustworthy work now is **M3 HA configuration** (#15–#17) and the
+  blocks trustworthy work now is **M3 HA configuration** (#16–#17) and the
   still-undeployed satellite containers (#17).
 
 ## 2. Remediation principles
@@ -139,11 +142,11 @@ explicitly re-scoped (§6).
 | #13 | P0* | NAT/Internet path diagnosis and fix: investigate Docker/libvirt `FORWARD` drop semantics (`DOCKER-USER` chain), zero-reply symptoms; prove the path with `tcpdump`/`conntrack` on host and pfSense; persist the corrected rules in repo (nftables). *P0 for any Internet/DNS/apt/`pfSense-pkg` claim; core E02/E03 (§4) can run without external Internet. — **verified 2026-12-16**: root cause was no host masquerade/forward rule for 10.10.10.0/24 (`cloud-nat.nft` never applied); persisted as `pfsense-ha-lab-nat.service` and reboot-persistence verified, guest DNS/TCP/HTTPS checks passed; evidence `results/raw/20261216T133414Z-m2-r01/` (`host-nat-diagnosis.txt`, `guest-connectivity.txt`, `reboot-persistence.txt`), config backup `20261216T133613Z` SHA-256 fw1 `118c5f4a06abbe358b1218120b7f7cc43c330354a212dee41f3584bfa830f0f0`, fw2 `f90d05ab8460d27da861d0502e449473e81c9757726bd1dcf2e6e934c7a595e4` |
 | #14 | P1 | pfSense-pkg `sudo` / Ansible prerequisites: make the `pfsensible.core` automation path work on the pfSense guests (e.g. pkg-sudo prerequisite) reproducibly, recorded as scripts/playbooks in repo — **verified 2026-12-16**: offline sudo side-load with pinned SHA-256 packages on both nodes (repo DNS had no A/AAAA record), `check-ha.yml` exit 0 with `fw1`/`fw2` PLAY RECAP `ok=7 changed=0 failed=0`; pins in `infra/ansible/pfsense-packages.yml` and `requirements.yml` |
 
-### M3 — HA configuration & services
+### M3 — HA configuration & services (in progress; #15 verified 2026-12-16, #16/#17 next)
 
 | Issue | Priority | Work |
 |---|---|---|
-| #15 | P0 | pfsync / XMLRPC / CARP (gates G3–G5): Filter Host IDs, state sync, config sync FW1→FW2 only, LAN+WAN CARP VIPs; snapshot `ha-working` once G3–G5 pass together |
+| #15 | P0 | pfsync / XMLRPC / CARP (gates G3–G5): Filter Host IDs, state sync, config sync FW1→FW2 only, LAN+WAN CARP VIPs; snapshot `ha-working` once G3–G5 pass together — **verified 2026-12-16**: three SYNC pass rules on both, SYNC pings both ways, `pfsync0` UP/RUNNING `syncdev: vtnet2` with crossed `syncpeer` and `syncok=1`; `pfctl -sc` shows Creator IDs `1` and `2` only; FW1-only XMLRPC target (password masked) and probe alias `HA_SYNC_PROBE_M3` reached fw2 in 3.753 s / 3.5 s rerun (limit 10 s), FW2 has no target/credentials; FW1 MASTER / FW2 BACKUP on LAN VHID1 10.10.20.254 and WAN VHID2 10.10.10.254, no INIT/double-MASTER; `verify-ha.yml` `ok=16 changed=0 failed=0` on both; pair snapshot `ha-working` (disk-only, VMs shut off) with config backup `20261216T180748Z` SHA-256 fw1 `2b53a2a0dbe1a20af4144a42661e7a3b51e298a73536936f895a2b924057a62d`, fw2 `3f559f3f611b4759b152e55c74ad3b69c8ce7c7f73674b3397928d99f82c06bd` |
 | #16 | P0 | Kea HA, NAT to WAN VIP, DNS and services (gate G6): DHCP leases via LAN CARP VIP, Kea HA both-online, outbound NAT translated to WAN CARP VIP, client reaches web/DNS (and Internet once #13 is proven); snapshot `services-ready` |
 | #17 | P1† | Satellite containers + topology/equivalence instructor decision: `web`/`dns`/`client`/`syslog` (+ optional `kali`) on macvlan/`br-lan` and cloud tester on `br-cloud`; confirm KVM/container deviations D1/D2 with the instructor (§6). **Decision resolved/approved 2026-12-15** (hybrid non-VirtualBox architecture accepted); containers themselves are **still undeployed**. †Containers block client/web tests. |
 
@@ -190,7 +193,8 @@ explicitly re-scoped (§6).
   stretch timing study; it must never displace a required experiment or the
   report.
 - **M3 #15 precedes #19.** E01 needs working HA configuration (G3–G5:
-  pfsync, XMLRPC, CARP, snapshot `ha-working`), so #15 lands before E01.
+  pfsync, XMLRPC, CARP, snapshot `ha-working`); #15 is verified
+  (2026-12-16), so that precondition is met, while #16/#17 remain open.
 - **Containers (#17) are needed for client/web tests — still undeployed.**
   The #17 equivalence decision is resolved/approved (2026-12-15), but
   building the satellite containers remains M3 work. E01–E03 can be
@@ -201,10 +205,10 @@ explicitly re-scoped (§6).
   does not require external reachability; NAT-to-WAN-VIP-to-Internet and
   package-install claims do.
 - **Snapshots gate promotion:** `fw1-clean`/`fw2-clean`/`fw-clean` (M1,
-  **now present on both domains**) → `ha-working` (M3/#15, pending) →
-  `services-ready` (M3/#16, pending) → per-experiment derived snapshots
-  (e.g. `ha-working-pfsync-off` for E04). Never overwrite a golden snapshot
-  in place; derive a new one.
+  **now present on both domains**) → `ha-working` (M3/#15, **present on
+  both domains 2026-12-16**) → `services-ready` (M3/#16, pending) →
+  per-experiment derived snapshots (e.g. `ha-working-pfsync-off` for E04).
+  Never overwrite a golden snapshot in place; derive a new one.
 
 ## 5. Build gates G0–G7
 
@@ -217,9 +221,9 @@ is passed only with that evidence linked from its issue/PR.
 | G0 host | KVM/libvirt present; inventory recorded; disk headroom re-checked | #2, #8, #10 | Verified 2026-12-15 inventory (this repo); `virsh -c qemu:///system list --all` showing `fw1`/`fw2` defined; disk figures showing headroom |
 | G1 bridges | `br-lan`/`br-sync`/`br-cloud` + shims persist; throwaway container reachable on LAN and cloud | #9, #11, #12 | Version-controlled network config in repo (done in M1: NM profiles `lab-*` autoconnect + sysctl persisted, verified with VMs off / fw1 test start); **live reboot persistence verified 2026-12-16** (`ip -br link`/`ip addr`, `ip_forward=1`, `pfsense-ha-lab-nat.service` auto-started; see `results/raw/20261216T133414Z-m2-r01/reboot-persistence.txt`); container ping/DNS log via `br-lan` and `br-cloud` still pending (containers undeployed, #17) |
 | G2 golden FW1/FW2 | Fresh installs, identical interface order, SYNC pings both ways | #7, #10, #11 | Rebuild record (#7); snapshots `fw1-clean`, `fw2-clean`, `fw-clean` listed by `virsh snapshot-list` (**done 2026-12-15**, golden verify 10 PASS / 0 FAIL / 0 SKIP); SYNC ping both ways; config SHA-256 recorded (never `config.xml` in git; backups outside repo, `…/backups/20261215T102415Z`, `SHA256SUMS` verified) |
-| G3 pfsync | Both Filter Host IDs in state-sync status on both nodes | #15 | Status output/screenshots on FW1 and FW2 showing both IDs (`1` and `2`) |
-| G4 XMLRPC | Alias created on FW1 appears on FW2 | #15, proven by #19 | Alias-created-on-FW1 / appears-on-FW2 log with timestamps (E01 poll log) |
-| G5 CARP | FW1 MASTER / FW2 BACKUP for both VIPs; no INIT, no double-MASTER | #15 | `Status > CARP` (or CLI equivalent) on both nodes for 10.10.20.254 and 10.10.10.254; snapshot `ha-working` |
+| G3 pfsync | Both Filter Host IDs in state-sync status on both nodes | #15 | **Verified 2026-12-16**: `pfctl -sc` on both nodes shows Creator IDs `1` and `2` only (no old random IDs); `pfsync0` UP/RUNNING `syncdev: vtnet2`, crossed `syncpeer`, `syncok=1`; SYNC pings both ways |
+| G4 XMLRPC | Alias created on FW1 appears on FW2 | #15, proven by #19 | **Verified 2026-12-16**: FW1-only sync target (password masked); probe alias `HA_SYNC_PROBE_M3` appeared on FW2 in 3.753 s (rerun 3.5 s, limit 10 s), removed/absent both; FW2 has no target/credentials; the E01 poll log is still to come |
+| G5 CARP | FW1 MASTER / FW2 BACKUP for both VIPs; no INIT, no double-MASTER | #15 | **Verified 2026-12-16**: FW1 MASTER / FW2 BACKUP on LAN VHID1 10.10.20.254 and WAN VHID2 10.10.10.254 (advskew 1 vs 101), `carp.allow=1`, `demotion=0`, `preempt=1`; `verify-ha.yml` `ok=16 changed=0 failed=0` on both; snapshot `ha-working` exists |
 | G6 services | Lease via VIP; Kea HA online; NAT via WAN VIP; client reaches Internet + web | #16, #13, #17 | DHCP lease via LAN CARP VIP; Kea HA both-online status; NAT proof translated to WAN CARP VIP (state table/`tcpdump`); client→web and (post-#13) client→Internet logs; snapshot `services-ready` |
 | G7 harness | E01 executes unaided end-to-end | #18, #19 | Steady-state gate pass, `results/raw/<run-id>/` with `metadata.json` per evidence policy, fault-injector/evidence-collector logs; E01 repetitions with median/IQR |
 
@@ -276,10 +280,11 @@ is passed only with that evidence linked from its issue/PR.
   **M2 verified 2026-12-16:** #13 path proven (evidence
   `results/raw/20261216T133414Z-m2-r01/`) with the fix persisted, and #14
   ran read-only on both guests (`changed=0`).
-- **M3 done when:** G3–G5 are evidenced and `ha-working` exists (#15), G6 is
-  evidenced and `services-ready` exists (#16), satellite containers run at
-  their fixed IPs (#17), and the instructor decision in §6.1 is recorded
-  (accepted, or VMs added back).
+- **M3 done when:** G3–G5 are evidenced and `ha-working` exists (#15,
+  **verified 2026-12-16**), G6 is evidenced and `services-ready` exists
+  (#16, open), satellite containers run at their fixed IPs (#17, open), and
+  the instructor decision in §6.1 is recorded (accepted, or VMs added back).
+  **M3 remains open: #16/#17 are next.**
 - **M4 done when:** #18 harness passes G7 unaided; E01 (#19) meets its pass
   criteria at n=5; E02–E07 (#20–#25) each have their repetitions in
   `results/raw/<run-id>/` with median/IQR/min/max reported; E08 (#26) is
