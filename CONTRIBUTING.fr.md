@@ -34,6 +34,13 @@ reproductibles et l'absence de secrets dans git. Elles sont appliquées par
 - Référencez aussi l'issue dans le corps du commit, par exemple
   `Refs #3 #4 #5`, afin que l'historique reste compréhensible sans ouvrir
   la PR.
+- Limitez chaque pull request à **un seul sujet / une seule issue
+  feuille**. Plafond strict : **500 lignes modifiées** (ajouts +
+  suppressions, tous fichiers, binaires inclus), cible **≤300**
+  lignes. Au-delà, divisez ou empilez la pull request. Le job CI
+  `pr-policy` applique ce plafond (`tools/check_pr_size.py`) ;
+  CodeRabbit peut approuver automatiquement les pull requests à faible
+  risque qui passent la revue.
 
 ## `main` protégée
 

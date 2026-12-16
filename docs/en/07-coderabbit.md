@@ -16,38 +16,30 @@ activate it, and what its `pending` state on recent PRs actually means.
   `CodeRabbit` check run (and, when `review_progress` is on, its progress)
   directly on each PR head commit. The repo-side input is only the
   version-controlled `.coderabbit.yaml` file, read by CodeRabbit when it
-  reviews; a same-repository PR from a member uses the file from its own
-  branch, so this file is tested by the PR that changes it.
+  reviews. The dashboard configuration source must be pinned to the
+  trusted `main` branch (see Activation), not to the PR branch.
 - There is deliberately **no** `coderabbit` job in
   `.github/workflows/ci.yml`. Duplicating the app with a CLI workflow would
   need an API-key secret this repository does not have, would burn the same
   per-developer review allowance, and would risk the required checks. The
-  deterministic gates stay in CI: `hygiene`, `python`, and `pr-policy` are
-  the required status checks on `main` (branch protection, verified
-  read-only), and `make check` stays offline and stdlib-only.
-- CodeRabbit is **advisory**. `reviews.auto_approvals.enabled` is `false`
-  (the schema's current key; `reviews.request_changes_workflow` is only its
-  deprecated legacy alias), so it neither approves nor formally requests
-  changes, and `reviews.fail_commit_status` is `false`, so a review that
-  errors ends neutral instead of failing the check.
+  deterministic gates stay in CI: `hygiene`, `python`, `pr-policy`, and
+  `CodeRabbit` are required status checks on `main`, with 1 approving
+  review required (dismiss stale approvals on push). `make check` stays
+  offline and stdlib-only.
+- CodeRabbit is an **approval gate**:
+  `reviews.auto_approvals.enabled` is `true` with
+  `approve_on_skipped_review: false`, `allow_author_approval: false`, and
+  `max_merge_risk: low` — it approves only low-risk PRs whose review
+  passed. `reviews.fail_commit_status` is `true`, so a review error fails
+  GitHub's required check. GitHub enforces required checks + 1 approving
+  review (any eligible reviewer) and cannot pin the bot's identity.
+  **Project policy:** merge only with `APPROVED` `coderabbitai[bot]` on
+  the current head, all checks green, and all review threads resolved.
 
 ## Observed status (2026-12-15, read-only inspection)
 
-- The app **is** installed: PRs #28–#31 each carry a `CodeRabbit` check run
-  from app `coderabbitai`, and `coderabbitai[bot]` posted comments (e.g. the
-  Verify runs on #29–#31). Merging was never blocked by it, because
-  `CodeRabbit` is not among the required contexts
-  (`hygiene`, `python`, `pr-policy`).
-- The check sat in `queued` / "Review queued" with the summary "CodeRabbit
-  has received this pull request and queued it for review. It will start
-  automatically as soon as capacity opens." On #29 it eventually ended
-  `cancelled`. That wording points to **review capacity** (the
-  per-developer rolling allowance on free/seat plans), not to this repo's
-  CI: several PRs were opened and pushed within minutes on the same
-  morning, and every push spends a review. From inside the repo this
-  cannot be distinguished with certainty from an incomplete dashboard
-  signup, a missing seat, or missing app permissions — the maintainer
-  checks below settle it.
+PRs #28–#31 carried `queued` `CodeRabbit` runs (review capacity, not CI
+failures) — see Troubleshooting.
 
 ## Configuration summary
 
@@ -63,11 +55,12 @@ and [configuration file guide](https://docs.coderabbit.ai/configuration/file)):
 | `reviews.high_level_summary` | `true` (+ instructions) | Summary must call out bilingual twins, evidence runs, secrets, linked issue |
 | `reviews.abort_on_close` | `true` | Stop work on a closed/merged PR |
 | `reviews.review_progress` / `commit_status` | `true` / `true` | Visible `CodeRabbit` check run, commit-status fallback kept |
-| `reviews.fail_commit_status` | `false` | A CodeRabbit error must never block merging (see required-check policy) |
+| `reviews.fail_commit_status` | `true` | A review that errors fails the required `CodeRabbit` check instead of ending neutral |
+| `reviews.auto_approvals` | `enabled: true`, `approve_on_skipped_review: false`, `allow_author_approval: false`, `max_merge_risk: low` | Approve only low-risk PRs whose review passed; never on a skipped review or the author's approval |
 | `reviews.auto_review.enabled` | `true` | Review PRs automatically on open |
 | `reviews.auto_review.drafts` | `false` | Drafts are skipped by default; marking ready triggers the first review |
 | `reviews.auto_review.base_branches` | `["^main$"]` | Explicit target (`main` is also the default branch, so this is belt-and-braces) |
-| `reviews.auto_review.auto_pause_after_reviewed_commits` | `2` | Conserves the hourly allowance on push-heavy agent branches; `@coderabbitai resume` re-enables |
+| `reviews.auto_review.auto_pause_after_reviewed_commits` | `0` | Never auto-pauses after reviewed pushes (0 disables); reviews keep running on push-heavy branches |
 | `reviews.path_filters` | exclusions only | Images/ISOs/captures/`config.xml`/secrets/`__pycache__` excluded; including a pattern would turn the list into an allowlist and skip code/docs/config outside it |
 | `reviews.path_instructions` | 12 entries | Bilingual twins, append-only evidence, shell dry-run guards, stdlib-only tools, infra templates, GitHub conventions, experiment protocols |
 | `reviews.tools` | shellcheck, ruff, yamllint, actionlint, gitleaks | Mirror the linters/gates this repo actually uses |
@@ -100,20 +93,31 @@ lives outside the repo:
    PR and watch the `CodeRabbit` check. Comment `@coderabbitai configuration`
    on the PR to print the resolved configuration CodeRabbit actually used,
    and `@coderabbitai full review` to force a fresh review.
-3. **Required-check policy:** keep `CodeRabbit` *out* of the required
-   status checks until several consecutive reviews complete successfully.
-   A queued review would otherwise block merging indefinitely (exactly
-   the state seen on #28–#31). Even afterwards, note the semantics:
-   skipped, paused, and rate-limited reviews *pass* a required check, and
-   with `fail_commit_status: false` errors pass too — a required
-   `CodeRabbit` check guarantees "a review attempt ended", not "a review
-   happened". If the maintainer wants the stronger guarantee, the
-   follow-up is `fail_commit_status: true` plus required human approvals,
-   decided and applied in GitHub branch-protection settings, not here.
+3. **GitHub-enforced vs project policy:** GitHub requires the
+   `hygiene`, `python`, `pr-policy`, and `CodeRabbit` checks plus 1
+   approving review (any eligible reviewer satisfies GitHub; stale
+   approvals are dismissed on push) — branch protection cannot pin
+   reviewer identity to the bot. **Project policy:** merge only with
+   `APPROVED` `coderabbitai[bot]` on the current head, all checks
+   green, and all threads resolved; a human approval must not bypass a
+   missing CodeRabbit approval (doing so is a policy violation).
+   **High risk:** if risk exceeds `low`, auto-approval is withheld and
+   retrying will not fix it — split or reduce scope to lower the risk.
+   There is no admin/human bypass: the PR stays blocked until the
+   policy conditions are met. (Skipped/rate-limited reviews may pass
+   the check but grant no approval; review errors fail it.)
 4. Spend allowance deliberately: batch commits into one push, keep WIP
    PRs as drafts, and use `@coderabbitai pause` / `resume` on long-lived
    branches (see [rate limits](https://docs.coderabbit.ai/management/rate-limits)
    and [when reviews run](https://docs.coderabbit.ai/pr-reviews/when-reviews-run)).
+
+**Trusted configuration source (required):** in the CodeRabbit dashboard,
+set the configuration source to the trusted `main` (default) branch — not
+the PR branch — mirror this repository's policy in the global overrides,
+and disable configuration changes from trusted PRs, so a PR cannot loosen
+its own review gate. After requesting a review, verify a fresh `APPROVED`
+review from `coderabbitai[bot]` on the current head; until that is
+verified, do not treat the approval gate as active.
 
 ## Local alternative (optional, not in CI)
 
@@ -140,12 +144,12 @@ python3 -c 'import json,yaml,jsonschema; jsonschema.validate(yaml.safe_load(open
 |---|---|---|
 | Check stuck `queued` / "Review queued" | Allowance exhausted or no capacity (per-developer rolling limit); several PRs/pushes in a short window | `@coderabbitai reviews remaining?`, wait for the window to refill, batch pushes; check seats/plan in the dashboard |
 | No review on a draft PR | `auto_review.drafts: false` (by design) | Mark ready for review, or comment `@coderabbitai review` |
-| Review stops after a few pushes | `auto_pause_after_reviewed_commits: 2` paused automatic reviews | `@coderabbitai resume` (resets the counter) or `@coderabbitai review` |
+| Reviews stop after a few pushes | Auto-pause is disabled (`auto_pause_after_reviewed_commits: 0`); a manual `@coderabbitai pause` is the likely cause | `@coderabbitai resume` or `@coderabbitai review` |
 | No `CodeRabbit` check at all | App not installed/enabled, lost webhook, or missing Checks/commit-status permission | Maintainer re-checks the dashboard installation and permissions, then `@coderabbitai full review` |
 | "No files to review" / skipped | Every changed file matched `path_filters` (e.g. only images, captures, or `config.xml`) | Expected for artefact-only PRs; CI hygiene still forbids committing them |
-| "Review rate limited" but check passes | Allowance hit; the check passes by design so merging is never blocked | Wait, then request a review manually |
-| Check failed / neutral error | Review errored (published summary, timeouts) | `@coderabbitai full review` retries the same commit; with `fail_commit_status: false` it never blocks merge |
-| Config change seems ignored | PR-branch source rules, or a parse error silently fell back to defaults | `@coderabbitai configuration` prints the effective config; check the PR summary for a parsing warning |
+| "Review rate limited" / review skipped, check passes | Allowance hit; the check may pass, but no approval is granted (`approve_on_skipped_review: false`), so the merge rule still blocks | Wait for the window, then request a review manually |
+| Check failed after a review error | Review errored (published summary, timeouts); `fail_commit_status: true` fails the required check | `@coderabbitai full review` retries the same commit |
+| Config change seems ignored | Dashboard source is pinned to trusted `main` (by design), or a parse error fell back to defaults | `@coderabbitai configuration` prints the effective config; merge config changes via `main` |
 
 Further reading: [status check semantics](https://docs.coderabbit.ai/pr-reviews/status-check),
 [file/path filters](https://docs.coderabbit.ai/pr-reviews/which-files).

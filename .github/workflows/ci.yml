@@ -78,9 +78,26 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Validate PR title and body
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_BODY: ${{ github.event.pull_request.body }}
         run: python3 tools/check_pr_metadata.py
+
+      # Run the checker from the base SHA so a PR cannot weaken its own
+      # size gate; never run the checked-out head copy. Bootstrap: if the
+      # base predates the checker (this initial PR), skip until merged.
+      - name: Enforce PR changed-line limit (≤500)
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if git show "${BASE_SHA}:tools/check_pr_size.py" > /tmp/check_pr_size.py 2>/dev/null; then
+            echo "check-pr-size: using checker from base ${BASE_SHA}"
+            python3 /tmp/check_pr_size.py --base "${BASE_SHA}" --head "${HEAD_SHA}" --max 500 --root "$PWD"
+          else
+            echo "check-pr-size: bootstrap: base checker absent — skipping until merged"
+          fi
