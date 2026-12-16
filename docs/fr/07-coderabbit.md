@@ -68,11 +68,14 @@ et le [guide du fichier de configuration](https://docs.coderabbit.ai/configurati
 | `reviews.abort_on_close` | `true` | Arrêter le travail sur une PR fermée ou fusionnée |
 | `reviews.review_progress` / `commit_status` | `true` / `true` | Check run `CodeRabbit` visible, repli en statut de commit conservé |
 | `reviews.fail_commit_status` | `true` | Une revue en erreur fait échouer le contrôle consultatif `CodeRabbit` (porte de revue, pas CI requise) au lieu de se terminer en neutre |
-| `reviews.auto_approvals` | `enabled: true`, `approve_on_skipped_review: false`, `allow_author_approval: false`, `max_merge_risk: low` | N'approuver que les PR à faible risque dont la revue est passée ; jamais sur une revue ignorée ni sur l'approbation de l'auteur |
+| `reviews.auto_approvals.enabled` | `true` | La revue `APPROVED` du robot est le signal normal de fusion pour les PR à faible risque dont la revue est passée (voir ci-dessous) |
+| `reviews.auto_approvals.approve_on_skipped_review` | `false` | Les revues ignorées (brouillon, aucun fichier à relire, quota atteint, pause) n'accordent aucune approbation ; ne jamais mettre à `true` |
+| `reviews.auto_approvals.allow_author_approval` | `false` | L'auteur de la PR ne peut pas s'auto-approuver via `@coderabbitai approve` |
+| `reviews.auto_approvals.max_merge_risk` | `low` | Seuil d'approbation automatique : seules les PR évaluées à risque de fusion `low` sont auto-approuvées ; un risque supérieur n'est jamais auto-approuvé (corrigez/simplifiez, ou contournement humain documenté) |
 | `reviews.auto_review.enabled` | `true` | Revue automatique des PR à l'ouverture |
 | `reviews.auto_review.drafts` | `false` | Les brouillons sont ignorés par défaut ; le passage en « prêt » déclenche la première revue |
 | `reviews.auto_review.base_branches` | `["^main$"]` | Cible explicite (`main` est aussi la branche par défaut, donc ceci est une ceinture de sécurité) |
-| `reviews.auto_review.auto_pause_after_reviewed_commits` | `0` | Jamais de pause automatique après des pushes revus (0 désactive) ; les revues continuent sur les branches à pushes fréquents |
+| `reviews.auto_review.auto_pause_after_reviewed_commits` | `0` (actuellement configuré) | `0` désactive la pause automatique, donc les pushes ne suspendent pas les revues et chaque push est relu ; un `@coderabbitai pause` manuel reste possible et ne vaut pas approbation |
 | `reviews.path_filters` | exclusions uniquement | Images/ISO/captures/`config.xml`/secrets/`__pycache__` exclus ; un motif d'inclusion transformerait la liste en liste blanche et sauterait le code, la doc et la config hors liste |
 | `reviews.path_instructions` | 12 entrées | Jumeaux bilingues, preuves append-only, gardes dry-run shell, outils stdlib uniquement, modèles d'infra, conventions GitHub, protocoles d'expérience |
 | `reviews.tools` | shellcheck, ruff, yamllint, actionlint, gitleaks | Miroir des linters et portes que ce dépôt utilise réellement |
@@ -154,11 +157,71 @@ de bord CodeRabbit, régler la source de configuration sur la branche
 `main` (branche par défaut) de confiance — et non sur la branche de la
 PR — refléter la politique de ce dépôt dans les surcharges globales et
 désactiver les changements de configuration depuis les PR de confiance,
-afin qu'une PR ne puisse pas relâcher sa propre porte de revue. Après une
-demande de revue, vérifier une revue fraîche `APPROVED` de
-`coderabbitai[bot]` sur la tête courante — ou un contournement documenté
-(étape 3) ; tant qu'aucun des deux ne tient, ne pas considérer la porte
-comme satisfaite.
+afin qu'une PR ne puisse pas relâcher sa propre porte de revue. Ordre
+d'amorçage : l'épinglage au tableau de bord et les surcharges globales
+viennent d'abord (ce sont eux qui régissent la PR de configuration
+elle-même, alors que `main` peut encore porter un fichier ancien) ; le
+fichier `.coderabbit.yaml` fusionné sur `main` porte désormais
+`auto_approvals.enabled: true`, `approve_on_skipped_review: false`,
+`allow_author_approval: false`, `max_merge_risk: low` et
+`auto_pause_after_reviewed_commits: 0` — mais le réglage de source au
+tableau de bord vit hors de git et ne peut pas être vérifié depuis le
+dépôt seul ; confirmez-le donc au tableau de bord (et via
+`@coderabbitai configuration`, qui affiche les valeurs résolues
+réellement utilisées) avant de vous fier à la porte. Après une demande
+de revue, vérifier une revue fraîche `APPROVED` de `coderabbitai[bot]`
+sur la tête courante — ou un contournement documenté (étape 3) ; tant
+qu'aucun des deux ne tient, ne pas considérer la porte comme satisfaite.
+
+## Vérifier la porte après une demande de revue
+
+Un contrôle `CodeRabbit` vert seul ne vaut pas approbation : les
+revues ignorées ou limitées par le quota peuvent réussir le contrôle
+consultatif alors que l'approbation est refusée
+(`approve_on_skipped_review: false`), et les erreurs de revue ne font
+échouer que le contrôle consultatif (`fail_commit_status: true`).
+Vérifiez sur le **SHA exact de la tête courante**, comme suit.
+
+1. **Avant de demander** (`@coderabbitai configuration` /
+   `@coderabbitai full review`), consignez le SHA de la tête et la
+   dernière revue existante du robot, afin de pouvoir prouver ensuite
+   la fraîcheur :
+
+   ```bash
+   gh pr view <N> --json headRefOid --jq .headRefOid
+   gh api --paginate repos/Zeusse-Neumbi/pfsense-ha-lab/pulls/<N>/reviews \
+     --jq '.[] | select(.user.login == "coderabbitai[bot]") | {id, state, commit_id, submitted_at}'
+   ```
+
+   Utilisez `--paginate` sur chaque endpoint de liste (revues,
+   commentaires, check-runs) pour ne manquer aucune page tardive d'une
+   longue PR, et exigez la valeur REST `user.login` exactement
+   `coderabbitai[bot]` — et non le `author.login` GraphQL
+   (`coderabbitai`, sans `[bot]`) affiché par
+   `gh pr view --json reviews`, qui n'égale jamais l'identité REST.
+2. **Une fois la revue terminée**, relancez la requête paginée des
+   revues et exigez une revue *nouvelle* (un `id`/`submitted_at`
+   postérieur à l'instantané consigné avant la demande) avec
+   `user.login` exactement `coderabbitai[bot]`, `state` exactement
+   `APPROVED`, et `commit_id` exactement le SHA de la tête courante.
+   Une approbation antérieure à la demande ne compte pas, même pour le
+   même SHA : un changement au tableau de bord ou de configuration ne
+   change pas le SHA, donc seule une approbation postérieure à la
+   demande prouve qu'elle vient de la politique de confiance.
+   Recoupez avec le check run sur cette tête (`gh pr checks <N>`, ou
+   `repos/Zeusse-Neumbi/pfsense-ha-lab/commits/<SHA>/check-runs`
+   paginé, filtré sur le run `CodeRabbit`), inspectez les commentaires
+   de revue paginés (`pulls/<N>/reviews/<review-id>/comments`),
+   confirmez que tous les fils de conversation sont résolus, et
+   confirmez que la CI requise (`hygiene`/`python`/`pr-policy`) est
+   verte sur la même tête.
+3. **La signature de contournement est épinglée à la tête :** le
+   commentaire du mainteneur de l'étape 3 d'Activation ne couvre que
+   le SHA qu'il nomme. Si la tête change (amend/push), cette signature
+   est invalide — relancez les vérifications ci-dessus sur la nouvelle
+   tête, confirmez que la condition de contournement tient toujours,
+   et publiez un commentaire renouvelé nommant le nouveau SHA avant de
+   fusionner.
 
 ## Alternative locale (optionnelle, hors CI)
 

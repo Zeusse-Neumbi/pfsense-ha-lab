@@ -116,3 +116,8 @@ run-id peut être réessayé.
 | `tools/check_evidence.py` | `make check`, job CI `hygiene` | chaque run commité respecte le schéma, le run-id et l'expérience |
 | `tools/check_evidence_policy.py` | job CI `hygiene` vs base de PR / `before` du push | append-only : l'historique sous `results/raw/` n'est jamais réécrit |
 | `tools/check_hygiene.py` | `make check`, job CI `hygiene` | aucun `config.xml`, secret, image disque ou capture suivi |
+
+Cette politique ne couvre que les preuves de runs. Les preuves de la
+porte de revue pour les fusions (`APPROVED` frais de `coderabbitai[bot]`
+sur le SHA exact de la tête, vérifié comme dans
+`docs/fr/07-coderabbit.md`) sont définies dans le doc 07, pas ici.
