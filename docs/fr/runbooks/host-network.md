@@ -112,8 +112,13 @@ Ce que fait le bootstrap, dans l’ordre :
    la table de façon atomique et un fichier invalide laisse l’ancienne
    en place.
 5. Vérifie l’état réel, capture le diagnostic firewall (dont la table
-   `labnat` chargée et `iptables-save`) et affiche un bilan. La sortie
-   complète est journalisée dans
+   `labnat` chargée et `iptables-save`, un échantillon conntrack si
+   l’outil `conntrack` est présent, et un échantillon `tcpdump`
+   concurrent de 3 s / 20 paquets sur `cloud-shim` et `wlp0s20f3`) et
+   affiche un bilan. L’échantillon de paquets ne fait jamais échouer le
+   bootstrap : l’absence de `tcpdump`/`timeout` ou une capture vide est
+   tolérée.
+   La sortie complète est journalisée dans
    `/var/log/pfsense-ha-lab-bootstrap.log`.
 
 Exécution manuelle en contexte root (pas `sudo LAB_CONFIRM=YES …`, qui

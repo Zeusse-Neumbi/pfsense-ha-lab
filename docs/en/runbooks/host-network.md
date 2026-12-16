@@ -103,7 +103,11 @@ What the bootstrap does, in order:
    reload replaces the table atomically and a bad file leaves the previous
    one in place.
 5. Verifies the live state, snapshots firewall diagnostics (including
-   the loaded `labnat` table and `iptables-save`) and prints a summary.
+   the loaded `labnat` table and `iptables-save`, a conntrack sample
+   when the `conntrack` tool is present, and a concurrent 3 s /
+   20-packet `tcpdump` sample on `cloud-shim` and `wlp0s20f3`) and
+   prints a summary. The packet sample never fails the bootstrap: a
+   missing `tcpdump`/`timeout` or an empty capture is tolerated.
    Full output is logged to `/var/log/pfsense-ha-lab-bootstrap.log`.
 
 Manual root-context run (not `sudo LAB_CONFIRM=YES …`, which does not
