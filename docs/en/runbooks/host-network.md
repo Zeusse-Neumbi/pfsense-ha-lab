@@ -69,9 +69,11 @@ Security tradeoff, stated plainly:
 What the bootstrap does, in order:
 
 1. Installs any missing host packages non-interactively
-   (`DEBIAN_FRONTEND=noninteractive`, debconf-preseeded so
-   `iptables-persistent` never prompts; `apt-get update` + install run
-   only when something is missing).
+   (`DEBIAN_FRONTEND=noninteractive`, debconf-preseeded via
+   `debconf-set-selections` when present so `iptables-persistent`
+   never prompts; `apt-get update` + install run only when something
+   is missing. Packages include `qemu-system-x86`, `network-manager`,
+   `iproute2`, `procps`, `util-linux` and `debconf`).
 2. Runs `host-bridges.sh --apply` with `LAB_CONFIRM=YES` (creates or
    updates the five NetworkManager profiles and activates them).
 3. (Re)writes and applies the persistent IP-forwarding sysctl.
@@ -81,6 +83,10 @@ What the bootstrap does, in order:
 It is safe to re-run: existing profiles are updated with
 `nmcli connection modify` + `up` instead of being re-created (this may
 briefly reactivate a link; stop the VMs first if that matters).
+Concurrent runs are refused via a non-blocking `flock` on
+`/run/lock/pfsense-ha-lab.lock` (also taken by a standalone
+`host-bridges.sh --apply`; bootstrap → host-bridges re-entry is
+recognised via `PFSENSE_HA_LAB_LOCK_HELD=1` and does not re-lock).
 
 ## Dry run (changes nothing)
 
@@ -101,7 +107,7 @@ mutates nothing. `host-bridges.sh --help` prints usage. Applying
 nmcli connection show --active | grep lab-
 nmcli -g connection.autoconnect connection show lab-br-lan   # yes
 nmcli -f bridge.stp,bridge.multicast-snooping,ipv4.method,ipv6.method connection show lab-br-lan
-nmcli -f macvlan.mode,macvlan.parent,ipv4.addresses connection show lab-lan-shim
+nmcli -f macvlan.mode,macvlan.parent,ipv4.addresses connection show lab-lan-shim  # mode bridge; parsable value (-g): 2
 
 # Devices and addresses
 ip -br link
@@ -129,7 +135,12 @@ virsh -c qemu:///system domiflist fw1
 > is running.
 
 `host-bridges.sh --apply` (and therefore the bootstrap) already runs
-these checks and exits non-zero on any mismatch.
+these checks and exits non-zero on any mismatch. In `--apply` mode it
+polls up to ~15 s for NetworkManager to settle and asserts the
+*persistent profile* properties (`bridge.stp`/`bridge.multicast-snooping`
+= no, macvlan parent/mode/`tap=no`, IPv4 methods/addresses,
+autoconnect = yes) as well as live state; for `macvlan.mode` it
+accepts parsable `2` or `bridge` and rejects any other mode.
 
 ## Reboot persistence expectation
 

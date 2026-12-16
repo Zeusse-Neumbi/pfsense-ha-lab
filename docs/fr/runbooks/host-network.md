@@ -78,9 +78,11 @@ Compromis de sécurité, dit clairement :
 Ce que fait le bootstrap, dans l’ordre :
 
 1. Installe les paquets hôte manquants de façon non interactive
-   (`DEBIAN_FRONTEND=noninteractive`, debconf pré-amorcé pour que
-   `iptables-persistent` ne demande jamais rien ; `apt-get update` +
-   installation seulement si quelque chose manque).
+   (`DEBIAN_FRONTEND=noninteractive`, debconf pré-amorcé via
+   `debconf-set-selections` si présent pour que `iptables-persistent`
+   ne demande jamais rien ; `apt-get update` + installation seulement
+   si quelque chose manque. Paquets dont `qemu-system-x86`,
+   `network-manager`, `iproute2`, `procps`, `util-linux` et `debconf`).
 2. Exécute `host-bridges.sh --apply` avec `LAB_CONFIRM=YES` (crée ou met
    à jour les cinq profils NetworkManager et les active).
 3. (Ré)écrit et applique le sysctl de forwarding IP persistant.
@@ -90,6 +92,11 @@ Ce que fait le bootstrap, dans l’ordre :
 Le relancer est sans danger : les profils existants sont mis à jour via
 `nmcli connection modify` + `up` au lieu d’être recréés (cela peut
 réactiver brièvement un lien ; arrêter les VM avant si cela gêne).
+Les exécutions concurrentes sont refusées par un `flock` non bloquant
+sur `/run/lock/pfsense-ha-lab.lock` (aussi pris par un
+`host-bridges.sh --apply` autonome ; la réentrée bootstrap →
+host-bridges est reconnue via `PFSENSE_HA_LAB_LOCK_HELD=1` et ne
+re-verrouille pas).
 
 ## Simulation (ne change rien)
 
@@ -110,7 +117,7 @@ réservée à `root-bootstrap.sh` sans argument.
 nmcli connection show --active | grep lab-
 nmcli -g connection.autoconnect connection show lab-br-lan   # yes
 nmcli -f bridge.stp,bridge.multicast-snooping,ipv4.method,ipv6.method connection show lab-br-lan
-nmcli -f macvlan.mode,macvlan.parent,ipv4.addresses connection show lab-lan-shim
+nmcli -f macvlan.mode,macvlan.parent,ipv4.addresses connection show lab-lan-shim  # mode bridge ; valeur parsable (-g) : 2
 
 # Périphériques et adresses
 ip -br link
@@ -138,7 +145,13 @@ virsh -c qemu:///system domiflist fw1
 > adresses des *périphériques* avec `ip -br addr` quand une VM tourne.
 
 `host-bridges.sh --apply` (et donc le bootstrap) exécute déjà ces
-vérifications et sort en erreur au premier écart.
+vérifications et sort en erreur au premier écart. En mode `--apply`,
+il sonde jusqu’à ~15 s la stabilisation de NetworkManager et contrôle
+les propriétés *persistantes des profils* (`bridge.stp`/
+`bridge.multicast-snooping` = no, macvlan parent/mode/`tap=no`,
+méthodes/adresses IPv4, autoconnect = yes) en plus de l’état réel ;
+pour `macvlan.mode`, il accepte la valeur parsable `2` ou `bridge`
+et rejette tout autre mode.
 
 ## Persistance au redémarrage
 
