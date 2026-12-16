@@ -39,6 +39,7 @@ PACKAGES=(
   python3-paramiko
   python3-pexpect
   tcpdump
+  conntrack
   tshark
   iperf3
   network-manager
@@ -138,6 +139,30 @@ verify_network() {
   echo "==> Verification OK: bridges/shims present, br-sync address-free, forwarding on."
 }
 
+# Best-effort, bounded packet capture on the cloud shim and the Wi-Fi
+# uplink, run concurrently for at most 3 seconds / 20 packets each.
+# Never fails the bootstrap: absent tools, interfaces or timeout/tcpdump
+# exit statuses are all tolerated (set -e safe).
+diagnose_packet_sample() {
+  local iface pid
+  local -a ifaces=(cloud-shim wlp0s20f3) pids=()
+
+  echo "--- packet snapshot (3s, max 20 packets per interface) ---"
+  if ! command -v tcpdump >/dev/null 2>&1 || ! command -v timeout >/dev/null 2>&1; then
+    echo "(tcpdump or timeout not installed; skipping packet snapshot)"
+    echo "--- end packet snapshot ---"
+    return 0
+  fi
+  for iface in "${ifaces[@]}"; do
+    timeout 3 tcpdump -nn -l -i "$iface" -c 20 2>&1 &
+    pids+=("$!")
+  done
+  for pid in "${pids[@]}"; do
+    wait "$pid" || true
+  done
+  echo "--- end packet snapshot ---"
+}
+
 # Read-only snapshot of host netfilter/NAT/forwarding state. It never
 # writes anything: every probe is best-effort (|| true) so a missing tool
 # or unreadable file cannot abort the bootstrap.
@@ -179,7 +204,15 @@ diagnose_firewall() {
   ufw status verbose 2>&1 || true
 
   echo "--- conntrack (first 20 entries) ---"
-  head -20 /proc/net/nf_conntrack 2>/dev/null || true
+  if command -v conntrack >/dev/null 2>&1; then
+    conntrack -L 2>/dev/null | head -20 || true
+  elif [[ -r /proc/net/nf_conntrack ]]; then
+    head -20 /proc/net/nf_conntrack 2>/dev/null || true
+  else
+    echo "(no conntrack tool and no readable /proc/net/nf_conntrack)"
+  fi
+
+  diagnose_packet_sample
 
   echo "--- services: docker ufw nftables pfsense-ha-lab-nat ---"
   systemctl is-active docker ufw nftables pfsense-ha-lab-nat 2>&1 || true
