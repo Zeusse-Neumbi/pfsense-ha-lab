@@ -18,6 +18,7 @@
 - No `macTableManager="libvirt"` anywhere — it can break multicast and
   guest-initiated MAC changes (CARP virtual MACs).
 - Identical NIC order on both domains: WAN, LAN, SYNC. XMLRPC sync assumes it.
+- `make check` enforces this template contract (`tools/check_repo.py`: name, NIC order/bridges/MACs, PCI slots 4/5/6 + disk 7, serial) and recursive `infra/**/README.{en,fr}.md` pairing (`tools/check_i18n.py`).
 - Virtio disk/NICs are pinned to bus-0 slots 7/4/5/6: pfSense's trimmed
   kernel enumerates no virtio/e1000 devices behind the q35 PCIe root ports
   (see build log, 2026-12-14).
