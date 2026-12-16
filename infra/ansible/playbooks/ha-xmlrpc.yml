@@ -1,0 +1,161 @@
+---
+# PR2 of M3 issue #15: XMLRPC configuration synchronization FW1 (primary)
+# -> FW2 (secondary), plus a live propagation probe.
+#
+# The hasync settings are not synchronized, so only FW1 gets the XMLRPC
+# target and credentials; FW2 must stay passive. The probe alias is created
+# on FW1, pushed by a pfsense_rewrite_config (write_config triggers the
+# XMLRPC sync), timed until it shows up on FW2, then always removed.
+#
+# Idempotence: the hasync task reports changed=0 on a rerun. The probe alias
+# is created and removed on every run by design, so its tasks do change.
+- name: XMLRPC configuration sync and alias propagation probe
+  hosts: fw1
+  gather_facts: false
+  become: true
+  vars:
+    # Keep in sync with playbooks/verify-ha.yml and the address plan:
+    # fw1 SYNC 172.16.20.1/30, fw2 SYNC 172.16.20.2/30.
+    xmlrpc_peer_ip: 172.16.20.2
+    xmlrpc_username: admin
+    probe_alias: HA_SYNC_PROBE_M3
+    probe_address: 192.0.2.123
+    probe_max_latency_s: 10
+  tasks:
+    - name: Configure the XMLRPC configuration sync to the secondary
+      # No pfsync or other sync section here: omitted options are preserved,
+      # and only the aliases are synchronized for this probe.
+      pfsensible.core.pfsense_hasync:
+        synchronizetoip: "{{ xmlrpc_peer_ip }}"
+        username: "{{ xmlrpc_username }}"
+        password: "{{ ansible_password }}"
+        synchronizealiases: true
+
+    - name: Alias propagation probe
+      when: not ansible_check_mode
+      block:
+        - name: Remove a stale probe alias from the primary
+          pfsensible.core.pfsense_alias:
+            name: "{{ probe_alias }}"
+            state: absent
+
+        - name: Remove a stale probe alias from the secondary
+          pfsensible.core.pfsense_alias:
+            name: "{{ probe_alias }}"
+            state: absent
+          delegate_to: fw2
+
+        - name: Create the probe alias on the primary
+          pfsensible.core.pfsense_alias:
+            name: "{{ probe_alias }}"
+            type: host
+            address: "{{ probe_address }}"
+            descr: Temporary M3 XMLRPC propagation probe
+
+        - name: Record the synchronization start time
+          ansible.builtin.set_fact:
+            # Controller clock in milliseconds, so both nodes are measured
+            # with the same clock (no skew between fw1 and fw2).
+            probe_t0_ms: "{{ lookup('pipe', 'date +%s%3N') | int }}"
+
+        - name: Trigger the XMLRPC configuration sync
+          pfsensible.core.pfsense_rewrite_config:
+
+        - name: Wait for the probe alias on the secondary
+          pfsensible.core.pfsense_alias_info:
+          delegate_to: fw2
+          register: probe_on_secondary
+          until: >-
+            probe_alias in
+            (probe_on_secondary.aliases | default([]) | map(attribute='name') | list)
+          retries: 15
+          delay: 1
+          changed_when: false
+          # Keep polling up to 15 s, then assert with the measured latency
+          # instead of failing the task with an opaque timeout.
+          failed_when: false
+
+        - name: Record the measured propagation latency
+          ansible.builtin.set_fact:
+            probe_latency_s: >-
+              {{ (((lookup('pipe', 'date +%s%3N') | int) - probe_t0_ms) / 1000) | round(3) }}
+
+        - name: Report the measured propagation latency
+          ansible.builtin.debug:
+            msg: >-
+              {{ probe_alias }} reached fw2 in {{ probe_latency_s }} s
+              (limit {{ probe_max_latency_s }} s,
+              attempts {{ probe_on_secondary.attempts | default(1) }}).
+
+        - name: Assert the probe reached the secondary within the limit
+          ansible.builtin.assert:
+            that:
+              - >-
+                probe_alias in
+                (probe_on_secondary.aliases | default([]) | map(attribute='name') | list)
+              - probe_latency_s | float <= probe_max_latency_s | float
+            fail_msg: >-
+              {{ probe_alias }} did not propagate within {{ probe_max_latency_s }} s:
+              present={{ probe_alias in (probe_on_secondary.aliases | default([]) | map(attribute='name') | list) }},
+              latency={{ probe_latency_s }} s.
+      always:
+        - name: Remove the probe alias from the primary
+          pfsensible.core.pfsense_alias:
+            name: "{{ probe_alias }}"
+            state: absent
+          ignore_errors: true
+
+        - name: Push the cleanup to the secondary
+          pfsensible.core.pfsense_rewrite_config:
+          ignore_errors: true
+
+        # Fallback for a failed sync: remove the probe directly on fw2.
+        - name: Remove the probe alias from the secondary
+          pfsensible.core.pfsense_alias:
+            name: "{{ probe_alias }}"
+            state: absent
+          delegate_to: fw2
+          ignore_errors: true
+
+        - name: Verify the probe alias is gone from the secondary
+          pfsensible.core.pfsense_alias_info:
+          delegate_to: fw2
+          register: probe_cleanup
+          until: >-
+            probe_alias not in
+            (probe_cleanup.aliases | default([]) | map(attribute='name') | list)
+          retries: 5
+          delay: 1
+          changed_when: false
+          failed_when: false
+          ignore_errors: true
+
+        - name: Report the cleanup result
+          ansible.builtin.debug:
+            msg: >-
+              {{ probe_alias }} cleanup on fw2:
+              {{ 'OK' if probe_alias not in (probe_cleanup.aliases | default([]) | map(attribute='name') | list)
+                 else 'LEFTOVER - remove manually' }}
+
+    - name: Read the XMLRPC settings on the secondary
+      pfsensible.core.pfsense_config_info:
+        paths:
+          - hasync/synchronizetoip
+          - hasync/username
+          - hasync/password
+          - hasync/synchronizealiases
+      delegate_to: fw2
+      register: secondary_hasync
+
+    - name: Assert the secondary has no XMLRPC target or credentials
+      ansible.builtin.assert:
+        that:
+          - (secondary_hasync.config['hasync/synchronizetoip'] | default('', true) | string) == ''
+          - (secondary_hasync.config['hasync/username'] | default('', true) | string) == ''
+          - (secondary_hasync.config['hasync/password'] | default('', true) | string) == ''
+          - (secondary_hasync.config['hasync/synchronizealiases'] | default('', true) | string) == ''
+        fail_msg: >-
+          fw2 must stay a passive XMLRPC target: target={{ secondary_hasync.config['hasync/synchronizetoip'] | default('', true) }},
+          username set={{ (secondary_hasync.config['hasync/username'] | default('', true)) != '' }},
+          password set={{ (secondary_hasync.config['hasync/password'] | default('', true)) != '' }},
+          synchronizealiases={{ secondary_hasync.config['hasync/synchronizealiases'] | default('', true) }}.
