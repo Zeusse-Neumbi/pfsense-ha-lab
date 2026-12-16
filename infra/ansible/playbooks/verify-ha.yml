@@ -1,0 +1,115 @@
+---
+# Read-only verification of the HA baseline applied by ha-sync.yml.
+# This playbook never writes: commands report changed=0 and every check is
+# an assertion with an explicit failure message.
+- name: HA baseline - read-only verification
+  hosts: firewalls
+  gather_facts: false
+  become: true
+  vars:
+    # Keep in sync with playbooks/ha-sync.yml and the address plan.
+    ha_nodes:
+      fw1:
+        pfhostid: "1"
+        pfsync_peer: 172.16.20.2
+      fw2:
+        pfhostid: "2"
+        pfsync_peer: 172.16.20.1
+  tasks:
+    - name: Read the HA synchronization configuration
+      pfsensible.core.pfsense_config_info:
+        paths:
+          - hasync/pfsyncenabled
+          - hasync/pfsyncinterface
+          - hasync/pfsyncpeerip
+          - hasync/pfhostid
+          - hasync/synchronizetoip
+          - hasync/username
+          - hasync/password
+      register: ha_config
+
+    - name: Assert the pfsync baseline and pf host ID
+      ansible.builtin.assert:
+        that:
+          - (ha_config.config['hasync/pfsyncenabled'] | default('', true) | string) in ['on', '1', 'True']
+          - (ha_config.config['hasync/pfsyncinterface'] | default('', true) | string) == 'opt1'
+          - (ha_config.config['hasync/pfsyncpeerip'] | default('', true) | string) == ha_nodes[inventory_hostname].pfsync_peer
+          - (ha_config.config['hasync/pfhostid'] | default('', true) | string) == ha_nodes[inventory_hostname].pfhostid
+        fail_msg: >-
+          pfsync baseline mismatch on {{ inventory_hostname }}:
+          enabled={{ ha_config.config['hasync/pfsyncenabled'] | default('', true) }},
+          interface={{ ha_config.config['hasync/pfsyncinterface'] | default('', true) }},
+          peer={{ ha_config.config['hasync/pfsyncpeerip'] | default('', true) }},
+          hostid={{ ha_config.config['hasync/pfhostid'] | default('', true) }}
+          (expected on/opt1/{{ ha_nodes[inventory_hostname].pfsync_peer }}/{{ ha_nodes[inventory_hostname].pfhostid }}).
+
+    - name: Assert no XMLRPC synchronization target is configured yet
+      ansible.builtin.assert:
+        that:
+          - (ha_config.config['hasync/synchronizetoip'] | default('', true) | string) == ''
+          - (ha_config.config['hasync/username'] | default('', true) | string) == ''
+          - (ha_config.config['hasync/password'] | default('', true) | string) == ''
+        fail_msg: >-
+          PR1 must not configure XMLRPC sync on {{ inventory_hostname }}
+          (target={{ ha_config.config['hasync/synchronizetoip'] | default('', true) }},
+          username set={{ (ha_config.config['hasync/username'] | default('', true)) != '' }},
+          password set={{ (ha_config.config['hasync/password'] | default('', true)) != '' }}).
+
+    - name: Read the loaded pf rules
+      ansible.builtin.command:
+        cmd: pfctl -sr
+      register: pf_rules
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Assert the three SYNC pass rules are loaded
+      ansible.builtin.assert:
+        that:
+          - pf_rules.rc == 0
+          # pfSense prints NET:opt1 as the <OPT1__NETWORK> alias token on the
+          # live ruleset; accept the expanded subnet too. Labels identify the
+          # exact rule, and IP:opt1 shows up as the interface IP literal.
+          - 'pf_rules.stdout is search("pass in quick on vtnet2 inet proto pfsync from (?:<OPT1__NETWORK>|172\.16\.20\.0/30) to any no state.*label .*USER_RULE: HA pfsync SYNC")'
+          - 'pf_rules.stdout is search("pass in quick on vtnet2 inet proto tcp from (?:<OPT1__NETWORK>|172\.16\.20\.0/30) to 172\.16\.20\.[12] port = (?:https|443).*label .*USER_RULE: HA XMLRPC SYNC")'
+          - 'pf_rules.stdout is search("pass in quick on vtnet2 inet proto icmp from (?:<OPT1__NETWORK>|172\.16\.20\.0/30) to any icmp-type echoreq.*label .*USER_RULE: HA ping SYNC")'
+        fail_msg: >-
+          missing pfsync/TCP 443/ICMP echo pass rules on vtnet2 for the SYNC
+          subnet in `pfctl -sr` on {{ inventory_hostname }}
+          (rc={{ pf_rules.rc }}).
+
+    - name: Read the pfsync interface status
+      ansible.builtin.command:
+        cmd: ifconfig pfsync0
+      register: pfsync_if
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Assert pfsync uses the SYNC interface and the peer address
+      ansible.builtin.assert:
+        that:
+          - pfsync_if.rc == 0
+          - "pfsync_if.stdout is search('syncdev: vtnet2')"
+          - "pfsync_if.stdout is search('syncpeer: ' ~ ha_nodes[inventory_hostname].pfsync_peer)"
+        fail_msg: >-
+          pfsync0 on {{ inventory_hostname }} does not use vtnet2 with peer
+          {{ ha_nodes[inventory_hostname].pfsync_peer }}:
+          {{ pfsync_if.stdout | default('') }}
+
+    - name: Ping the pfsync peer over the SYNC interface
+      ansible.builtin.command:
+        cmd: ping -c 2 -W 1000 {{ ha_nodes[inventory_hostname].pfsync_peer }}
+      register: sync_ping
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Assert the SYNC peer is reachable
+      ansible.builtin.assert:
+        that:
+          - sync_ping.rc == 0
+        fail_msg: >-
+          ping to {{ ha_nodes[inventory_hostname].pfsync_peer }} failed on
+          {{ inventory_hostname }} (rc={{ sync_ping.rc }}):
+          {{ sync_ping.stdout }} {{ sync_ping.stderr }}

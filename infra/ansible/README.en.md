@@ -16,6 +16,8 @@ pfsensible.core 0.8.0, sudo 1.9.14p3, pfSense-pkg-sudo 0.3_8.
 | `ansible.cfg` | Default `inventory.ini`, local + user collection paths, strict host-key checking (`known_hosts` must be pre-seeded) |
 | `inventory.example.ini` | Example, **non-secret**: copy to git-ignored `inventory.ini`; fw1/fw2 (`10.10.20.252/.253`), SSH as `admin`, interpreter, expected WAN/LAN/SYNC IPs and subnets |
 | `playbooks/check-ha.yml` | Read-only: baseline config assertions + sudo prerequisite checks; every task reports `changed=0` |
+| `playbooks/ha-sync.yml` | Applies the HA baseline (PR1): pfsync over SYNC (`opt1`) with a per-node host ID and peer, plus the three SYNC pass rules (pfsync, XMLRPC 443, ICMP echo); idempotent, no XMLRPC target or CARP yet |
+| `playbooks/verify-ha.yml` | Read-only: checks the hasync/pfsync baseline, the loaded SYNC rules, `pfsync0` interface/peer and peer reachability |
 | `pfsense-packages.yml` | Offline mirror base and pinned sudo packages (file names, versions, sha256) |
 
 ## Offline sudo side-load
@@ -55,6 +57,19 @@ Both must print a key. If one is missing, connect once manually (or use
 check to work around a mismatch.
 
 Expected: `PLAY RECAP` with `changed=0` and `failed=0` for fw1 and fw2.
+
+## Apply and verify the HA baseline (PR1)
+
+Snapshot the pair first (`ha-pre`), because `ha-sync.yml` changes the live
+configuration. A dry run is read-only:
+
+    ansible-playbook -i inventory.ini -e @vault.yml --ask-vault-pass --check --diff playbooks/ha-sync.yml
+    ansible-playbook -i inventory.ini -e @vault.yml --ask-vault-pass playbooks/ha-sync.yml
+    ansible-playbook -i inventory.ini -e @vault.yml --ask-vault-pass playbooks/verify-ha.yml
+
+PR1 only sets up pfsync/host IDs and the SYNC rules; XMLRPC configuration
+synchronization and CARP virtual IPs follow in later PRs. Running
+`ha-sync.yml` a second time must report `changed=0`.
 
 Keep secrets in the git-ignored `vault.yml` only, never in `inventory.ini`
 or `inventory.example.ini`.
