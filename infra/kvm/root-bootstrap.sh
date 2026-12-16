@@ -137,6 +137,61 @@ verify_network() {
   echo "==> Verification OK: bridges/shims present, br-sync address-free, forwarding on."
 }
 
+# Read-only snapshot of host netfilter/NAT/forwarding state. It never
+# writes anything: every probe is best-effort (|| true) so a missing tool
+# or unreadable file cannot abort the bootstrap.
+diagnose_firewall() {
+  local key
+
+  echo
+  echo "=================================================================="
+  echo "==> Host firewall/network diagnostic snapshot (read-only, no changes)"
+  echo "    timestamp: $(date -Is)"
+  echo "    id -u: $(id -u)"
+  echo "    uname: $(uname -a)"
+  echo "=================================================================="
+
+  echo "--- ip link / addr / route / rule ---"
+  ip -br link 2>&1 || true
+  ip -br addr 2>&1 || true
+  ip route 2>&1 || true
+  ip rule 2>&1 || true
+
+  echo "--- sysctl: forwarding and rp_filter ---"
+  for key in \
+    net.ipv4.ip_forward \
+    net.ipv4.conf.all.rp_filter \
+    net.ipv4.conf.wlp0s20f3.rp_filter \
+    net.ipv4.conf.cloud-shim.rp_filter \
+    net.ipv4.conf.br-cloud.rp_filter; do
+    printf '%s = %s\n' "$key" "$(sysctl -n "$key" 2>/dev/null || true)"
+  done
+
+  echo "--- nftables ruleset ---"
+  nft list ruleset 2>&1 || true
+
+  echo "--- iptables / ip6tables ---"
+  iptables-save 2>&1 || true
+  ip6tables-save 2>&1 || true
+
+  echo "--- ufw ---"
+  ufw status verbose 2>&1 || true
+
+  echo "--- conntrack (first 20 entries) ---"
+  head -20 /proc/net/nf_conntrack 2>/dev/null || true
+
+  echo "--- services: docker ufw nftables ---"
+  systemctl is-active docker ufw nftables 2>&1 || true
+
+  echo "--- tool versions / libvirt networks ---"
+  iptables -V 2>&1 || true
+  nft --version 2>&1 || true
+  virsh net-list --all 2>&1 || true
+
+  echo "==> End of firewall/network diagnostic snapshot"
+  echo "=================================================================="
+}
+
 main() {
   echo "=================================================================="
   echo "pfsense-ha-lab root bootstrap starting at $(date -Is) (EUID=$EUID)"
@@ -152,6 +207,9 @@ main() {
 
   echo "==> Verifying host network state"
   verify_network
+
+  echo "==> Capturing read-only firewall/network diagnostic snapshot"
+  diagnose_firewall
 
   echo "=================================================================="
   echo "Bootstrap summary:"
