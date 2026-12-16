@@ -26,7 +26,7 @@ reproductibles et l'absence de secrets dans git. Elles sont appliquées par
   `<type>(<scope>): <résumé>`, par exemple `fix(harness): quote tap path in
   inject_fault.sh` ou `chore(ci): enforce PR workflow`. Types acceptés :
   `feat`, `fix`, `docs`, `chore`, `test`, `refactor`, `ci`, `build`,
-  `experiment`.
+  `experiment`, `perf`, `style`, `revert`.
 - Le titre de la pull request suit le même format conventionnel, lie l'issue
   (`Closes #N` pour la fermer à la fusion, ou `Refs #N`) et contient les
   sections `## Summary` et `## Verification` (voir

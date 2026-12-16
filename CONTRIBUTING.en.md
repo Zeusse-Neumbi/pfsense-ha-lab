@@ -24,7 +24,7 @@ enforced by `make check` and by CI on every pull request.
   `<type>(<scope>): <summary>`, e.g. `fix(harness): quote tap path in
   inject_fault.sh` or `chore(ci): enforce PR workflow`. Accepted types:
   `feat`, `fix`, `docs`, `chore`, `test`, `refactor`, `ci`, `build`,
-  `experiment`.
+  `experiment`, `perf`, `style`, `revert`.
 - The pull request title must follow the same conventional format, link the
   issue (`Closes #N` to close it on merge, or `Refs #N`), and contain
   `## Summary` and `## Verification` sections (see
