@@ -1,13 +1,13 @@
 # pfSense HA lab — LAN/cloud satellite containers (macvlan, fixed IPs).
 # Networks lab-lan / lab-cloud are EXTERNAL: create them first with
-# create-networks.sh (Phase 4). Nothing here is pulled by the scaffold;
-# pin image digests at first pull in Phase 4 — digests MUST be pinned before
-# experiments begin and recorded in the build log.
+# create-networks.sh. All images are pinned by digest (see README.en.md).
+# Deploy the default set, plus Kali tools, with:
+#   docker compose --profile attack up -d
 name: pfsense-ha-lab
 
 services:
   web:
-    image: nginx:alpine
+    image: nginx:alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8
     container_name: lab-web
     restart: "no"
     mem_limit: 128m
@@ -18,7 +18,7 @@ services:
       - ./web-root:/usr/share/nginx/html:ro
 
   dns:
-    image: andyshinn/dnsmasq:latest
+    image: andyshinn/dnsmasq:latest@sha256:4fea93e30551a5971e8934c4b47f70d293c2774a9c7dae1edb1a663e2b2402a3
     container_name: lab-dns
     restart: "no"
     mem_limit: 64m
@@ -26,37 +26,38 @@ services:
       lan:
         ipv4_address: "10.10.20.11"
     command:
-      - --no-daemon
-      - --server=10.10.20.254   # pfSense DNS Resolver (via VIP)
+      - --no-resolv
+      - --server=10.10.20.254   # pfSense DNS Resolver (via CARP VIP)
       - --log-queries
 
   syslog:
-    image: rsyslog/rsyslog:latest
+    image: rsyslog/rsyslog:latest@sha256:cac80b5513d78de76c301151e4d248547bcf2b5161d9c891a4b10c302f76dd56
     container_name: lab-syslog
     restart: "no"
     mem_limit: 128m
     networks:
       lan:
         ipv4_address: "10.10.20.12"
-    ports: []  # macvlan: no host port publishing; pfSense sends to .12:514 directly
+    volumes:
+      - ./syslog/rsyslog.conf:/etc/rsyslog.conf:ro
 
   client:
-    image: alpine:latest
+    build:
+      context: ./client
+    image: pfsense-ha-lab-client:local
     container_name: lab-client
     restart: "no"
     mem_limit: 256m
     networks:
       lan:
         ipv4_address: "10.10.20.100"
-    # Test client: ping/curl/ssh/iperf3/tcpdump installed at Phase 4 via apk in a
-    # derived image (Dockerfile committed then). Keep the runtime image stock here.
     command: ["sleep", "infinity"]
-    cap_add: ["NET_RAW"]
+    cap_add: ["NET_RAW", "NET_ADMIN"]
 
   kali:
-    image: kalilinux/kali-rolling:latest
+    image: kalilinux/kali-rolling:latest@sha256:a79b63a1439fb97f56f1029996d85769660f739127ea1137e7f633b95aed9b93
     container_name: lab-kali
-    profiles: ["attack"]
+    profiles: ["attack"]   # optional tools profile: --profile attack
     restart: "no"
     mem_limit: 512m
     networks:
@@ -66,7 +67,7 @@ services:
     cap_add: ["NET_RAW", "NET_ADMIN"]
 
   cloud-tester:
-    image: alpine:latest
+    image: pfsense-ha-lab-client:local
     container_name: lab-cloud-tester
     restart: "no"
     mem_limit: 256m
@@ -77,7 +78,7 @@ services:
     cap_add: ["NET_RAW"]
 
   elasticsearch:
-    image: docker.elastic.co/elasticsearch/elasticsearch:8.15.0
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.15.0@sha256:84a73ced8390c059e7bc2858595c68dc36e6f8bdb98895dcab0074eda35ac96e
     container_name: lab-elasticsearch
     profiles: ["elastic"]   # OPTIONAL and heavy: start only on demand (~2 GB)
     restart: "no"
