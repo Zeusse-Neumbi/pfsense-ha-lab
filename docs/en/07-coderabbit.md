@@ -69,7 +69,7 @@ and [configuration file guide](https://docs.coderabbit.ai/configuration/file)):
 | `reviews.path_filters` | exclusions only | Images/ISOs/captures/`config.xml`/secrets/`__pycache__` excluded; including a pattern would turn the list into an allowlist and skip code/docs/config outside it |
 | `reviews.path_instructions` | 12 entries | Bilingual twins, append-only evidence, shell dry-run guards, stdlib-only tools, infra templates, GitHub conventions, experiment protocols |
 | `reviews.tools` | shellcheck, ruff, yamllint, actionlint, gitleaks | Mirror the linters/gates this repo actually uses |
-| `reviews.pre_merge_checks` | not set | Deterministic title/body/issue rules already live in the `pr-policy` CI job; CodeRabbit custom checks are a paid-plan feature and are not enabled |
+| `reviews.pre_merge_checks` | not set | Deterministic title/body/issue rules (incl. linked-issue `status:ready`, via job-scoped `issues: read`) already live in the `pr-policy` CI job; CodeRabbit custom checks are a paid-plan feature and are not enabled |
 
 Path-instruction details, in short: `**/*.en.md`, `**/*.fr.md`,
 `docs/en/**`, `docs/fr/**`, and root

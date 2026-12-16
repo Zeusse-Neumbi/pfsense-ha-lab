@@ -76,7 +76,7 @@ et le [guide du fichier de configuration](https://docs.coderabbit.ai/configurati
 | `reviews.path_filters` | exclusions uniquement | Images/ISO/captures/`config.xml`/secrets/`__pycache__` exclus ; un motif d'inclusion transformerait la liste en liste blanche et sauterait le code, la doc et la config hors liste |
 | `reviews.path_instructions` | 12 entrées | Jumeaux bilingues, preuves append-only, gardes dry-run shell, outils stdlib uniquement, modèles d'infra, conventions GitHub, protocoles d'expérience |
 | `reviews.tools` | shellcheck, ruff, yamllint, actionlint, gitleaks | Miroir des linters et portes que ce dépôt utilise réellement |
-| `reviews.pre_merge_checks` | non défini | Les règles déterministes de titre/corps/issue vivent déjà dans le job CI `pr-policy` ; les contrôles personnalisés CodeRabbit relèvent d'un plan payant et ne sont pas activés |
+| `reviews.pre_merge_checks` | non défini | Les règles déterministes de titre/corps/issue (y compris le `status:ready` des issues liées, via `issues: read` au niveau du job) vivent déjà dans le job CI `pr-policy` ; les contrôles personnalisés CodeRabbit relèvent d'un plan payant et ne sont pas activés |
 
 Détail des instructions par chemin, en bref : `**/*.en.md`, `**/*.fr.md`,
 `docs/en/**`, `docs/fr/**` et `README.md` (racine) signalent un jumeau

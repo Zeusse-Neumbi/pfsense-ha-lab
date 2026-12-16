@@ -79,3 +79,18 @@ body:
         - P2
     validations:
       required: false
+  - type: checkboxes
+    id: completeness
+    attributes:
+      label: Completeness checklist (all must be checked before adding `status:ready`)
+      options:
+        - label: Problem and scope are explicit and limited to one concern
+          required: true
+        - label: Testable acceptance criteria are stated
+          required: true
+        - label: Planned diff is at most 500 changed lines (target at most 300)
+          required: true
+        - label: Dependencies and order are recorded
+          required: true
+        - label: Verification commands are listed
+          required: true
