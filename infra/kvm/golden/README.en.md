@@ -45,6 +45,7 @@ and never writes a `config.xml` into the git repository.
 | `PFSENSE_USER` | GUI/SSH user (default: `admin`) |
 | `PFSENSE_PASSWORD` | GUI/SSH password. Required for `export-configs`; `verify` runs its SSH checks only when it is set. Never pass it as a CLI argument (shell history / process list), never commit it. Until it is changed it is the installer default. |
 | `PFSENSE_HA_ALLOW_BACKUP_IN_REPO=1` | Exceptional override that lets `export-configs` write inside a git working tree. Off by default; see "Backup location" below. |
+| `REQUESTS_CA_BUNDLE` / `CURL_CA_BUNDLE` | CA bundle file/directory to verify GUI TLS when no `--ca-file` is given (`--ca-file` wins; an invalid bundle is an error, never silently ignored). With neither, GUI TLS is unverified and a loud warning is printed. |
 
 ```bash
 export PFSENSE_PASSWORD='…'   # from your secret store, not from git
@@ -69,8 +70,7 @@ Verifies that `br-cloud`, `br-lan`, `br-sync`, `cloud-shim` and
 `virsh -c qemu:///system start` if they are shut off (already-running
 VMs are left alone), then waits up to `--timeout` seconds (default
 180) for both `https://10.10.20.252/` and `https://10.10.20.253/` to
-answer HTTP 200 (unverified TLS — the lab GUIs use self-signed
-certificates). This is the only subcommand that changes VM power
+answer HTTP 200 (TLS verified only with `--ca-file` or a valid `REQUESTS_CA_BUNDLE`/`CURL_CA_BUNDLE` — lab GUIs use self-signed certificates; otherwise unverified, with a loud warning). This is the only subcommand that changes VM power
 state, besides the shutdown inside `snapshot`.
 
 ### `verify`
@@ -83,8 +83,7 @@ final summary; exits non-zero if anything failed:
   `br-cloud`, `br-lan`, `br-sync` in that order (WAN/LAN/SYNC);
 - both GUIs answer HTTP 200;
 - `ping` reaches 10.10.20.252 and 10.10.20.253;
-- if `PFSENSE_PASSWORD` is set: SSH (paramiko, host-key TOFU inside
-  this trusted lab network) into both nodes and assert
+- if `PFSENSE_PASSWORD` is set: SSH (paramiko; host keys verified against `~/.ssh/known_hosts` by default — seed it with `ssh-keyscan`/an OpenSSH login first, or pass `verify --auto-add-host-key` for explicit first-contact TOFU) into both nodes and assert
   `vtnet0` = 10.10.10.11/.12, `vtnet1` = 10.10.20.252/.253,
   `vtnet2` = 172.16.20.1/.2 and hostname `fw1`/`fw2`
   (a `fw1.lab.local`-style FQDN is accepted). Without the password
@@ -191,5 +190,7 @@ any HA configuration (CARP, pfsync, XMLRPC sync) — later milestones.
 | `verify` FAIL on NIC bridges | Domain NIC order/sources drifted from `domain-fw*.xml`; fix the domain definition — order is contractual for later XMLRPC sync. |
 | SSH checks `[SKIP]` | `PFSENSE_PASSWORD` unset in this shell; export it to enable them. |
 | SSH auth failure | Wrong `PFSENSE_USER`/`PFSENSE_PASSWORD`, or SSH not enabled in the guest base config. |
+| SSH host-key verification failed | Host key not in `~/.ssh/known_hosts` (default RejectPolicy); seed it (`ssh-keyscan <LAN IP>`) or use `verify --auto-add-host-key` for explicit TOFU. |
+| CA bundle error / TLS warning | `--ca-file`/`REQUESTS_CA_BUNDLE` points at a missing/unreadable bundle (fix or unset it), or neither is set so GUI TLS is unverified (loud warning). |
 | `paramiko`/`requests` missing | Install per Prerequisites; `start`/`status` (and `verify` without a password) work without them. |
 | "refusing to write … inside a git working tree" | Backup dir is inside the repo; use the default location or a path outside it (see override above). |

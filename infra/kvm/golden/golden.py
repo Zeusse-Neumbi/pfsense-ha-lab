@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3
 """Golden-state automation for the bilingual pfSense HA lab (M1, issue #10).
 
 This tool drives the already-defined FW1/FW2 libvirt domains through the
@@ -9,8 +9,13 @@ M1 "golden state" sequence:
 It never creates bridges, shims, disks, or domains, never uses sudo, and
 never writes a pfSense ``config.xml`` into the git repository: config
 backups go to ``~/.local/share/pfsense-ha-lab/backups/<UTC timestamp>/``
-(mode 0700, files 0600) and only their SHA-256 hashes are meant for the
-build log.
+(mode 0700, files 0600, written atomically); only SHA-256 hashes are
+meant for the build log. Run with ``/usr/bin/python3`` (host ``python3``
+may lack paramiko/requests). GUI TLS is verified against ``--ca-file``
+or a validated ``REQUESTS_CA_BUNDLE``/``CURL_CA_BUNDLE`` bundle; only
+with neither is it unverified (loud warning). SSH host keys default to
+``~/.ssh/known_hosts`` verification (RejectPolicy); ``verify
+--auto-add-host-key`` opts into explicit TOFU.
 
 Subcommands:
   start           Verify host bridges/shims exist, start fw1/fw2 if shut
@@ -37,12 +42,14 @@ Environment:
   PFSENSE_HA_ALLOW_BACKUP_IN_REPO=1
                                 Exceptionally allow export-configs to
                                 write inside a git working tree.
+  REQUESTS_CA_BUNDLE / CURL_CA_BUNDLE
+                                CA bundle file/dir verifying GUI TLS when --ca-file omitted (--ca-file wins; invalid bundle is an error).
 
 Requirements: Python 3.10+ (stdlib only, except: ``requests`` for
 export-configs and ``paramiko`` for SSH verify, imported lazily so
 start/verify/status work without them when SSH is skipped).
 Install e.g. with ``sudo apt install python3-requests python3-paramiko``
-or ``python3 -m pip install --user requests paramiko``.
+or ``/usr/bin/python3 -m pip install --user requests paramiko``.
 """
 
 from __future__ import annotations
@@ -56,6 +63,8 @@ import shutil
 import ssl
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -74,6 +83,130 @@ REQUIRED_HOST_LINKS = ("br-cloud", "br-lan", "br-sync", "cloud-shim", "lan-shim"
 
 DEFAULT_BACKUP_BASE = Path.home() / ".local" / "share" / "pfsense-ha-lab" / "backups"
 ALLOW_IN_REPO_ENV = "PFSENSE_HA_ALLOW_BACKUP_IN_REPO"
+
+
+CA_ENV_VARS = ("REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE")
+_TLS_WARNING_ISSUED = False
+
+
+def warn_unverified_tls() -> None:
+    """Loud, once-per-process warning when GUI TLS is not verified."""
+    global _TLS_WARNING_ISSUED
+    if _TLS_WARNING_ISSUED:
+        return
+    _TLS_WARNING_ISSUED = True
+    print("WARNING: TLS verification DISABLED for the lab GUIs (self-signed certificates, verify=False); pass --ca-file or set REQUESTS_CA_BUNDLE/CURL_CA_BUNDLE to verify", file=sys.stderr)
+
+
+def env_ca_bundle(environ=None) -> str | None:
+    """Validated env CA bundle or None (Requests precedence: first
+    non-empty of REQUESTS_CA_BUNDLE, CURL_CA_BUNDLE). Must be an
+    existing readable file or directory; else GoldenError -- an
+    explicitly configured bundle is never silently ignored."""
+    env = os.environ if environ is None else environ
+    for name in CA_ENV_VARS:
+        value = env.get(name)
+        if not value:
+            continue
+        candidate = Path(value).expanduser()
+        if not os.access(candidate, os.R_OK) or not (candidate.is_file() or candidate.is_dir()):
+            raise GoldenError(f"{name} is set to {value!r} but is not an existing readable file or directory; fix it or unset it")
+        return str(candidate)
+    return None
+
+
+def resolve_ca_verify(ca_file: Path | str | None, environ=None) -> str | bool:
+    """Per-request verify: --ca-file wins, else validated env bundle, else False."""
+    if ca_file:
+        return str(Path(ca_file).expanduser())
+    bundle = env_ca_bundle(environ)
+    return bundle if bundle is not None else False
+
+
+def ssl_context_for(ca_file: Path | str | None) -> ssl.SSLContext:
+    """Verified context for --ca-file/env bundle (directory = capath),
+    else unverified (+ loud warning). Bad bundles raise GoldenError."""
+    selected = str(Path(ca_file).expanduser()) if ca_file else env_ca_bundle()
+    if selected is None:
+        warn_unverified_tls()
+        context = ssl.create_default_context()
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+        return context
+    candidate = Path(selected)
+    try:
+        if candidate.is_dir():
+            return ssl.create_default_context(capath=str(candidate))
+        return ssl.create_default_context(cafile=str(candidate))
+    except OSError as exc:  # covers ssl.SSLError (an OSError subclass)
+        raise GoldenError(f"could not load CA bundle {selected!r}: {exc}") from exc
+
+
+def read_channels(stdout, stderr, channel=None) -> tuple[bytes, bytes]:
+    """Drain stdout/stderr concurrently (no pipe-buffer deadlock). On
+    reader failure or Ctrl-C during a join, close the shared channel
+    so the other reader unblocks, join both, then re-raise."""
+    if channel is None:
+        channel = getattr(stdout, "channel", None) or getattr(stderr, "channel", None)
+    chunks: dict[str, bytes] = {}
+    errors: dict[str, Exception] = {}
+
+    def drain(name: str, stream) -> None:
+        try:
+            chunks[name] = stream.read()
+        except Exception as exc:  # noqa: BLE001 - re-raised in the caller
+            errors[name] = exc
+
+    threads = [threading.Thread(target=drain, args=("stdout", stdout)), threading.Thread(target=drain, args=("stderr", stderr))]
+
+    def close_channel() -> None:
+        if channel is not None:
+            try:
+                channel.close()
+            except Exception:  # noqa: BLE001 - readers are joined anyway
+                pass
+
+    for thread in threads:
+        thread.start()
+    interrupted: BaseException | None = None
+    try:
+        while any(thread.is_alive() for thread in threads):
+            for thread in threads:
+                thread.join(timeout=0.1)
+            if errors:
+                break
+    except KeyboardInterrupt as exc:
+        interrupted = exc
+    if errors or interrupted is not None:
+        close_channel()
+    for thread in threads:
+        while thread.is_alive():
+            try:
+                thread.join(timeout=0.1)
+            except KeyboardInterrupt as exc:
+                if interrupted is None:
+                    interrupted = exc
+                close_channel()
+    if interrupted is not None:
+        raise interrupted
+    if errors:
+        raise next(iter(errors.values()))
+    return chunks.get("stdout", b""), chunks.get("stderr", b"")
+
+
+def prepare_tofu_known_hosts(path: Path) -> None:
+    """Create parent (0700) and an empty 0600 ``path`` if missing, so
+    Paramiko AutoAddPolicy can save a first-contact key. Never
+    truncates/chmods an existing file. Callers swallow OSError."""
+    existed = path.exists()
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if existed:
+        return
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+    finally:
+        os.close(fd)
 
 
 @dataclass(frozen=True)
@@ -165,14 +298,13 @@ def host_link_exists(name: str) -> bool:
     return run_cmd(["ip", "link", "show", name]).returncode == 0
 
 
-def gui_check(url: str, timeout: float = 5.0) -> tuple[bool, str]:
-    """GET url with unverified TLS; return (reachable_200, detail)."""
+def gui_check(url: str, timeout: float = 5.0, ca_file: Path | str | None = None) -> tuple[bool, str]:
+    """GET url; return (reachable_200, detail). TLS verified against
+    --ca-file/env bundle; unverified (warned) only when neither set."""
     request = urllib.request.Request(
         url, headers={"User-Agent": "pfsense-ha-lab golden.py"}
     )
-    context = ssl.create_default_context()
-    context.check_hostname = False
-    context.verify_mode = ssl.CERT_NONE
+    context = ssl_context_for(ca_file)
     try:
         with urllib.request.urlopen(  # noqa: S310 - fixed lab URLs only
             request, timeout=timeout, context=context
@@ -261,13 +393,13 @@ def ping(ip: str, timeout: float = 2.0) -> bool:
 # --------------------------------------------------------------------------
 
 
-def wait_for_guis(timeout: int) -> bool:
+def wait_for_guis(timeout: int, ca_file: Path | None = None) -> bool:
     deadline = time.monotonic() + timeout
     pending = {node.name: node.gui_url for node in NODES}
     last_reported: dict[str, str] = {}
     while True:
         for name, url in list(pending.items()):
-            ok, detail = gui_check(url, timeout=5.0)
+            ok, detail = gui_check(url, timeout=5.0, ca_file=ca_file)
             if ok:
                 print(f"  {name} GUI {url}: HTTP 200")
                 del pending[name]
@@ -308,7 +440,7 @@ def cmd_start(args: argparse.Namespace) -> int:
             )
 
     print(f"== start: waiting up to {args.timeout}s for both GUIs ==")
-    if not wait_for_guis(args.timeout):
+    if not wait_for_guis(args.timeout, ca_file=getattr(args, "ca_file", None)):
         states = ", ".join(
             f"{node.name}={try_domstate(node.name) or 'undefined'}" for node in NODES
         )
@@ -343,22 +475,34 @@ def parse_ifconfig_inets(text: str) -> dict[str, list[str]]:
     return interfaces
 
 
-def ssh_check(node: Node, user: str, password: str) -> tuple[bool, list[str]]:
-    """Assert hostname and vtnet0/1/2 IPv4 addresses over SSH."""
+def ssh_check(node: Node, user: str, password: str, *, auto_add_host_key: bool = False) -> tuple[bool, list[str]]:
+    """Assert hostname/vtnet IPs over SSH. Host keys verified against
+    ~/.ssh/known_hosts by default (RejectPolicy; seed via ssh-keyscan),
+    or accepted+recorded with ``auto_add_host_key=True`` (explicit TOFU)."""
     details: list[str] = []
     try:
         import paramiko
     except ImportError:  # pragma: no cover - depends on host packages
         return False, [
-            "paramiko is not installed; install it "
-            "(`sudo apt install python3-paramiko` or "
-            "`python3 -m pip install --user paramiko`) or unset "
-            "PFSENSE_PASSWORD to skip the SSH checks"
+            "paramiko is not installed; install it (`sudo apt install python3-paramiko` or `/usr/bin/python3 -m pip install --user paramiko`) or unset PFSENSE_PASSWORD to skip SSH checks"
         ]
 
     client = paramiko.SSHClient()
-    # Lab VMs ship a fresh host key; TOFU within this trusted local lab.
-    client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+    client.load_system_host_keys()
+    known_hosts = Path(os.path.expanduser("~/.ssh/known_hosts"))
+    if auto_add_host_key:
+        try:
+            prepare_tofu_known_hosts(known_hosts)
+        except OSError:
+            pass  # the connect below fails loudly instead
+    try:
+        client.load_host_keys(str(known_hosts))
+    except OSError:
+        pass  # RejectPolicy will fail loudly for unknown hosts below
+    if auto_add_host_key:
+        client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+    else:
+        client.set_missing_host_key_policy(paramiko.RejectPolicy())
     try:
         client.connect(
             node.lan_ip,
@@ -373,8 +517,9 @@ def ssh_check(node: Node, user: str, password: str) -> tuple[bool, list[str]]:
         _stdin, stdout, stderr = client.exec_command(
             "hostname; echo ---IFCONFIG---; ifconfig", timeout=30
         )
-        output = stdout.read().decode(errors="replace")
-        err_text = stderr.read().decode(errors="replace").strip()
+        out_bytes, err_bytes = read_channels(stdout, stderr, channel=getattr(stdout, "channel", None))
+        output = out_bytes.decode(errors="replace")
+        err_text = err_bytes.decode(errors="replace").strip()
     except Exception as exc:  # noqa: BLE001 - reported as a FAIL line below
         return False, [f"SSH to {node.lan_ip} failed: {exc}"]
     finally:
@@ -410,7 +555,7 @@ def ssh_check(node: Node, user: str, password: str) -> tuple[bool, list[str]]:
     return ok, details
 
 
-def cmd_verify(_args: argparse.Namespace) -> int:
+def cmd_verify(args: argparse.Namespace) -> int:
     results: list[tuple[str, bool | None, str]] = []  # None = SKIP
 
     def record(label: str, ok: bool | None, detail: str = "") -> None:
@@ -439,13 +584,15 @@ def cmd_verify(_args: argparse.Namespace) -> int:
             bridges_ok, bridges_detail = False, str(exc)
         record(f"{node.name} NIC bridges WAN/LAN/SYNC", bridges_ok, bridges_detail)
 
-        gui_ok, gui_detail = gui_check(node.gui_url, timeout=10.0)
+        gui_ok, gui_detail = gui_check(node.gui_url, timeout=10.0, ca_file=getattr(args, "ca_file", None))
         record(f"{node.name} GUI {node.gui_url}", gui_ok, gui_detail)
 
         record(f"{node.name} ping {node.lan_ip}", ping(node.lan_ip))
 
         if password:
-            ssh_ok, ssh_details = ssh_check(node, user, password)
+            ssh_ok, ssh_details = ssh_check(
+                node, user, password, auto_add_host_key=getattr(args, "auto_add_host_key", False)
+            )
             record(
                 f"{node.name} SSH hostname/interface IPs",
                 ssh_ok,
@@ -489,7 +636,7 @@ def extract_csrf(html: str) -> str | None:
     return None
 
 
-def fetch_config(node: Node, user: str, password: str) -> bytes:
+def fetch_config(node: Node, user: str, password: str, *, ca_file: Path | str | None = None) -> bytes:
     """Download config.xml from one GUI (adapted pfdownload.py flow)."""
     try:
         import requests
@@ -497,16 +644,22 @@ def fetch_config(node: Node, user: str, password: str) -> bytes:
         raise GoldenError(
             "the `requests` package is required for export-configs; "
             "install it (`sudo apt install python3-requests` or "
-            "`python3 -m pip install --user requests`)"
+            "`/usr/bin/python3 -m pip install --user requests`)"
         ) from exc
 
+    # Resolve TLS before any privileged request (--ca-file wins, else
+    # validated env bundle, else False) and pass it per-request as
+    # well as on the session (per-request verify wins over env).
+    ca_verify = resolve_ca_verify(ca_file)
+    if ca_verify is False:
+        warn_unverified_tls()  # lab GUIs: self-signed certificates
     base = f"https://{node.lan_ip}"
     session = requests.Session()
-    session.verify = False  # lab GUIs use self-signed certificates
+    session.verify = ca_verify
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            response = session.get(f"{base}/index.php", timeout=15)
+            response = session.get(f"{base}/index.php", timeout=15, verify=ca_verify)
             response.raise_for_status()
             csrf = extract_csrf(response.text)
             if not csrf:
@@ -514,7 +667,7 @@ def fetch_config(node: Node, user: str, password: str) -> bytes:
                     f"{node.name}: login page at {base}/index.php has no "
                     "__csrf_magic token (GUI changed or not pfSense?)"
                 )
-            session.post(
+            login_response = session.post(
                 f"{base}/index.php",
                 data={
                     "usernamefld": user,
@@ -523,8 +676,10 @@ def fetch_config(node: Node, user: str, password: str) -> bytes:
                     "login": "Login",
                 },
                 timeout=15,
+                verify=ca_verify,
             )
-            backup_page = session.get(f"{base}/diag_backup.php", timeout=15)
+            login_response.raise_for_status()
+            backup_page = session.get(f"{base}/diag_backup.php", timeout=15, verify=ca_verify)
             backup_page.raise_for_status()
             if "usernamefld" in backup_page.text:
                 raise GoldenError(
@@ -547,6 +702,7 @@ def fetch_config(node: Node, user: str, password: str) -> bytes:
                     "conffile": "",
                 },
                 timeout=30,
+                verify=ca_verify,
             )
     except GoldenError:
         raise
@@ -583,12 +739,29 @@ def prepare_backup_dir(dest: Path) -> None:
 
 
 def write_private(path: Path, data: bytes) -> None:
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    """Atomically write ``data`` to ``path`` mode 0600: 0600 temp file
+    in the same dir (fchmod, partial-write loop, fsync), os.replace()."""
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
+    tmp_path = Path(tmp_name)
     try:
-        os.write(fd, data)
-    finally:
+        os.fchmod(fd, 0o600)
+        view = memoryview(data)
+        while view:
+            written = os.write(fd, view)
+            if written == 0:
+                raise OSError(f"short write to {tmp_path}")
+            view = view[written:]
+        os.fsync(fd)
         os.close(fd)
-    path.chmod(0o600)
+        fd = -1
+        os.replace(tmp_path, path)
+        path.chmod(0o600)
+    finally:
+        if fd >= 0:
+            os.close(fd)
+        if tmp_path.exists():
+            tmp_path.unlink()
 
 
 def cmd_export_configs(args: argparse.Namespace) -> int:
@@ -603,7 +776,7 @@ def cmd_export_configs(args: argparse.Namespace) -> int:
 
     # Resolve and validate the destination first, so a refused backup
     # directory never triggers a GUI login.
-    if args.backup_dir:
+    if getattr(args, "backup_dir", None):
         dest = Path(args.backup_dir).expanduser().resolve()
     else:
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
@@ -621,7 +794,7 @@ def cmd_export_configs(args: argparse.Namespace) -> int:
     fetched: list[dict[str, object]] = []
     for node in NODES:
         print(f"  {node.name}: downloading config from {node.gui_url} ...")
-        content = fetch_config(node, user, password)
+        content = fetch_config(node, user, password, ca_file=getattr(args, "ca_file", None))
         try:
             root = ET.fromstring(content)
         except ET.ParseError as exc:
@@ -784,7 +957,7 @@ def _print_snapshot_lists() -> None:
 # --------------------------------------------------------------------------
 
 
-def cmd_status(_args: argparse.Namespace) -> int:
+def cmd_status(args: argparse.Namespace) -> int:
     print("== host links ==")
     for link in REQUIRED_HOST_LINKS:
         state = "present" if host_link_exists(link) else "MISSING"
@@ -808,7 +981,7 @@ def cmd_status(_args: argparse.Namespace) -> int:
             print(f"  snapshots: {names or '(none)'}")
         except GoldenError as exc:
             print(f"  snapshots: error: {exc}")
-        gui_ok, gui_detail = gui_check(node.gui_url, timeout=5.0)
+        gui_ok, gui_detail = gui_check(node.gui_url, timeout=5.0, ca_file=getattr(args, "ca_file", None))
         print(f"  GUI {node.gui_url}: {gui_detail}" + (" (HTTP 200)" if gui_ok else ""))
 
     if not all_defined:
@@ -850,6 +1023,15 @@ def build_parser() -> argparse.ArgumentParser:
         "verify",
         help="strict checks (domains, GUI, ping, NIC order, optional SSH)",
     )
+    p_verify.add_argument(
+        "--auto-add-host-key",
+        action="store_true",
+        help=(
+            "accept and record unknown SSH host keys (explicit lab "
+            "TOFU); default verifies against ~/.ssh/known_hosts "
+            "(RejectPolicy -- seed it with ssh-keyscan first)"
+        ),
+    )
     p_verify.set_defaults(func=cmd_verify)
 
     p_export = subparsers.add_parser(
@@ -889,6 +1071,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_status.set_defaults(func=cmd_status)
 
+    for sub in (p_start, p_verify, p_export, p_status):
+        sub.add_argument("--ca-file", type=Path, default=None, help="CA bundle file/dir to verify GUI TLS (wins over REQUESTS_CA_BUNDLE/CURL_CA_BUNDLE; without either, unverified + loud warning)")
     return parser
 
 
@@ -896,6 +1080,9 @@ def main(argv: list[str] | None = None) -> int:
     sys.stdout.reconfigure(line_buffering=True)
     args = build_parser().parse_args(argv)
     try:
+        ca_file = getattr(args, "ca_file", None)
+        if ca_file is not None and not (Path(ca_file).expanduser().is_file() or Path(ca_file).expanduser().is_dir()):
+            raise GoldenError(f"--ca-file not found: {ca_file}")
         return args.func(args)
     except GoldenError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
