@@ -62,12 +62,18 @@ reproductibles et l'absence de secrets dans git. Elles sont appliquées par
   supérieur à `low` irréductible sans changement de portée déraisonnable,
   (c) réparation d'urgence/rollback, ou (d) limite de 3 rounds atteinte
   avec seulement des constats minor/architecture restants. Procédure :
-  commentaire du mainteneur sur la PR documentant la raison + liens vers
-  les issues `review-debt`, CI requise verte (ne jamais la contourner),
-  fils résolus, signature du mainteneur consignée sur la PR (protection
+  commentaire du mainteneur sur la PR nommant le SHA exact de la tête +
+  la raison + liens `review-debt`, CI requise verte (ne jamais la
+  contourner), fils résolus, signature consignée sur la PR (protection
   de branche : 0 approbation requise ; un mainteneur seul ne peut pas
   s'auto-approuver, le commentaire/la fusion vaut signature) ; consignez
-  le contournement dans la PR/l'issue. Voir `docs/fr/07-coderabbit.md`.
+  le contournement dans la PR/l'issue. La signature ne couvre que ce SHA
+  exact — si la tête change (amend/push), elle est invalide et doit être
+  renouvelée pour la nouvelle tête. Pour un contrôle `CodeRabbit`
+  absent/en file/en attente (panne), suivez la procédure temporaire de
+  retrait/restauration de `CodeRabbit` uniquement dans
+  `docs/fr/07-coderabbit.md` (les autres contrôles requis restent requis
+  et verts ; ne jamais contourner la CI).
 
 ## `main` protégée
 

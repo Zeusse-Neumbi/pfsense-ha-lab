@@ -56,12 +56,16 @@ enforced by `make check` and by CI on every pull request.
   rate-limit preventing review, (b) risk above `low` irreducible without
   unreasonable scope change, (c) emergency repair/rollback, or (d) the
   3-round limit reached with only minor/architecture findings left.
-  Procedure: maintainer PR comment documenting the reason + links to any
-  `review-debt` issues, required CI green (never bypass CI), threads
-  resolved, maintainer sign-off recorded in the PR (branch protection
-  requires 0 approvals; a solo maintainer cannot self-approve, so the
-  comment/merge is the sign-off); record the override in PR/issue. See
-  `docs/en/07-coderabbit.md`.
+  Procedure: maintainer PR comment naming the exact head SHA + reason +
+  `review-debt` links, required CI green (never bypass CI), threads
+  resolved, sign-off recorded in the PR (branch protection requires 0
+  approvals; a solo maintainer cannot self-approve, so the comment/merge
+  is the sign-off); record the override in PR/issue. Sign-off covers
+  only that exact SHA — if head changes (amend/push) it is invalid and
+  must be renewed for the new head. For a CodeRabbit outage/absent/
+  queued/pending check, follow the temporary `CodeRabbit`-only
+  removal/restore procedure in `docs/en/07-coderabbit.md` (the other
+  required checks stay required and green; never bypass CI).
 
 ## Protected `main`
 

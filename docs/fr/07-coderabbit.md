@@ -122,12 +122,26 @@ application est hors du dépôt :
    supérieur à `low` irréductible sans changement de portée déraisonnable,
    (c) réparation d'urgence/rollback, ou (d) limite de 3 rounds atteinte
    avec seulement des constats minor/architecture restants. Procédure :
-   commentaire du mainteneur sur la PR documentant la raison + liens
-   `review-debt` pour les constats minor non résolus ; CI requise verte
-   (ne jamais la contourner) ; fils résolus ; signature du mainteneur
-   consignée via le commentaire/la fusion sur la PR ; consignez le
-   contournement dans la PR/l'issue. (Une revue ignorée peut passer le
-   contrôle sans accorder d'approbation ; les erreurs le font échouer.)
+   commentaire du mainteneur sur la PR nommant le SHA exact de la tête,
+   la raison et les liens `review-debt` pour les constats minor non
+   résolus ; CI requise verte (ne jamais la contourner) ; fils résolus ;
+   signature du mainteneur consignée via le commentaire/la fusion sur la
+   PR ; consignez le contournement dans la PR/l'issue. La signature ne
+   couvre que ce SHA exact de tête : si la tête change (amend/push), le
+   contournement est invalide — revérifiez l'éligibilité et renouvelez la
+   signature pour la nouvelle tête, en vérifiant qu'elle vise le SHA
+   exact de la tête courante avant fusion. **Voie panne (condition a
+   uniquement) :** si `CodeRabbit` est absent/en file/en attente et ne
+   peut pas aboutir, vérifiez que la protection de branche en vigueur
+   l'exige réellement (actuellement : contrôles requis stricts
+   `hygiene`, `python`, `pr-policy`, `CodeRabbit`) ; retirez
+   temporairement **uniquement** `CodeRabbit` des contrôles requis
+   (jamais les trois autres — ils restent requis et verts), vérifiez les
+   fils résolus et les contrôles restants verts, fusionnez sous la
+   signature documentée, restaurez immédiatement `CodeRabbit` comme
+   requis, et consignez les actions exactes/audit dans la PR + l'issue
+   `review-debt`. (Une revue ignorée peut passer le contrôle sans
+   accorder d'approbation ; les erreurs le font échouer.)
 4. Dépenser le quota délibérément : regrouper les commits en un seul
    push, garder les PR en cours en brouillon, et utiliser
    `@coderabbitai pause` / `resume` sur les longues branches (voir les

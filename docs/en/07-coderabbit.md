@@ -110,11 +110,23 @@ lives outside the repo:
    cannot be reduced without unreasonable scope change, (c) emergency
    repair/rollback, or (d) 3-round limit reached with only
    minor/architecture findings left. Procedure: maintainer PR comment
-   documenting the reason + `review-debt` links for unresolved minor
-   findings; required CI green (never bypass CI); threads resolved;
-   maintainer sign-off recorded via the PR comment/merge; record the
-   override in PR/issue. (Skipped reviews may pass the check but grant
-   no approval; review errors fail it.)
+   naming the exact head SHA, the reason, and `review-debt` links for
+   unresolved minor findings; required CI green (never bypass CI);
+   threads resolved; maintainer sign-off recorded via the PR
+   comment/merge; record the override in PR/issue. Sign-off covers only
+   that exact head SHA: if head changes (amend/push) the override is
+   invalid — re-check eligibility and renew sign-off for the new head,
+   verifying it targets the exact current head SHA before merging.
+   **Outage path (condition a only):** if `CodeRabbit` is absent/queued/
+   pending and cannot complete, verify live branch protection actually
+   requires it (currently: strict required checks `hygiene`, `python`,
+   `pr-policy`, `CodeRabbit`); temporarily remove **only** `CodeRabbit`
+   from required checks (never the other three — they stay required and
+   green), verify threads resolved and remaining checks green, merge
+   under the documented sign-off, immediately restore `CodeRabbit` as
+   required, and record the exact actions/audit in PR + `review-debt`
+   issue. (Skipped reviews may pass the check but grant no approval;
+   review errors fail it.)
 4. Spend allowance deliberately: batch commits into one push, keep WIP
    PRs as drafts, and use `@coderabbitai pause` / `resume` on long-lived
    branches (see [rate limits](https://docs.coderabbit.ai/management/rate-limits)
