@@ -1,13 +1,70 @@
 ---
-# Phase 8 skeleton — read-only assertions first.
+# Read-only baseline checks for the pfSense HA pair.
+# Every task must report changed=0: this playbook never writes.
 # Write tasks (pfsense_hasync, pfsense_virtual_ip_carp, pfsense_nat_outbound,
-# pfsense_dhcp_ha, ...) are added during reconciliation, with a
-# pfsense_rewrite_config handler to trigger XMLRPC sync afterwards.
-# Until then this playbook intentionally changes nothing.
-- name: HA reconciliation — read-only checks (scaffold)
+# pfsense_dhcp_ha, ...) come later, with a pfsense_rewrite_config handler to
+# trigger XMLRPC sync afterwards.
+- name: HA baseline - read-only checks
   hosts: firewalls
   gather_facts: false
+  become: true
   tasks:
-    - name: Report target identity
-      ansible.builtin.debug:
-        msg: "check-ha scaffold for {{ inventory_hostname }} ({{ ansible_host }}) — write tasks come in Phase 8"
+    - name: Read non-secret baseline configuration
+      pfsensible.core.pfsense_config_info:
+        paths:
+          - system/hostname
+          - system/domain
+          - interfaces/wan/ipaddr
+          - interfaces/wan/subnet
+          - interfaces/lan/ipaddr
+          - interfaces/lan/subnet
+          - interfaces/opt1/ipaddr
+          - interfaces/opt1/subnet
+      register: baseline
+
+    - name: Assert hostname and domain
+      ansible.builtin.assert:
+        that:
+          - baseline.config['system/hostname'] == inventory_hostname
+          - baseline.config['system/domain'] == expected_domain
+        fail_msg: >-
+          hostname/domain: got {{ baseline.config['system/hostname'] }}/{{ baseline.config['system/domain'] }},
+          expected {{ inventory_hostname }}/{{ expected_domain }}
+
+    - name: Assert WAN, LAN and SYNC addresses
+      ansible.builtin.assert:
+        that:
+          - baseline.config['interfaces/wan/ipaddr'] == expected_wan_ip
+          - (baseline.config['interfaces/wan/subnet'] | int) == expected_wan_subnet
+          - baseline.config['interfaces/lan/ipaddr'] == expected_lan_ip
+          - (baseline.config['interfaces/lan/subnet'] | int) == expected_lan_subnet
+          - baseline.config['interfaces/opt1/ipaddr'] == expected_sync_ip
+          - (baseline.config['interfaces/opt1/subnet'] | int) == expected_sync_subnet
+        fail_msg: >-
+          addresses: got wan {{ baseline.config['interfaces/wan/ipaddr'] }}/{{ baseline.config['interfaces/wan/subnet'] }},
+          lan {{ baseline.config['interfaces/lan/ipaddr'] }}/{{ baseline.config['interfaces/lan/subnet'] }},
+          sync {{ baseline.config['interfaces/opt1/ipaddr'] }}/{{ baseline.config['interfaces/opt1/subnet'] }}
+
+    - name: Check the offline side-loaded sudo package is installed
+      ansible.builtin.command:
+        cmd: pkg info -e pfSense-pkg-sudo
+      register: sudo_pkg
+      changed_when: false
+      failed_when: false
+
+    - name: Assert pfSense-pkg-sudo is installed
+      ansible.builtin.assert:
+        that:
+          - sudo_pkg.rc == 0
+        fail_msg: "pfSense-pkg-sudo is missing (pkg info rc={{ sudo_pkg.rc }}); see pfsense-packages.yml"
+
+    - name: Stat the sudo binary
+      ansible.builtin.stat:
+        path: /usr/local/bin/sudo
+      register: sudo_bin
+
+    - name: Assert the sudo binary is present and executable
+      ansible.builtin.assert:
+        that:
+          - sudo_bin.stat.exists
+          - sudo_bin.stat.executable

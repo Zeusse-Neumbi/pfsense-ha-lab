@@ -1,0 +1,28 @@
+---
+# Offline package pins for pfSense CE 2.7.2 (amd64).
+#
+# pkg.pfsense.org has NO A/AAAA DNS record (checked 2026-12-16). Only the
+# SRV record _https._tcp.pkg.pfsense.org resolves, to
+# pkg00-atx.netgate.com / pkg01-atx.netgate.com, and that mirror still
+# serves packages. So packages are side-loaded instead of using the
+# pkg.pfsense.org repository.
+#
+# Install on a node (dependencies gettext-runtime 0.22_1 and
+# openldap26-client 2.6.6 were already present), after checking that
+# `sha256sum <file>` matches the value below:
+#   env ASSUME_ALWAYS_YES=yes pkg add -f sudo-1.9.14p3.pkg
+#   env ASSUME_ALWAYS_YES=yes pkg add -f pfSense-pkg-sudo-0.3_8.pkg
+pfsense:
+  version: "2.7.2"
+  arch: amd64
+  mirror_base: "https://pkg00-atx.netgate.com/pfSense_v2_7_2_amd64-pfSense_v2_7_2/All"
+
+packages:
+  - name: sudo
+    version: "1.9.14p3"
+    file: sudo-1.9.14p3.pkg
+    sha256: "84251b03f75d2fceef1f6ab86ae5a3ff4b03144ad9e74a9cf97cddf69b0b96c3"
+  - name: pfSense-pkg-sudo
+    version: "0.3_8"
+    file: pfSense-pkg-sudo-0.3_8.pkg
+    sha256: "684c9f5b537b551a369ca103266be2263c9afba8f46e9736c912d2d8380dac75"
