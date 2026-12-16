@@ -29,6 +29,13 @@ enforced by `make check` and by CI on every pull request.
   issue (`Closes #N` to close it on merge, or `Refs #N`), and contain
   `## Summary` and `## Verification` sections (see
   `.github/PULL_REQUEST_TEMPLATE.md`). The `pr-policy` CI job checks this.
+- Every linked issue (`Closes #N`/`Refs #N`) must carry the exact
+  `status:ready` label. Add that label only after the issue's completeness
+  checklist is satisfied (explicit one-concern scope, testable acceptance
+  criteria, planned diff ≤500 lines, dependencies/order recorded,
+  verification commands listed). The `pr-policy` CI job enforces this
+  (`tools/check_issue_ready.py`, job-scoped `issues: read`) and fails
+  closed if an issue cannot be fetched.
 - Reference the issue in the commit body too, e.g. `Refs #3 #4 #5`, so the
   history stays intelligible without opening the PR.
 - Keep each pull request to **one concern / one leaf issue**. Hard cap:

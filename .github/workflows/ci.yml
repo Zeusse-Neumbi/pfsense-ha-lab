@@ -74,6 +74,9 @@ jobs:
   pr-policy:
     name: pr-policy
     if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+      issues: read
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -86,6 +89,13 @@ jobs:
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_BODY: ${{ github.event.pull_request.body }}
         run: python3 tools/check_pr_metadata.py
+
+      - name: Enforce linked issues are status:ready
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 tools/check_issue_ready.py
 
       # Run the checker from the base SHA so a PR cannot weaken its own
       # size gate; never run the checked-out head copy. Bootstrap: if the

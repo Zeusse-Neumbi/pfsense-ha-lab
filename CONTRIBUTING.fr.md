@@ -31,6 +31,13 @@ reproductibles et l'absence de secrets dans git. Elles sont appliquées par
   (`Closes #N` pour la fermer à la fusion, ou `Refs #N`) et contient les
   sections `## Summary` et `## Verification` (voir
   `.github/PULL_REQUEST_TEMPLATE.md`). Le job CI `pr-policy` le vérifie.
+- Chaque issue liée (`Closes #N`/`Refs #N`) doit porter le label exact
+  `status:ready`. N'ajoutez ce label qu'après validation de la checklist
+  de complétude de l'issue (périmètre explicite à un seul sujet, critères
+  d'acceptation testables, diff prévu ≤500 lignes, dépendances/ordre
+  consignés, commandes de vérification listées). Le job CI `pr-policy`
+  l'applique (`tools/check_issue_ready.py`, `issues: read` au niveau du
+  job) et échoue fermé si une issue ne peut pas être récupérée.
 - Référencez aussi l'issue dans le corps du commit, par exemple
   `Refs #3 #4 #5`, afin que l'historique reste compréhensible sans ouvrir
   la PR.
