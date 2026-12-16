@@ -12,8 +12,7 @@ Host-key handling is stricter than the recovered AutoAddPolicy: by
 default paramiko verifies the host against ``~/.ssh/known_hosts``
 (populate it with ``ssh-keyscan``, or log in once with OpenSSH). Pass
 --auto-add-host-key to accept-and-record a new lab host key (TOFU) —
-the old behaviour, now explicit. For TOFU the missing known_hosts file
-is created privately first; otherwise seed it with ssh-keyscan/OpenSSH.
+the old behaviour, now explicit.
 
 Examples:
     export PFSENSE_PASSWORD='...'
@@ -37,7 +36,6 @@ from pathlib import Path
 
 
 def read_channels(stdout, stderr, channel=None) -> tuple[bytes, bytes]:
-    """Drain both concurrently (sequential reads can deadlock); daemon threads, on error/Ctrl-C close channel and re-raise."""
     if channel is None:
         channel = getattr(stdout, "channel", None) or getattr(stderr, "channel", None)
     chunks, errors = {}, {}
@@ -69,7 +67,6 @@ def read_channels(stdout, stderr, channel=None) -> tuple[bytes, bytes]:
 
 
 def prepare_tofu_known_hosts(path: Path) -> None:
-    """Create missing known_hosts (dir 0700/file 0600) for TOFU; never touch existing."""
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     if not path.exists():
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)

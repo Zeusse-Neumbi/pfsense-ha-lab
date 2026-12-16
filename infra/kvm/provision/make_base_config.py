@@ -27,7 +27,6 @@ Examples:
 
 import argparse
 import hashlib
-import io
 import os
 import sys
 import xml.etree.ElementTree as ET
@@ -161,9 +160,7 @@ def make_node_config(
 
 def write_config(tree: ET.ElementTree, output: Path) -> str:
     """Serialize in memory, write 0600 via write_private; return SHA-256."""
-    buffer = io.BytesIO()
-    tree.write(buffer, xml_declaration=True, encoding="UTF-8")
-    data = buffer.getvalue()
+    data = ET.tostring(tree.getroot(), xml_declaration=True, encoding="UTF-8")
     write_private(output, data)
     return hashlib.sha256(data).hexdigest()
 

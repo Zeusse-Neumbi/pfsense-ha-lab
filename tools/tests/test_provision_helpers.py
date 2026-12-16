@@ -72,10 +72,16 @@ class Tests(unittest.TestCase):
             self.assertFalse(pred(**kw), kw)
         self.assertTrue(install_fw.REBOOT_RE.search("Rebooting now"))
         self.assertTrue(install_fw.PROGRESS_RE.search("Welcome to pfSense"))
-    def run_capture(self, script, tmp):
+    def test_force_refuses_paused_domain(self):
+        args = types.SimpleNamespace(node="fw1", uri="qemu:///system", use_sg=False, force=True, reuse_domain=False)
+        calls = []
+        with mock.patch.object(install_fw, "domain_state", lambda *a: "paused"), mock.patch.object(install_fw, "run_virsh", lambda *a: calls.append(a) or subprocess.CompletedProcess([], 0, "", "")), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(install_fw.prepare_domain(args), 1)
+        self.assertEqual(calls, [])
+    def run_capture(self, script, tmp, threshold=100):
         child = FakeChild(script)
         fake = types.SimpleNamespace(TIMEOUT=0, EOF=1, spawn=lambda *a, **k: child)
-        args = types.SimpleNamespace(node="fw1", uri="qemu:///system", use_sg=False, log_file=Path(tmp) / "log.txt", console_prompt_timeout=1, install_timeout=5, poll_interval=1, disk_device="vda", allocation_threshold=100)
+        args = types.SimpleNamespace(node="fw1", uri="qemu:///system", use_sg=False, log_file=Path(tmp) / "log.txt", console_prompt_timeout=1, install_timeout=5, poll_interval=1, disk_device="vda", allocation_threshold=threshold)
         done = subprocess.CompletedProcess([], 0, "Allocation: 200\n", "")
         with mock.patch.dict(sys.modules, {"pexpect": fake}), mock.patch.object(install_fw, "run_virsh", lambda *a, **k: done), contextlib.redirect_stdout(io.StringIO()):
             return install_fw.capture_install(args)
@@ -84,7 +90,16 @@ class Tests(unittest.TestCase):
             self.assertEqual(self.run_capture([(0, "", ""), (2, "", "Rebooting"), (1, "", "")], tmp), 0)
             self.assertEqual((Path(tmp) / "log.txt").stat().st_mode & 0o777, 0o600)
             self.assertEqual(self.run_capture([(1, "", "")], tmp), 1)
-            self.assertEqual(self.run_capture([(2, "", "Rebooting"), (1, "", "")], tmp), 1)
+            self.assertEqual(self.run_capture([(2, "", "Rebooting"), (1, "", "")], tmp, threshold=300), 1)
+    def test_poll_cadence_independent_of_matches(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            child = FakeChild([(2, "", "Rebooting"), (2, "", "Rebooting"), (1, "", "")])
+            args = types.SimpleNamespace(node="fw1", uri="u", use_sg=False, log_file=Path(tmp) / "log.txt", console_prompt_timeout=1, install_timeout=5, poll_interval=60, disk_device="vda", allocation_threshold=100)
+            polls, done = [], subprocess.CompletedProcess([], 0, "Allocation: 200\n", "")
+            fake = types.SimpleNamespace(TIMEOUT=0, EOF=1, spawn=lambda *a, **k: child)
+            with mock.patch.dict(sys.modules, {"pexpect": fake}), mock.patch.object(install_fw, "run_virsh", lambda *a: polls.append(a) or done), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(install_fw.capture_install(args), 0)
+            self.assertEqual(len(polls), 1)
     def run_stage(self, *args):
         return subprocess.run(["bash", str(PROV / "stage-images.sh"), *args], capture_output=True, text=True, check=False)
     def test_stage_check_mode_and_validation(self):
@@ -135,5 +150,12 @@ class Tests(unittest.TestCase):
             written_cfg = Path(tmp) / "cfg" / "fw1-base.xml"
             self.assertEqual(written_cfg.stat().st_mode & 0o777, 0o600)
             self.assertTrue(written_cfg.read_bytes().startswith(b"<?xml"))
+    def test_export_keeps_dumps_on_auth_failure(self):
+        def resp(text, url="u"):
+            return types.SimpleNamespace(text=text, url=url, status_code=200, raise_for_status=lambda: None)
+        fake = types.SimpleNamespace(Session=lambda: types.SimpleNamespace(get=lambda url, **_: resp('__csrf_magic" value="t"' if url.endswith("index.php") else "usernamefld"), post=lambda *a, **k: resp("after"), verify=True), RequestException=Exception)
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(sys.modules, {"requests": fake}), mock.patch.object(pfexport, "resolve_password", lambda parser: "pw"), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(pfexport.main(["https://h", "--save-html-dir", tmp]), 1)
+            self.assertEqual((Path(tmp) / "pf-backup.html").read_text(encoding="utf-8"), "usernamefld")
 if __name__ == "__main__":
     unittest.main()

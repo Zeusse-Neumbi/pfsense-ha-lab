@@ -25,8 +25,7 @@ IMG_DIR="/var/lib/libvirt/images"
 DISK_SIZE="12G"
 APPLY=0
 tmp_iso=""
-# Armed only after mktemp in apply mode; check mode removes nothing.
-cleanup_tmp() { [[ -n "${tmp_iso:-}" ]] && rm -f -- "$tmp_iso"; }
+cleanup_tmp() { if [[ -n "${tmp_iso:-}" ]]; then rm -f -- "$tmp_iso"; fi; }
 
 usage() {
   echo "Usage: $0 [--apply] [--src-dir DIR] [--img-dir DIR] [--disk-size SIZE]"
@@ -75,7 +74,6 @@ if [[ "$APPLY" == "1" && "$(id -u)" != "0" ]]; then
 fi
 if [[ "$APPLY" == "1" ]]; then
   command -v qemu-img >/dev/null || { echo "missing tool: qemu-img" >&2; exit 1; }
-  # Fail fast (install_fw.py needs it) before copying anything.
   [[ -f "$SRC_DIR/pfSense-CE-2.7.2-unattended.iso" ]] || { echo "error: unattended ISO not found (build it first with ../build-unattended-iso.sh): $SRC_DIR/pfSense-CE-2.7.2-unattended.iso" >&2; exit 1; }
 fi
 

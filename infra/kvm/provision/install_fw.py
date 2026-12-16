@@ -11,8 +11,6 @@ was lost on reboot. The recovered helper:
 3. captured the serial log while polling ``virsh domblkinfo`` allocation
    growth as a rough install-progress signal until a deadline passed.
 
-Success is not assumed: exit 0 only when the prompt was answered, allocation grew past ``--allocation-threshold``, and reboot/progress/EOF evidence followed *after* that threshold. Exit 0 proves only that capture evidence — not that the guest booted; do a fresh-boot check (GUI/verify). Prompt timeout, EOF/no-growth, capture errors, or install-timeout without that evidence return non-zero.
-
 Examples:
     python3 install_fw.py fw1 --force
     python3 install_fw.py fw2 --reuse-domain
@@ -36,12 +34,10 @@ PROGRESS_RE = re.compile(r"(welcome to pfsense|pfsense console|login:|freebsd.*(
 
 
 def allocation_grew(initial: int | None, maximum: int | None, threshold: int) -> bool:
-    """True if max crossed threshold and grew, or already past it at first poll (--reuse-domain)."""
     return maximum is not None and maximum > threshold and (initial is None or maximum > initial or initial > threshold)
 
 
 def install_succeeded(*, prompt_seen, initial_allocation, max_allocation, allocation_threshold, reboot_seen, progress_after_threshold, eof_after_threshold, capture_error=False) -> bool:
-    """Capture predicate: prompt + allocation growth + post-threshold evidence; error is never success."""
     return not capture_error and prompt_seen and allocation_grew(initial_allocation, max_allocation, allocation_threshold) and (reboot_seen or progress_after_threshold or eof_after_threshold)
 
 
@@ -101,8 +97,15 @@ def prepare_domain(args: argparse.Namespace) -> int:
                 file=sys.stderr,
             )
             return 1
-        if state != "shut off":
+        if state == "running":
             run_virsh(["destroy", name], args.uri, args.use_sg)
+        elif state != "shut off":
+            print(
+                f"error: refusing to destroy '{name}' in state '{state}' "
+                "(--force only destroys running domains); shut it down first",
+                file=sys.stderr,
+            )
+            return 1
         run_virsh(["undefine", name], args.uri, args.use_sg)
 
     result = run_virsh(
@@ -143,7 +146,7 @@ def capture_install(args: argparse.Namespace) -> int:
     console_cmd = virsh_command(
         ["console", args.node], args.uri, args.use_sg
     )
-    # Text mode: bytes mode drops re.IGNORECASE from str patterns (see README).
+    # pexpect.spawn wants the program and an argv list without the program.
     child = pexpect.spawn(
         console_cmd[0], console_cmd[1:], timeout=15, encoding="utf-8", codec_errors="replace"
     )
@@ -166,9 +169,12 @@ def capture_install(args: argparse.Namespace) -> int:
             return 1
         patterns = [pexpect.TIMEOUT, pexpect.EOF, REBOOT_RE, PROGRESS_RE]
         deadline = time.monotonic() + args.install_timeout
+        next_poll = time.monotonic()
         while time.monotonic() < deadline:
             try:
-                index = child.expect(patterns, timeout=args.poll_interval)
+                index = child.expect(
+                    patterns, timeout=max(0, min(next_poll, deadline) - time.monotonic())
+                )
             except Exception as exc:  # EOF/TIMEOUT are patterns; this is unexpected
                 print(f"error: console capture failed: {exc}", file=sys.stderr, flush=True)
                 capture_error = True
@@ -181,8 +187,9 @@ def capture_install(args: argparse.Namespace) -> int:
                 reboot_seen = True
             elif index == 3 and over and PROGRESS_RE.search(evidence):
                 progress_after_threshold = True
-            if index != 0:
+            if time.monotonic() < next_poll:
                 continue
+            next_poll = time.monotonic() + args.poll_interval
             result = run_virsh(
                 ["domblkinfo", args.node, args.disk_device],
                 args.uri,
@@ -191,13 +198,9 @@ def capture_install(args: argparse.Namespace) -> int:
             allocation = parse_allocation(result.stdout) if result.returncode == 0 else None
             print(f"alloc={allocation}", flush=True)
             if allocation is not None:
-                initial_allocation = allocation if initial_allocation is None else initial_allocation
-                max_allocation = allocation if max_allocation is None else max(max_allocation, allocation)
+                initial_allocation, max_allocation = (initial_allocation if initial_allocation is not None else allocation), max(max_allocation or 0, allocation)
                 if allocation > args.allocation_threshold:
-                    print(
-                        "install data present; continuing capture for reboot",
-                        flush=True,
-                    )
+                    print("install data present; continuing capture for reboot", flush=True)
     child.close(force=True)
     print(f"install capture ended: prompt_seen={prompt_seen} initial={initial_allocation} max={max_allocation} reboot={reboot_seen} progress={progress_after_threshold} eof={eof_after_threshold} capture_error={capture_error}")
     print(f"serial log: {log_path}")

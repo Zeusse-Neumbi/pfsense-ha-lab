@@ -185,11 +185,17 @@ def main(argv: list[str] | None = None) -> int:
             base + "/diag_backup.php", timeout=args.timeout, verify=ca_verify
         )
         backup_page.raise_for_status()
-        if "usernamefld" in backup_page.text:  # still login form: auth failed
-            print("error: login failed (backup page still shows login form); check PFSENSE_USER/PFSENSE_PASSWORD", file=sys.stderr)
-            return 1
+        auth_failed = "usernamefld" in backup_page.text  # still login form
     except (requests.RequestException, RuntimeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    if args.save_html_dir is not None:
+        save_html(args.save_html_dir / "pf-after-login.html", after_login.text)
+        save_html(args.save_html_dir / "pf-backup.html", backup_page.text)
+        print(f"saved HTML dumps under {args.save_html_dir}")
+    if auth_failed:
+        print("error: login failed (backup page still shows login form); check PFSENSE_USER/PFSENSE_PASSWORD", file=sys.stderr)
         return 1
 
     print(
@@ -199,11 +205,6 @@ def main(argv: list[str] | None = None) -> int:
         print(f" input: {field}")
     for field in re.findall(r'<select[^>]*name="([^"]+)"', backup_page.text):
         print(f" select: {field}")
-
-    if args.save_html_dir is not None:
-        save_html(args.save_html_dir / "pf-after-login.html", after_login.text)
-        save_html(args.save_html_dir / "pf-backup.html", backup_page.text)
-        print(f"saved HTML dumps under {args.save_html_dir}")
     return 0
 
 
