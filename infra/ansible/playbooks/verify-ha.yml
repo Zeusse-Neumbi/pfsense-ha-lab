@@ -15,6 +15,11 @@
       fw2:
         pfhostid: "2"
         pfsync_peer: 172.16.20.1
+    # XMLRPC configuration sync goes from the primary only.
+    xmlrpc_peer_ip: 172.16.20.2
+    expected_sync_target: "{{ xmlrpc_peer_ip if inventory_hostname == 'fw1' else '' }}"
+    expected_sync_user: "{{ 'admin' if inventory_hostname == 'fw1' else '' }}"
+    expected_sync_aliases: "{{ 'on' if inventory_hostname == 'fw1' else '' }}"
   tasks:
     - name: Read the HA synchronization configuration
       pfsensible.core.pfsense_config_info:
@@ -26,6 +31,7 @@
           - hasync/synchronizetoip
           - hasync/username
           - hasync/password
+          - hasync/synchronizealiases
       register: ha_config
 
     - name: Assert the pfsync baseline and pf host ID
@@ -43,17 +49,22 @@
           hostid={{ ha_config.config['hasync/pfhostid'] | default('', true) }}
           (expected on/opt1/{{ ha_nodes[inventory_hostname].pfsync_peer }}/{{ ha_nodes[inventory_hostname].pfhostid }}).
 
-    - name: Assert no XMLRPC synchronization target is configured yet
+    - name: Assert the XMLRPC configuration sync direction
       ansible.builtin.assert:
         that:
-          - (ha_config.config['hasync/synchronizetoip'] | default('', true) | string) == ''
-          - (ha_config.config['hasync/username'] | default('', true) | string) == ''
-          - (ha_config.config['hasync/password'] | default('', true) | string) == ''
+          - (ha_config.config['hasync/synchronizetoip'] | default('', true) | string) == expected_sync_target
+          - (ha_config.config['hasync/username'] | default('', true) | string) == expected_sync_user
+          - (ha_config.config['hasync/synchronizealiases'] | default('', true) | string) == expected_sync_aliases
+          # Never compare the password: check only that it is set on the
+          # primary (returned as a placeholder) and unset on the secondary.
+          - ((ha_config.config['hasync/password'] | default('', true) | string) != '') == (inventory_hostname == 'fw1')
         fail_msg: >-
-          PR1 must not configure XMLRPC sync on {{ inventory_hostname }}
-          (target={{ ha_config.config['hasync/synchronizetoip'] | default('', true) }},
+          XMLRPC sync direction mismatch on {{ inventory_hostname }}:
+          target={{ ha_config.config['hasync/synchronizetoip'] | default('', true) }}
+          (expected {{ expected_sync_target }}),
           username set={{ (ha_config.config['hasync/username'] | default('', true)) != '' }},
-          password set={{ (ha_config.config['hasync/password'] | default('', true)) != '' }}).
+          password set={{ (ha_config.config['hasync/password'] | default('', true)) != '' }},
+          synchronizealiases={{ ha_config.config['hasync/synchronizealiases'] | default('', true) }}.
 
     - name: Read the loaded pf rules
       ansible.builtin.command:

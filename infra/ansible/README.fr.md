@@ -18,7 +18,8 @@ pfsensible.core 0.8.0, sudo 1.9.14p3, pfSense-pkg-sudo 0.3_8.
 | `inventory.example.ini` | Exemple, **non secret** : copier vers `inventory.ini` (ignoré par Git) ; fw1/fw2 (`10.10.20.252/.253`), SSH en `admin`, interpréteur, IP et sous-réseaux WAN/LAN/SYNC attendus |
 | `playbooks/check-ha.yml` | Lecture seule : assertions de configuration de base + prérequis sudo ; chaque tâche rapporte `changed=0` |
 | `playbooks/ha-sync.yml` | Applique la base HA (PR1) : pfsync sur SYNC (`opt1`) avec ID d'hôte et pair par nœud, plus les trois règles pass SYNC (pfsync, XMLRPC 443, ICMP echo) ; idempotent, sans cible XMLRPC ni CARP pour l'instant |
-| `playbooks/verify-ha.yml` | Lecture seule : vérifie la base hasync/pfsync, les règles SYNC chargées, l'interface/pair `pfsync0` et la joignabilité du pair |
+| `playbooks/ha-xmlrpc.yml` | Configure la synchronisation de configuration XMLRPC sur le primaire uniquement (PR2 : cible `172.16.20.2`, `admin`, alias) et mesure une sonde de propagation d'alias (création, sync, assertion de latence, nettoyage systématique) ; la tâche hasync est idempotente |
+| `playbooks/verify-ha.yml` | Lecture seule : vérifie la base hasync/pfsync, le sens de la synchro XMLRPC (cible/identifiants sur fw1, fw2 passive), les règles SYNC chargées, l'interface/pair `pfsync0` et la joignabilité du pair |
 | `pfsense-packages.yml` | Base du miroir hors ligne et paquets sudo épinglés (noms de fichiers, versions, sha256) |
 
 ## Installation hors ligne de sudo
@@ -74,6 +75,27 @@ La PR1 ne configure que pfsync/les ID d'hôte et les règles SYNC ; la
 synchronisation de configuration XMLRPC et les IP virtuelles CARP arrivent
 dans des PR ultérieures. Une seconde exécution de `ha-sync.yml` doit
 rapporter `changed=0`.
+
+## Appliquer et vérifier la synchro XMLRPC (PR2)
+
+`ha-xmlrpc.yml` configure la synchronisation de configuration XMLRPC sur le
+primaire uniquement (fw1 cible `172.16.20.2`, utilisateur `admin`, mot de
+passe issu de `ansible_password`, alias activés) et laisse fw2 passive. Il
+crée ensuite l'alias temporaire `HA_SYNC_PROBE_M3` sur fw1, déclenche
+`pfsense_rewrite_config`, interroge fw2 jusqu'à l'apparition de l'alias,
+vérifie une latence d'au plus 10 s, puis supprime toujours l'alias (sync fw1
+plus filet de sécurité direct sur fw2) :
+
+    ansible-playbook -i inventory.ini -e @vault.yml --ask-vault-pass playbooks/ha-xmlrpc.yml
+    ansible-playbook -i inventory.ini -e @vault.yml --ask-vault-pass playbooks/ha-xmlrpc.yml  # hasync : changed=0
+    ansible-playbook -i inventory.ini -e @vault.yml --ask-vault-pass playbooks/verify-ha.yml
+
+Mesuré sur la paire en production (2026-12-16) : sonde visible sur fw2 après
+**3,753 s** au premier passage et **3,5 s** au second (limite 10 s, 2
+tentatives). La tâche hasync rapporte `changed=0` au second passage ; les
+tâches de création/suppression/réécriture de la sonde changent à chaque
+exécution par conception. `--check` ne prévisualise que le diff hasync : la
+sonde est ignorée.
 
 Les secrets restent uniquement dans `vault.yml` (ignoré par Git), jamais
 dans `inventory.ini` ni `inventory.example.ini`. Ne jamais lancer une
