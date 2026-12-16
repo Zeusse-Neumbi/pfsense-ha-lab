@@ -74,6 +74,11 @@ magasin vide (seul `results/raw/.gitkeep`) est accepté.
   ou une image disque est un jour suivie.
 - Vérifiez un artefact localement avec `sha256sum <fichier>` par rapport au
   hash enregistré avant de l'analyser.
+- `tools/check_evidence.py` vérifie aussi que chaque artefact déclaré est
+  présent et lisible dans son répertoire de run ; un artefact absent échoue
+  sauf si son chemin se termine par `.pcap`/`.pcapng` (insensible à la
+  casse). Les décalages de `started_utc` doivent être de la forme `±HH:MM`,
+  heures 00–23 et minutes 00–59.
 
 ## Aucune fabrication
 
