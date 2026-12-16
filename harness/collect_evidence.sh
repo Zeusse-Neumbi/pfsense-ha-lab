@@ -2,7 +2,7 @@
 # Evidence collector: publish ONE new run under results/raw/<run-id>/.
 # Usage: HYPOTHESIS=.. OPERATOR=.. PFSENSE_VERSION=.. CONFIG_SHA256_FW1=<64-hex> \
 #   CONFIG_SHA256_FW2=<64-hex> SNAPSHOT=.. [NOTES=..] [GIT_COMMIT=..] \
-#   collect_evidence.sh <E0X> <run-id> <artifact> [artifact...]
+#   collect_evidence.sh <E0X|M2> <run-id> <artifact> [artifact...]
 # Contract: run-id must be new (existing file/dir/symlink refused). Artifacts
 # are copied by basename to a private staging dir (0700, files 0600) on the
 # same filesystem, validated require-present there, then published by an
@@ -11,7 +11,7 @@ set -euo pipefail
 umask 077
 
 usage() {
-  echo "usage: HYPOTHESIS=.. OPERATOR=.. PFSENSE_VERSION=.. CONFIG_SHA256_FW1=.. CONFIG_SHA256_FW2=.. SNAPSHOT=.. collect_evidence.sh <E0X> <run-id> <artifact> [artifact...]" >&2
+  echo "usage: HYPOTHESIS=.. OPERATOR=.. PFSENSE_VERSION=.. CONFIG_SHA256_FW1=.. CONFIG_SHA256_FW2=.. SNAPSHOT=.. collect_evidence.sh <E0X|M2> <run-id> <artifact> [artifact...]" >&2
 }
 [[ $# -ge 3 ]] || { usage; exit 1; }
 EXP="$1"; RUN="$2"; shift 2
@@ -22,9 +22,14 @@ DEST="$RAW/$RUN"
 for var in HYPOTHESIS OPERATOR PFSENSE_VERSION CONFIG_SHA256_FW1 CONFIG_SHA256_FW2 SNAPSHOT; do
   [[ -n "${!var:-}" ]] || { echo "collect_evidence: required environment variable $var is unset or empty" >&2; exit 1; }
 done
-[[ "$EXP" =~ ^E0[1-8]$ ]] || { echo "collect_evidence: experiment-id must be E01..E08, got $EXP" >&2; exit 1; }
-[[ "$RUN" =~ ^[0-9]{8}T[0-9]{6}Z-e0[1-8]-r[0-9]{2}$ ]] || { echo "collect_evidence: unsafe/invalid run-id $RUN (want YYYYMMDDTHHMMSSZ-e0X-rNN)" >&2; exit 1; }
-[[ "E${RUN:18:2}" == "$EXP" ]] || { echo "collect_evidence: experiment $EXP does not match run-id $RUN" >&2; exit 1; }
+[[ "$EXP" =~ ^(E0[1-8]|M2)$ ]] || { echo "collect_evidence: experiment-id must be E01..E08 or M2, got $EXP" >&2; exit 1; }
+if [[ "$RUN" =~ ^[0-9]{8}T[0-9]{6}Z-(e0[1-8]|m2)-r[0-9]{2}$ ]]; then
+  RUN_CODE="${BASH_REMATCH[1]}"
+else
+  echo "collect_evidence: unsafe/invalid run-id $RUN (want YYYYMMDDTHHMMSSZ-e0X-rNN or YYYYMMDDTHHMMSSZ-m2-rNN)" >&2; exit 1
+fi
+if [[ "$RUN_CODE" == "m2" ]]; then RUN_EXP="M2"; else RUN_EXP="E${RUN_CODE:1}"; fi
+[[ "$RUN_EXP" == "$EXP" ]] || { echo "collect_evidence: experiment $EXP does not match run-id $RUN" >&2; exit 1; }
 for var in CONFIG_SHA256_FW1 CONFIG_SHA256_FW2; do
   [[ "${!var}" =~ ^[0-9a-f]{64}$ ]] || { echo "collect_evidence: $var must be a 64-char lowercase hex SHA-256" >&2; exit 1; }
 done
@@ -40,7 +45,7 @@ refuse_existing() {
   local cur
   cur="$(realpath -m -- "$RAW")"
   while [[ "$cur" != "/" ]]; do
-    if [[ "$(basename -- "$cur")" =~ ^[0-9]{8}T[0-9]{6}Z-e0[1-8]-r[0-9]{2}$ ]]; then
+    if [[ "$(basename -- "$cur")" =~ ^[0-9]{8}T[0-9]{6}Z-(e0[1-8]|m2)-r[0-9]{2}$ ]]; then
       echo "Refusing to overwrite existing run: destination parent $RAW resolves inside existing run directory $cur" >&2; exit 1
     fi
     cur="$(dirname -- "$cur")"

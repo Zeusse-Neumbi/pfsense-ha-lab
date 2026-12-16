@@ -9,7 +9,8 @@ validator must change with it (the unit tests pin the shared behaviour).
 Rules enforced here:
   - every directory under results/raw/ is a run directory whose name equals
     the metadata run_id and matches the run-id pattern;
-  - experiment_id (E01..E08) matches the experiment encoded in the run_id;
+  - experiment_id (E01..E08, or M2 for infrastructure gate evidence)
+    matches the experiment encoded in the run_id;
   - all required fields are present with the right types; config_sha256
     requires fw1/fw2 64-hex lowercase hashes; every artifact requires a
     path and a 64-hex sha256 (bytes, when present, is a non-negative int);
@@ -41,11 +42,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 RAW_DIRNAME = Path("results") / "raw"
 
-RUN_ID_RE = re.compile(r"^[0-9]{8}T[0-9]{6}Z-e0[1-8]-r[0-9]{2}$")
+RUN_ID_RE = re.compile(r"^[0-9]{8}T[0-9]{6}Z-(?:e0[1-8]|m2)-r[0-9]{2}$")
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 OFFSET_RE = re.compile(r"([+-])(\d{2}):(\d{2})$")
 CAPTURE_SUFFIXES = (".pcap", ".pcapng")
-EXPERIMENTS = tuple(f"E{i:02d}" for i in range(1, 9))
+EXPERIMENTS = tuple(f"E{i:02d}" for i in range(1, 9)) + ("M2",)
 REQUIRED_FIELDS = (
     "run_id",
     "experiment_id",
@@ -251,11 +252,11 @@ def _validate_artifact_files(artifacts: list, run_dir: Path, err) -> None:
 
 
 def experiment_from_run_id(run_id: str) -> str | None:
-    """Return 'E01'..'E08' encoded in a run_id, or None if unparseable."""
-    match = re.search(r"-(e0[1-8])-r[0-9]{2}$", run_id)
+    """Return 'E01'..'E08' or 'M2' encoded in a run_id, or None if unparseable."""
+    match = re.search(r"-(e0[1-8]|m2)-r[0-9]{2}$", run_id)
     if not match:
         return None
-    return match.group(1).upper()
+    return "M2" if match.group(1) == "m2" else match.group(1).upper()
 
 
 def validate_metadata(
@@ -291,8 +292,9 @@ def validate_metadata(
         if not RUN_ID_RE.match(run_id):
             err(
                 "field 'run_id' must match "
-                "^[0-9]{8}T[0-9]{6}Z-e0[1-8]-r[0-9]{2}$ "
-                f"(e.g. 20261212T120000Z-e03-r01), got {run_id!r}"
+                "^[0-9]{8}T[0-9]{6}Z-(e0[1-8]|m2)-r[0-9]{2}$ "
+                f"(e.g. 20261212T120000Z-e03-r01 or 20261212T120000Z-m2-r01), "
+                f"got {run_id!r}"
             )
         if run_dir_name is not None and run_id != run_dir_name:
             err(f"directory name {run_dir_name!r} does not equal run_id {run_id!r}")
@@ -404,7 +406,8 @@ def check_root(root: Path) -> tuple[list[str], int]:
         if not RUN_ID_RE.match(name):
             errors.append(
                 f"{name}: run directory name must match "
-                "^[0-9]{8}T[0-9]{6}Z-e0[1-8]-r[0-9]{2}$ (e.g. 20261212T120000Z-e03-r01)"
+                "^[0-9]{8}T[0-9]{6}Z-(e0[1-8]|m2)-r[0-9]{2}$ "
+                "(e.g. 20261212T120000Z-e03-r01 or 20261212T120000Z-m2-r01)"
             )
             continue
         if directory.is_symlink():

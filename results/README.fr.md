@@ -2,8 +2,11 @@
 
 [English](README.en.md)
 
-- `raw/<run-id>/` — un dossier par exécution d'expérience, créé par
-  `harness/collect_evidence.sh <E0X> <run-id>`. Contenu : `metadata.json`
+- `raw/<run-id>/` — un dossier par exécution d'expérience (ou run de la
+  porte d'infrastructure M2), créé par
+  `harness/collect_evidence.sh <E0X|M2> <run-id>`. Les runs M2 utilisent un
+  run-id `-m2-rNN` et `experiment_id` `M2`, sous les mêmes règles de
+  métadonnées et d'append-only. Contenu : `metadata.json`
   (run_id, experiment_id, started_utc, git_commit, config_sha256, snapshot,
   versions), journaux ping/iperf/SSH, dumps d'état, captures d'écran, pcap.
 - **Ne jamais éditer ni supprimer un dossier de run.** Une correction est

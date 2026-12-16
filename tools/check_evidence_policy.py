@@ -180,7 +180,8 @@ def evaluate_changes(
             elif not check_evidence.RUN_ID_RE.match(run_id):
                 errors.append(
                     f"invalid run-id directory {run_id!r}: {dest} "
-                    "(expected e.g. 20261212T120000Z-e03-r01)"
+                    "(expected e.g. 20261212T120000Z-e03-r01 or "
+                    "20261212T120000Z-m2-r01)"
                 )
             else:
                 touched_new_runs.add(run_id)

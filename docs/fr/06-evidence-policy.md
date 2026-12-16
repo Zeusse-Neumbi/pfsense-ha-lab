@@ -21,8 +21,19 @@ début en UTC, l'expérience (`e01`…`e08`, en minuscules dans le run-id,
 sur deux chiffres. Exemple : `20261212T120000Z-e03-r01`. Le nom du
 répertoire doit égaler le `run_id` de son `metadata.json`, et
 `experiment_id` doit correspondre à l'expérience encodée dans le run-id.
-`harness/collect_evidence.sh <E0X> <run-id> <artifact> [artifact...]`
+`harness/collect_evidence.sh <E0X|M2> <run-id> <artifact> [artifact...]`
 publie un run *nouveau* (voir ci-dessous) et refuse tout run existant.
+
+### Preuves de la porte d'infrastructure M2
+
+Les runs M2 consignent les preuves de la porte d'infrastructure (vérification
+du NAT de l'hôte et de la connectivité cloud), et non une répétition
+d'expérience. Ils suivent le même contrat de répertoire, de métadonnées, de
+hash et d'append-only, avec un run-id `-m2-rNN` (`m2` en minuscules dans le
+run-id, compteur toujours sur deux chiffres) et `experiment_id` `M2`, par
+exemple `20261215T090000Z-m2-r01` ; le motif du run-id accepte `e0[1-8]` ou
+`m2`. Les rapports doivent présenter ces runs comme des preuves de porte
+d'infrastructure, jamais comme des résultats d'expérience E01…E08.
 
 ## Contrat de métadonnées
 
@@ -32,7 +43,7 @@ Chaque répertoire de run contient un `metadata.json`, validé par rapport à
 | Champ | Signification |
 |---|---|
 | `run_id` | run-id ci-dessus ; doit égaler le nom du répertoire |
-| `experiment_id` | l'un de `E01`…`E08` ; doit correspondre au run-id |
+| `experiment_id` | l'un de `E01`…`E08`, ou `M2` pour une preuve de porte d'infrastructure ; doit correspondre au run-id |
 | `hypothesis` | par exemple `H1`, ou `H0-baseline` pour la condition témoin |
 | `started_utc` | début du run, date-heure RFC 3339 en UTC |
 | `operator` | qui a exécuté l'expérience |
