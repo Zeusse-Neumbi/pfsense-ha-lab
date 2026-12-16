@@ -43,7 +43,9 @@ def valid_metadata(**overrides):
         "pfsense_version": "2.7.2",
         "config_sha256": {"fw1": HEX64, "fw2": "b" * 64},
         "notes": "",
-        "artifacts": [{"path": "ping.log", "sha256": "c" * 64, "bytes": 42}],
+        "artifacts": [{"path": "ping.log",
+                       "sha256": "9b75290f6a6359a2a3471022cbba4b724e45105b313ae8f6c103a2f79e82a857",
+                       "bytes": 4}],  # sha256/bytes of the "log\n" fixture
     }
     data.update(overrides)
     return data

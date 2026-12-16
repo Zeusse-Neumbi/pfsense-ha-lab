@@ -37,7 +37,9 @@ def valid_metadata(**overrides):
         "git_commit": "0123abc", "snapshot": "ha-working",
         "pfsense_version": "2.7.2",
         "config_sha256": {"fw1": "a" * 64, "fw2": "b" * 64}, "notes": "",
-        "artifacts": [{"path": "ping.log", "sha256": "c" * 64, "bytes": 42}],
+        "artifacts": [{"path": "ping.log",
+                       "sha256": "9b75290f6a6359a2a3471022cbba4b724e45105b313ae8f6c103a2f79e82a857",
+                       "bytes": 4}],  # sha256/bytes of the "log\n" fixture
     }
     data.update(overrides)
     return data
@@ -124,9 +126,10 @@ class TestArtifactPresence(unittest.TestCase):
     def test_present_artifacts_pass(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
+            log_sha = "9b75290f6a6359a2a3471022cbba4b724e45105b313ae8f6c103a2f79e82a857"
             metadata = valid_metadata(artifacts=[
-                {"path": "ping.log", "sha256": "c" * 64, "bytes": 42},
-                {"path": "capture.pcap", "sha256": "d" * 64}])
+                {"path": "ping.log", "sha256": log_sha, "bytes": 4},
+                {"path": "capture.pcap", "sha256": log_sha}])
             write_run(root, metadata, present=("ping.log", "capture.pcap"))
             self.assertEqual(check_evidence.check_root(root), ([], 1))
 
@@ -141,7 +144,7 @@ class TestArtifactPresence(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             run_dir = write_run(root, valid_metadata(), present=("ping.log",))
-            with mock.patch.object(check_evidence, "_probe_artifact_readable",
+            with mock.patch.object(check_evidence, "_sha256_and_size_of_file",
                                    side_effect=OSError("Permission denied (simulated)")):
                 errors = check_evidence.validate_metadata_file(run_dir / "metadata.json", run_dir_name=RUN_ID)
             self.assertTrue(any("artifacts[0]" in e and "cannot be read" in e and "simulated" in e
