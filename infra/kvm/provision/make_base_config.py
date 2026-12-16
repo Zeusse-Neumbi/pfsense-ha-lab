@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3
 """Generate per-node pfSense base configs from an exported FW1 config.
 
 Reconstructed from the Dec 15 helper that lived in /tmp and was lost on
@@ -27,10 +27,14 @@ Examples:
 
 import argparse
 import hashlib
+import io
 import os
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _pfcommon import write_private
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 STATE_DIR = Path(
@@ -156,11 +160,12 @@ def make_node_config(
 
 
 def write_config(tree: ET.ElementTree, output: Path) -> str:
-    """Write a config tree with mode 0600; return its SHA-256 hex digest."""
-    output.parent.mkdir(parents=True, exist_ok=True)
-    tree.write(output, xml_declaration=True, encoding="UTF-8")
-    output.chmod(0o600)
-    return hashlib.sha256(output.read_bytes()).hexdigest()
+    """Serialize in memory, write 0600 via write_private; return SHA-256."""
+    buffer = io.BytesIO()
+    tree.write(buffer, xml_declaration=True, encoding="UTF-8")
+    data = buffer.getvalue()
+    write_private(output, data)
+    return hashlib.sha256(data).hexdigest()
 
 
 def build_parser() -> argparse.ArgumentParser:

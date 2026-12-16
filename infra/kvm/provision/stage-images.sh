@@ -24,23 +24,37 @@ SRC_DIR="$REPO_ROOT/infra/kvm/images"
 IMG_DIR="/var/lib/libvirt/images"
 DISK_SIZE="12G"
 APPLY=0
+tmp_iso=""
+# Armed only after mktemp in apply mode; check mode removes nothing.
+cleanup_tmp() { [[ -n "${tmp_iso:-}" ]] && rm -f -- "$tmp_iso"; }
 
 usage() {
   echo "Usage: $0 [--apply] [--src-dir DIR] [--img-dir DIR] [--disk-size SIZE]"
   echo "Check-only by default; --apply requires LAB_CONFIRM=YES and root."
+  echo "Options taking a value require it present and not starting with '--'."
+}
+
+require_value() {
+  if [[ -z "${2:-}" || "${2:-}" == --* ]]; then
+    echo "error: $1 requires a value argument" >&2; usage >&2; exit 2
+  fi
 }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --apply) APPLY=1 ;;
-    --src-dir) SRC_DIR="$2"; shift ;;
-    --img-dir) IMG_DIR="$2"; shift ;;
-    --disk-size) DISK_SIZE="$2"; shift ;;
+    --src-dir) require_value "$1" "${2:-}"; SRC_DIR="$2"; shift ;;
+    --src-dir=*) require_value --src-dir "${1#--src-dir=}"; SRC_DIR="${1#--src-dir=}" ;;
+    --img-dir) require_value "$1" "${2:-}"; IMG_DIR="$2"; shift ;;
+    --img-dir=*) require_value --img-dir "${1#--img-dir=}"; IMG_DIR="${1#--img-dir=}" ;;
+    --disk-size) require_value "$1" "${2:-}"; DISK_SIZE="$2"; shift ;;
+    --disk-size=*) require_value --disk-size "${1#--disk-size=}"; DISK_SIZE="${1#--disk-size=}" ;;
     -h|--help) usage; exit 0 ;;
     *) echo "unknown argument: $1" >&2; usage >&2; exit 2 ;;
   esac
   shift
 done
+SRC_DIR="${SRC_DIR%/}"; IMG_DIR="${IMG_DIR%/}"  # normalized: no trailing slashes
 
 run() {
   if [[ "$APPLY" == "1" ]]; then
@@ -61,18 +75,27 @@ if [[ "$APPLY" == "1" && "$(id -u)" != "0" ]]; then
 fi
 if [[ "$APPLY" == "1" ]]; then
   command -v qemu-img >/dev/null || { echo "missing tool: qemu-img" >&2; exit 1; }
+  # Fail fast (install_fw.py needs it) before copying anything.
+  [[ -f "$SRC_DIR/pfSense-CE-2.7.2-unattended.iso" ]] || { echo "error: unattended ISO not found (build it first with ../build-unattended-iso.sh): $SRC_DIR/pfSense-CE-2.7.2-unattended.iso" >&2; exit 1; }
 fi
 
 run mkdir -p "$IMG_DIR"
 
-# ISOs: copy the stock and unattended installers when present (the
-# unattended one is built by ../build-unattended-iso.sh). Skip missing
-# sources with a warning instead of failing the whole staging.
+# ISOs: never truncate in place — apply copies to a same-dir mktemp file
+# and atomically renames; check mode creates nothing and arms no trap.
 for iso in pfSense-CE-2.7.2-RELEASE-amd64.iso pfSense-CE-2.7.2-unattended.iso; do
+  dest_iso="$IMG_DIR/$iso"
   if [[ -f "$SRC_DIR/$iso" ]]; then
-    run cp -f "$SRC_DIR/$iso" "$IMG_DIR/$iso"
-    run chown root:libvirt-qemu "$IMG_DIR/$iso"
-    run chmod 644 "$IMG_DIR/$iso"
+    if [[ "$APPLY" == "1" ]]; then
+      tmp_iso="$(mktemp "$dest_iso.tmp.XXXXXX")"; trap cleanup_tmp EXIT; stage_tmp="$tmp_iso"
+    else
+      stage_tmp="$dest_iso.tmp.XXXXXX"
+    fi
+    run cp -f "$SRC_DIR/$iso" "$stage_tmp"
+    run chown root:libvirt-qemu "$stage_tmp"
+    run chmod 644 "$stage_tmp"
+    run mv -f "$stage_tmp" "$dest_iso"
+    tmp_iso=""
   else
     echo "warning: source ISO not found, skipping: $SRC_DIR/$iso" >&2
   fi

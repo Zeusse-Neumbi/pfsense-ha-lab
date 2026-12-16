@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3
 """Download a pfSense config.xml from the GUI backup page.
 
 Reconstructed from the Dec 15 helper that lived in /tmp and was lost on
@@ -32,6 +32,9 @@ import sys
 import urllib.parse
 import warnings
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _pfcommon import resolve_ca_verify, write_private
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 STATE_DIR = Path(
@@ -75,12 +78,13 @@ def import_requests():
     return requests
 
 
-def login(session, base: str, username: str, password: str, timeout: int) -> None:
+def login(session, base: str, username: str, password: str, timeout: int, verify=None) -> None:
     """Log in to the pfSense GUI, preserving the recovered form fields."""
-    page = session.get(base + "/index.php", timeout=timeout)
+    resolved = verify if verify is not None else getattr(session, "verify", True)
+    page = session.get(base + "/index.php", timeout=timeout, verify=resolved)
     page.raise_for_status()
     csrf = extract_csrf(page.text, "login page")
-    session.post(
+    response = session.post(
         base + "/index.php",
         data={
             "usernamefld": username,
@@ -88,14 +92,18 @@ def login(session, base: str, username: str, password: str, timeout: int) -> Non
             "__csrf_magic": csrf,
             "login": "Login",
         },
-        timeout=timeout,
+        timeout=timeout, verify=resolved,
     )
+    response.raise_for_status()
 
 
-def backup_csrf(session, base: str, timeout: int) -> str:
+def backup_csrf(session, base: str, timeout: int, verify=None) -> str:
     """Fetch a fresh CSRF token from the backup/restore page."""
-    page = session.get(base + "/diag_backup.php", timeout=timeout)
+    resolved = verify if verify is not None else getattr(session, "verify", True)
+    page = session.get(base + "/diag_backup.php", timeout=timeout, verify=resolved)
     page.raise_for_status()
+    if "usernamefld" in page.text:
+        raise RuntimeError("login failed (diag_backup.php still shows the login form); check credentials")
     return extract_csrf(page.text, "diag_backup.php")
 
 
@@ -157,7 +165,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--ca-file",
         type=Path,
         default=None,
-        help="CA bundle to verify the GUI certificate against (optional)",
+        help="CA bundle file/dir (wins over REQUESTS_CA_BUNDLE/CURL_CA_BUNDLE env bundle)",
     )
     return parser
 
@@ -173,28 +181,32 @@ def main(argv: list[str] | None = None) -> int:
             "secrets and must never be committed — keep it outside "
             f"(e.g. {STATE_DIR / 'configs'})"
         )
-    if args.ca_file is not None and not args.ca_file.is_file():
-        parser.error(f"CA file not found: {args.ca_file}")
+    if args.ca_file is not None and not (args.ca_file.is_file() or args.ca_file.is_dir()):
+        parser.error(f"CA file or directory not found: {args.ca_file}")
     password = resolve_password(parser)
+    try:
+        ca_verify = resolve_ca_verify(args.ca_file)
+    except ValueError as exc:
+        parser.error(str(exc))
 
     requests = import_requests()
     session = requests.Session()
-    if args.ca_file is None:
+    if ca_verify is False:
         session.verify = False
         warnings.filterwarnings(
             "ignore", message="Unverified HTTPS request"
         )
         print(
             "warning: TLS verification disabled for the lab GUI "
-            "(self-signed certificate); pass --ca-file to verify",
+            "(self-signed certificate); pass --ca-file or set REQUESTS_CA_BUNDLE/CURL_CA_BUNDLE to verify",
             file=sys.stderr,
         )
     else:
-        session.verify = str(args.ca_file)
+        session.verify = ca_verify
 
     try:
-        login(session, base, args.username, password, args.timeout)
-        csrf = backup_csrf(session, base, args.timeout)
+        login(session, base, args.username, password, args.timeout, verify=ca_verify)
+        csrf = backup_csrf(session, base, args.timeout, verify=ca_verify)
         response = session.post(
             base + "/diag_backup.php",
             data={
@@ -204,7 +216,7 @@ def main(argv: list[str] | None = None) -> int:
                 "restorearea": "",
                 "conffile": "",
             },
-            timeout=args.timeout,
+            timeout=args.timeout, verify=ca_verify,
         )
         response.raise_for_status()
     except (requests.RequestException, RuntimeError) as exc:
@@ -220,9 +232,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 1
 
-    output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_bytes(body)
-    output.chmod(0o600)
+    write_private(output, body)
     digest = hashlib.sha256(body).hexdigest()
     print(f"download status {response.status_code} bytes {len(body)}")
     print(f"saved {output} sha256={digest}")
