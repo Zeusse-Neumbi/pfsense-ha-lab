@@ -2,24 +2,62 @@
 
 [Français](README.fr.md)
 
-Purpose: prove that the GUI-built HA configuration (Phases 5–8) is
-reproducible as code, using the community **`pfsensible.core`** collection.
-The GUI remains canonical for learning and screenshots; Ansible runs in
-check mode and must report **zero diff** against the GUI state.
+Goal: keep the GUI-built HA configuration reproducible as code with the
+community **`pfsensible.core`** collection. The GUI stays canonical for
+learning and screenshots; the playbook is read-only and must report
+**zero change** against it.
+
+Verified 2026-12-16 against the live pair: ansible-core 2.22.1,
+pfsensible.core 0.8.0, sudo 1.9.14p3, pfSense-pkg-sudo 0.3_8.
 
 | File | Purpose |
 |---|---|
-| `requirements.yml` | Declares `pfsensible.core`, pinned to the tested version `0.8.0` (latest available/tested from Galaxy) — **not installed by the scaffold** (`ansible-galaxy collection install -r requirements.yml` in Phase 8) |
-| `ansible.cfg` | Local collections path, host-key checking for lab IPs |
-| `inventory.example.ini` | fw1/fw2 via `lan-shim` reachability (`10.10.20.252/.253`), SSH as `admin` |
-| `playbooks/check-ha.yml` | Skeleton: read-only assertions first (CARP status inputs, sync settings), write tasks added in Phase 8 |
+| `requirements.yml` | Declares `pfsensible.core`, pinned to the verified `0.8.0` (`ansible-galaxy collection install -r requirements.yml`) |
+| `ansible.cfg` | Default `inventory.ini`, local + user collection paths, strict host-key checking (`known_hosts` must be pre-seeded) |
+| `inventory.example.ini` | Example, **non-secret**: copy to git-ignored `inventory.ini`; fw1/fw2 (`10.10.20.252/.253`), SSH as `admin`, interpreter, expected WAN/LAN/SYNC IPs and subnets |
+| `playbooks/check-ha.yml` | Read-only: baseline config assertions + sudo prerequisite checks; every task reports `changed=0` |
+| `pfsense-packages.yml` | Offline mirror base and pinned sudo packages (file names, versions, sha256) |
 
-Known caveats (collection README): modules need root on pfSense and require
-the sudo package on pfSense (`pfSense-pkg-sudo`); that prerequisite is a
-tracked issue and is **not resolved here**, so Ansible is **not yet verified
-against the firewalls** — do not treat it as working against them yet. They
-also do **not** trigger XMLRPC sync by themselves —
-the `pfsense_rewrite_config` handler does. Never run GUI saves and Ansible
-applies concurrently on synced objects; snapshot first (`ha-working`).
-Secrets go in an Ansible Vault file (`vault.yml`, git-ignored), never in the
-inventory example.
+## Offline sudo side-load
+
+`pkg.pfsense.org` has no A/AAAA DNS record (2026-12-16); only the SRV
+record `_https._tcp.pkg.pfsense.org` resolves, to
+`pkg00-atx.netgate.com` / `pkg01-atx.netgate.com`. The mirror still serves
+packages, so both were downloaded from
+`https://pkg00-atx.netgate.com/pfSense_v2_7_2_amd64-pfSense_v2_7_2/All/`
+(exact files and sha256 in `pfsense-packages.yml`), checked with
+`sha256sum`, copied to `/tmp` on each node and installed on both:
+
+    env ASSUME_ALWAYS_YES=yes pkg add -f /tmp/sudo-1.9.14p3.pkg
+    env ASSUME_ALWAYS_YES=yes pkg add -f /tmp/pfSense-pkg-sudo-0.3_8.pkg
+
+## Run the read-only checks
+
+    cd infra/ansible
+    [ -e inventory.ini ] || cp inventory.example.ini inventory.ini   # git-ignored
+    [ -e vault.yml ] || ansible-vault create vault.yml
+    ansible-playbook -i inventory.ini -e @vault.yml --ask-vault-pass playbooks/check-ha.yml
+
+`vault.yml` is a genuine Ansible Vault file (mode 600) holding
+`ansible_password` and `ansible_become_password`. The first command creates
+it only when absent; later runs never overwrite it. Edit it with
+`ansible-vault edit vault.yml`, or pass `--vault-password-file` pointing to
+a file outside the repository instead of `--ask-vault-pass`.
+
+Host keys must be pre-seeded in `known_hosts` because `ansible.cfg` sets
+`host_key_checking = True`. Verify the lab entries before running:
+
+    ssh-keygen -F 10.10.20.252
+    ssh-keygen -F 10.10.20.253
+
+Both must print a key. If one is missing, connect once manually (or use
+`ssh-keyscan`) and compare the fingerprint out of band; never disable the
+check to work around a mismatch.
+
+Expected: `PLAY RECAP` with `changed=0` and `failed=0` for fw1 and fw2.
+
+Keep secrets in the git-ignored `vault.yml` only, never in `inventory.ini`
+or `inventory.example.ini`.
+Never run a GUI save and an Ansible apply concurrently on synced objects;
+snapshot (`ha-working`) first. The pfsensible modules do not trigger XMLRPC
+sync by themselves: the `pfsense_rewrite_config` handler does.

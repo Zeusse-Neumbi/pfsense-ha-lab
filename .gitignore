@@ -2,6 +2,7 @@
 .env
 *.env.local
 infra/ansible/vault.yml
+infra/ansible/inventory.ini
 **/config.xml
 **/config.xml.*
 *.bak
