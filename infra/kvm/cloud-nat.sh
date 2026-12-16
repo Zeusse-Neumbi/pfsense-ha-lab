@@ -1,28 +1,33 @@
 #!/usr/bin/env bash
-# Install and persist host NAT (nftables table inet labnat) for the lab.
+# Install and persist host NAT for the lab: nftables table inet labnat plus
+# two idempotent iptables FORWARD ACCEPT rules for cloud-shim traffic.
 #
-# Installs cloud-nat.nft and the pfsense-ha-lab-nat.service oneshot unit, then
-# enables and (re)starts the unit so the table is loaded now and at every
-# boot. Normally invoked by root-bootstrap.sh --apply; this script is not a
-# passwordless-sudo entrypoint on its own.
+# Installs cloud-nat.nft, cloud-nat-load.sh and the pfsense-ha-lab-nat.service
+# oneshot unit, then enables and reloads-or-starts the unit so the rules are
+# active now and at every boot. Normally invoked by root-bootstrap.sh
+# (preferred); this script is not a passwordless-sudo entrypoint on its own.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 NFT_SRC="$SCRIPT_DIR/cloud-nat.nft"
+LOADER_SRC="$SCRIPT_DIR/cloud-nat-load.sh"
 UNIT_SRC="$SCRIPT_DIR/pfsense-ha-lab-nat.service"
 NFT_DEST="/etc/pfsense-ha-lab/cloud-nat.nft"
+LOADER_DEST="/etc/pfsense-ha-lab/cloud-nat-load.sh"
 UNIT_DEST="/etc/systemd/system/pfsense-ha-lab-nat.service"
 SERVICE="pfsense-ha-lab-nat.service"
 
 usage() {
   cat <<'EOF'
-Usage: LAB_CONFIRM=YES sudo cloud-nat.sh --apply
+Usage (root context; sudo resets the environment):
+  sudo bash -c 'LAB_CONFIRM=YES /path/to/cloud-nat.sh --apply'
+  # or: sudo -i; LAB_CONFIRM=YES /path/to/cloud-nat.sh --apply
 
---apply: install /etc/pfsense-ha-lab/cloud-nat.nft and the
-  pfsense-ha-lab-nat.service oneshot unit, then daemon-reload, enable and
-  enable and reload-or-restart it so nftables table inet labnat is loaded
-  now and after every boot. Requires root (EUID 0) and LAB_CONFIRM=YES (host NAT changes);
-  normally invoked by root-bootstrap.sh.
+--apply: validate cloud-nat.nft, install it with cloud-nat-load.sh and the
+  pfsense-ha-lab-nat.service oneshot unit under /etc, then daemon-reload,
+  enable and reload-or-restart the unit so table inet labnat and the
+  FORWARD ACCEPT rules are active now and after every boot. Requires root
+  (EUID 0) and LAB_CONFIRM=YES. Preferred entrypoint: root-bootstrap.sh.
 --help:  show this help.
 
 No other arguments are accepted.
@@ -38,38 +43,60 @@ main() {
   fi
   if [[ "${LAB_CONFIRM:-}" != "YES" ]]; then
     echo "error: refusing to change host NAT without LAB_CONFIRM=YES" >&2
-    echo "  re-run as: LAB_CONFIRM=YES sudo $0 --apply" >&2
+    printf "  root context: sudo -i; LAB_CONFIRM=YES %q --apply\n" "$0" >&2
+    echo "  (plain 'sudo LAB_CONFIRM=YES ...' does not work: sudo resets the environment)" >&2
     exit 1
   fi
-  for cmd in install systemctl nft; do
+  for cmd in install systemctl nft bash; do
     if ! command -v "$cmd" >/dev/null 2>&1; then
       echo "error: required command not found: $cmd" >&2
       exit 1
     fi
   done
-  for src in "$NFT_SRC" "$UNIT_SRC"; do
+  # Serialize with root-bootstrap.sh / host-bridges.sh / a concurrent apply.
+  # Re-entry safe: root-bootstrap.sh exports PFSENSE_HA_LAB_LOCK_HELD=1
+  # after acquiring the lock itself.
+  if [[ "${PFSENSE_HA_LAB_LOCK_HELD:-}" != "1" ]]; then
+    if ! command -v flock >/dev/null 2>&1; then
+      echo "error: flock not found (package util-linux); refusing to run unlocked" >&2
+      exit 1
+    fi
+    exec 9>"/run/lock/pfsense-ha-lab.lock"
+    if ! flock -n 9; then
+      echo "error: another pfsense-ha-lab run holds /run/lock/pfsense-ha-lab.lock" >&2
+      exit 1
+    fi
+    export PFSENSE_HA_LAB_LOCK_HELD=1
+  fi
+
+  for src in "$NFT_SRC" "$LOADER_SRC" "$UNIT_SRC"; do
     if [[ ! -f "$src" ]]; then
       echo "error: missing source file: $src" >&2
       exit 1
     fi
   done
 
-  # Validate the source before overwriting the installed copy or reloading
-  # the unit (root can run the check against the live netlink state).
+  # Validate before overwriting installed copies or reloading the unit (root
+  # can run the nft check against the live netlink state).
   if ! nft -c -f "$NFT_SRC"; then
     echo "error: $NFT_SRC failed 'nft -c -f'; not installing or reloading" >&2
+    exit 1
+  fi
+  if ! bash -n "$LOADER_SRC"; then
+    echo "error: $LOADER_SRC failed 'bash -n'; not installing" >&2
     exit 1
   fi
 
   install -d -m 0755 /etc/pfsense-ha-lab
   install -m 0644 "$NFT_SRC" "$NFT_DEST"
+  install -m 0755 "$LOADER_SRC" "$LOADER_DEST"
   install -m 0644 "$UNIT_SRC" "$UNIT_DEST"
 
   systemctl daemon-reload
   systemctl enable "$SERVICE"
   # reload-or-restart: once active this runs ExecReload (transactional nft
   # load, old table kept on failure) instead of stop+start, which would run
-  # ExecStop (delete) before the new table is loaded.
+  # ExecStop (cleanup) before the new rules are loaded.
   systemctl reload-or-restart "$SERVICE"
 
   echo "==> nft list table inet labnat"

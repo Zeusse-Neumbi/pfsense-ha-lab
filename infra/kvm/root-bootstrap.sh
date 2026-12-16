@@ -223,6 +223,7 @@ main() {
   echo "  - IP forwarding: enabled and persisted in $SYSCTL_FILE"
   echo "  - Host NAT: 10.10.10.0/24 masqueraded and persisted by"
   echo "    pfsense-ha-lab-nat.service (table inet labnat, cloud-nat.nft)"
+  echo "    plus idempotent iptables FORWARD ACCEPT rules for cloud-shim"
   echo "  - Log: $LOG_FILE"
   echo "  - Reboot persistence: NetworkManager autoconnect + sysctl.d +"
   echo "    pfsense-ha-lab-nat.service; re-verify after reboot (see docs"

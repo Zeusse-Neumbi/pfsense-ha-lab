@@ -25,7 +25,7 @@ delete table inet labnat
 table inet labnat {
     chain postrouting {
         type nat hook postrouting priority srcnat; policy accept;
-        ip saddr 10.10.10.0/24 oifname != "br-cloud" masquerade
+        iifname "cloud-shim" ip saddr 10.10.10.0/24 oifname != "br-cloud" masquerade
     }
     chain forward {
         type filter hook forward priority filter; policy accept;

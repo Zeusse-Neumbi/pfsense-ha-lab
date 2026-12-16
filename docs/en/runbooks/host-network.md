@@ -32,7 +32,10 @@ mechanism. `host-bridges.sh` creates/updates them with
   segment is applied separately by `pfsense-ha-lab-nat.service`
   (nftables table `inet labnat` from `cloud-nat.nft`), which
   `root-bootstrap.sh` installs and enables via
-  `LAB_CONFIRM=YES cloud-nat.sh --apply`.
+  `LAB_CONFIRM=YES cloud-nat.sh --apply`. The unit also idempotently
+  ensures two iptables FORWARD ACCEPT rules for cloud-shim traffic, so
+  the design works even when the FORWARD policy is DROP; no chain is
+  flushed or rewritten.
 
 ```
 fw1/fw2 virtio NICs ── br-cloud ── cloud-shim 10.10.10.1 (host NAT)
@@ -91,16 +94,22 @@ What the bootstrap does, in order:
    untouched).
 3. (Re)writes and applies the persistent IP-forwarding sysctl.
 4. Runs `LAB_CONFIRM=YES cloud-nat.sh --apply`: validates the NAT
-   source with `nft -c -f`, installs `cloud-nat.nft` and
-   `pfsense-ha-lab-nat.service` under `/etc`, then daemon-reloads,
-   enables and reload-or-restarts the unit (masquerade for `10.10.10.0/24`,
-   persisted across reboots). The distro `nftables.service` stays
-   disabled; only our table `inet labnat` is loaded. The nft file is
-   transactional, so a reload replaces the table atomically and a bad
-   file leaves the previous one in place.
+   source with `nft -c -f`, installs `cloud-nat.nft`, `cloud-nat-load.sh`
+   and `pfsense-ha-lab-nat.service` under `/etc`, then daemon-reloads,
+   enables and reload-or-restarts the unit (masquerade for `10.10.10.0/24`
+   restricted to `cloud-shim` ingress, plus the FORWARD accepts, persisted
+   across reboots). The distro `nftables.service` stays disabled; only our
+   table `inet labnat` is loaded. The nft file is transactional, so a
+   reload replaces the table atomically and a bad file leaves the previous
+   one in place.
 5. Verifies the live state, snapshots firewall diagnostics (including
-   the loaded `labnat` table) and prints a summary. Full output is
-   logged to `/var/log/pfsense-ha-lab-bootstrap.log`.
+   the loaded `labnat` table and `iptables-save`) and prints a summary.
+   Full output is logged to `/var/log/pfsense-ha-lab-bootstrap.log`.
+
+Manual root-context run (not `sudo LAB_CONFIRM=YES …`, which does not
+work because sudo resets the environment): `sudo -i`, then
+`LAB_CONFIRM=YES infra/kvm/cloud-nat.sh --apply`. `root-bootstrap.sh`
+above remains the preferred entrypoint and passes the variable itself.
 
 It is safe to re-run, including while `fw1`/`fw2` run: profiles that are
 already active are skipped (`[skip] … already active; leaving it
@@ -166,6 +175,13 @@ grep . /etc/sysctl.d/99-pfsense-ha-lab.conf
 sudo nft list table inet labnat
 systemctl status pfsense-ha-lab-nat.service
 systemctl is-enabled pfsense-ha-lab-nat.service   # enabled
+sudo iptables -S FORWARD | grep cloud-shim        # both ACCEPT rules
+# If Docker/UFW later rewrites FORWARD rules, re-ensure the accepts:
+sudo systemctl reload pfsense-ha-lab-nat.service
+
+# Readiness caveat: these checks prove the rules are loaded, not
+# end-to-end guest connectivity. Verify from both guests (ping, DNS,
+# TCP; see M2 #13 evidence).
 
 # Optional: VM NICs land on the right bridges once domains are defined/started
 virsh -c qemu:///system domiflist fw1
@@ -219,11 +235,11 @@ shim→bridge order:
 
 ```bash
 virsh -c qemu:///system shutdown fw1   # and fw2; or destroy if stuck
-sudo systemctl disable --now pfsense-ha-lab-nat.service
+sudo systemctl disable --now pfsense-ha-lab-nat.service   # ExecStop: --cleanup
 sudo rm /etc/systemd/system/pfsense-ha-lab-nat.service \
-  /etc/pfsense-ha-lab/cloud-nat.nft
+  /etc/pfsense-ha-lab/cloud-nat.nft /etc/pfsense-ha-lab/cloud-nat-load.sh
 sudo systemctl daemon-reload
-sudo nft delete table inet labnat      # ExecStop did it; ignore if absent
+sudo nft delete table inet labnat      # --cleanup did it; ignore if absent
 sudo nmcli connection delete lab-lan-shim lab-cloud-shim \
   lab-br-lan lab-br-sync lab-br-cloud
 sudo rm /etc/sysctl.d/99-pfsense-ha-lab.conf

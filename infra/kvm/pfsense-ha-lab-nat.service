@@ -1,5 +1,5 @@
 [Unit]
-Description=pfSense HA lab host NAT (nftables table inet labnat)
+Description=pfSense HA lab host NAT (nftables table inet labnat + FORWARD accepts)
 Documentation=file:///etc/pfsense-ha-lab/cloud-nat.nft
 After=network-online.target docker.service
 Wants=network-online.target
@@ -7,13 +7,12 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-# cloud-nat.nft starts with a transactional prelude (add + delete + recreate
-# table inet labnat), so this single load is idempotent and a bad file aborts
-# without dropping the working table. No delete-before-load here; prefer
-# `systemctl reload` over `restart` (restart also runs ExecStop).
-ExecStart=/usr/sbin/nft -f /etc/pfsense-ha-lab/cloud-nat.nft
-ExecReload=/usr/sbin/nft -f /etc/pfsense-ha-lab/cloud-nat.nft
-ExecStop=-/usr/sbin/nft delete table inet labnat
+# The loader validates and transactionally loads cloud-nat.nft (table inet
+# labnat), then idempotently ensures two iptables FORWARD ACCEPT rules without
+# flushing any chain. --cleanup removes exactly those rules and the table.
+ExecStart=/etc/pfsense-ha-lab/cloud-nat-load.sh
+ExecReload=/etc/pfsense-ha-lab/cloud-nat-load.sh
+ExecStop=-/bin/bash /etc/pfsense-ha-lab/cloud-nat-load.sh --cleanup
 
 [Install]
 WantedBy=multi-user.target

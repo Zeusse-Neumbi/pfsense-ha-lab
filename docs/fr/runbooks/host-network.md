@@ -37,7 +37,10 @@ au démarrage.
   segment cloud est appliqué séparément par `pfsense-ha-lab-nat.service`
   (table nftables `inet labnat` issue de `cloud-nat.nft`), que
   `root-bootstrap.sh` installe et active via
-  `LAB_CONFIRM=YES cloud-nat.sh --apply`.
+  `LAB_CONFIRM=YES cloud-nat.sh --apply`. L’unité garantit aussi, de
+  façon idempotente, deux règles iptables ACCEPT dans FORWARD pour le
+  trafic cloud-shim, donc le montage fonctionne même si la politique
+  FORWARD est DROP ; aucune chaîne n’est vidée ni réécrite.
 
 ```
 fw1/fw2 virtio NICs ── br-cloud ── cloud-shim 10.10.10.1 (NAT hôte)
@@ -99,17 +102,25 @@ Ce que fait le bootstrap, dans l’ordre :
    intacts).
 3. (Ré)écrit et applique le sysctl de forwarding IP persistant.
 4. Exécute `LAB_CONFIRM=YES cloud-nat.sh --apply` : valide la source
-   NAT avec `nft -c -f`, installe `cloud-nat.nft` et
-   `pfsense-ha-lab-nat.service` sous `/etc`, puis fait un
+   NAT avec `nft -c -f`, installe `cloud-nat.nft`, `cloud-nat-load.sh`
+   et `pfsense-ha-lab-nat.service` sous `/etc`, puis fait un
    daemon-reload, active et recharge-ou-redémarre l’unité (masquerade de
-   `10.10.10.0/24`, persistante aux redémarrages). Le `nftables.service`
-   de la distribution reste désactivé ; seule notre table `inet labnat`
-   est chargée. Le fichier nft est transactionnel : un rechargement
-   remplace la table de façon atomique et un fichier invalide laisse
-   l’ancienne en place.
+   `10.10.10.0/24` limitée à l’entrée `cloud-shim`, plus les ACCEPT
+   FORWARD, persistants aux redémarrages). Le `nftables.service` de la
+   distribution reste désactivé ; seule notre table `inet labnat` est
+   chargée. Le fichier nft est transactionnel : un rechargement remplace
+   la table de façon atomique et un fichier invalide laisse l’ancienne
+   en place.
 5. Vérifie l’état réel, capture le diagnostic firewall (dont la table
-   `labnat` chargée) et affiche un bilan. La sortie complète est
-   journalisée dans `/var/log/pfsense-ha-lab-bootstrap.log`.
+   `labnat` chargée et `iptables-save`) et affiche un bilan. La sortie
+   complète est journalisée dans
+   `/var/log/pfsense-ha-lab-bootstrap.log`.
+
+Exécution manuelle en contexte root (pas `sudo LAB_CONFIRM=YES …`, qui
+ne marche pas car sudo réinitialise l’environnement) : `sudo -i`, puis
+`LAB_CONFIRM=YES infra/kvm/cloud-nat.sh --apply`. Le `root-bootstrap.sh`
+ci-dessus reste le point d’entrée préféré et transmet lui-même la
+variable.
 
 Le relancer est sans danger, y compris pendant que `fw1`/`fw2`
 tournent : les profils déjà actifs sont ignorés (`[skip] … already
@@ -178,6 +189,13 @@ grep . /etc/sysctl.d/99-pfsense-ha-lab.conf
 sudo nft list table inet labnat
 systemctl status pfsense-ha-lab-nat.service
 systemctl is-enabled pfsense-ha-lab-nat.service   # enabled
+sudo iptables -S FORWARD | grep cloud-shim        # les deux règles ACCEPT
+# Si Docker/UFW réécrit ensuite les règles FORWARD, les ré-assurer :
+sudo systemctl reload pfsense-ha-lab-nat.service
+
+# Réserve sur la preuve : ces contrôles prouvent que les règles sont
+# chargées, pas la connectivité de bout en bout des invités. Vérifier
+# depuis les deux invités (ping, DNS, TCP ; voir les preuves M2 #13).
 
 # Optionnel : les NIC des VM tombent sur les bons ponts une fois les domaines définis/démarrés
 virsh -c qemu:///system domiflist fw1
@@ -233,11 +251,11 @@ l’ordre shim→pont :
 
 ```bash
 virsh -c qemu:///system shutdown fw1   # et fw2 ; ou destroy si bloqué
-sudo systemctl disable --now pfsense-ha-lab-nat.service
+sudo systemctl disable --now pfsense-ha-lab-nat.service   # ExecStop : --cleanup
 sudo rm /etc/systemd/system/pfsense-ha-lab-nat.service \
-  /etc/pfsense-ha-lab/cloud-nat.nft
+  /etc/pfsense-ha-lab/cloud-nat.nft /etc/pfsense-ha-lab/cloud-nat-load.sh
 sudo systemctl daemon-reload
-sudo nft delete table inet labnat      # ExecStop l’a fait ; ignorer si absente
+sudo nft delete table inet labnat      # --cleanup l’a fait ; ignorer si absente
 sudo nmcli connection delete lab-lan-shim lab-cloud-shim \
   lab-br-lan lab-br-sync lab-br-cloud
 sudo rm /etc/sysctl.d/99-pfsense-ha-lab.conf
