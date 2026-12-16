@@ -82,8 +82,12 @@ removed and no partial run appears, so the run-id can be retried.
 - Verify an artefact locally with `sha256sum <file>` against the recorded
   hash before analysing it.
 - `tools/check_evidence.py` also checks every declared artifact is present
-  and readable under its run directory; an absent artifact fails unless its
-  path ends in `.pcap`/`.pcapng` (case-insensitive). `started_utc` offsets
+  and readable under its run directory and verifies its SHA-256/size by
+  streaming (1 MiB chunks, on disk or as a git blob); an absent artifact
+  fails unless its path ends in `.pcap`/`.pcapng` (case-insensitive).
+  Absolute/`..` artifact paths, symlinked artifacts, `metadata.json` or
+  run directories, and paths resolving outside the run directory are
+  rejected with generic, non-disclosing errors. `started_utc` offsets
   must be `±HH:MM` with hours 00–23 and minutes 00–59.
 
 ## No fabrication

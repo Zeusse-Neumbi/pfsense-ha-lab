@@ -88,10 +88,15 @@ run-id peut être réessayé.
 - Vérifiez un artefact localement avec `sha256sum <fichier>` par rapport au
   hash enregistré avant de l'analyser.
 - `tools/check_evidence.py` vérifie aussi que chaque artefact déclaré est
-  présent et lisible dans son répertoire de run ; un artefact absent échoue
-  sauf si son chemin se termine par `.pcap`/`.pcapng` (insensible à la
-  casse). Les décalages de `started_utc` doivent être de la forme `±HH:MM`,
-  heures 00–23 et minutes 00–59.
+  présent et lisible dans son répertoire de run et vérifie son SHA-256/sa
+  taille en streaming (chunks de 1 Mio, sur disque ou comme blob git) ;
+  un artefact absent échoue sauf si son chemin se termine par
+  `.pcap`/`.pcapng` (insensible à la casse). Les chemins d'artefact
+  absolus ou avec `..`, les artefacts, `metadata.json` ou répertoires de
+  run symlinkés et les chemins résolus hors du répertoire de run sont
+  rejetés avec des erreurs génériques non divulgantes. Les décalages de
+  `started_utc` doivent être de la forme `±HH:MM`, heures 00–23 et
+  minutes 00–59.
 
 ## Aucune fabrication
 
