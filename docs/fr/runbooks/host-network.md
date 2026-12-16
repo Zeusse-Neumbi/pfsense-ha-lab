@@ -190,7 +190,10 @@ cat /sys/class/net/br-lan/bridge/multicast_snooping   # 0
 sysctl net.ipv4.ip_forward           # = 1
 grep . /etc/sysctl.d/99-pfsense-ha-lab.conf
 
-# NAT hôte (M2 #13) : notre table seule, plus l’unité persistante
+# NAT hôte (M2 #13) : notre table seule, plus l’unité persistante.
+# Chaque règle labnat porte un compteur : cette commande affiche les
+# paquets/octets par règle (diagnostic seul, aucun changement de
+# comportement ; voir #108).
 sudo nft list table inet labnat
 systemctl status pfsense-ha-lab-nat.service
 systemctl is-enabled pfsense-ha-lab-nat.service   # enabled

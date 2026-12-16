@@ -22,14 +22,18 @@
 add table inet labnat
 delete table inet labnat
 
+# Every rule carries a counter so `nft list table inet labnat` reports
+# packets/bytes per rule, which tells a matching-but-not-NATed packet apart
+# from one that never hits the rule (diagnosing M2 host NAT, issue #108).
+# Counters are diagnostic only: they do not change matching or verdicts.
 table inet labnat {
     chain postrouting {
         type nat hook postrouting priority srcnat; policy accept;
-        iifname "cloud-shim" ip saddr 10.10.10.0/24 oifname != "br-cloud" masquerade
+        iifname "cloud-shim" ip saddr 10.10.10.0/24 oifname != "br-cloud" counter masquerade
     }
     chain forward {
         type filter hook forward priority filter; policy accept;
-        iifname "cloud-shim" oifname != "br-cloud" accept
-        ct state established,related accept
+        iifname "cloud-shim" oifname != "br-cloud" counter accept
+        ct state established,related counter accept
     }
 }
