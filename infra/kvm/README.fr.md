@@ -7,9 +7,10 @@
 | `domain-fw1.xml` / `domain-fw2.xml` | Modèles de domaine libvirt : machine `q35`, 1 vCPU, 2 Go de RAM, ISO unattended pfSense CE 2.7.2 sur CD-ROM SATA, disque virtio + 3 NIC virtio épinglés aux slots PCI hérités 7 (disque) et 4/5/6 (WAN/LAN/SYNC) du bus 0, démarrage `hd` puis `cdrom`, `<cpu mode='host-passthrough'>`, série + console (pty), graphiques VNC |
 | `build-unattended-iso.sh` | Reconstruit une ISO pfSense CE 2.7.2 pour une installation sans surveillance : corrige `rc.local`/`auto`, remplace `scriptedpart` par celui de FreeBSD 14.1, et ajoute dans loader.conf la console série (`comconsole,vidconsole`) ainsi que les chargements de modules virtio/e1000 (`virtio_load`, `virtio_pci_load`, `virtio_blk_load`, `if_vtnet_load`, `if_em_load`). Exige `xorriso`, `growisofs`, `curl`, `xz` ; télécharge l’ISO boot-only FreeBSD 14.1 depuis le miroir d’archive sauf si `FREEBSD_ISO` est défini |
 | `host-bridges.sh` | Réseau hôte persistant via NetworkManager. **Vérification seule par défaut** (affiche les commandes planifiées, ne change rien ; `--help` affiche l’usage). `--apply` exige root + `LAB_CONFIRM=YES`, se sérialise avec `flock` (`/run/lock/pfsense-ha-lab.lock`) ; crée/met à jour `lab-br-lan`/`lab-br-sync`/`lab-br-cloud` + `lab-lan-shim`/`lab-cloud-shim` (autoconnect, STP/multicast-snooping désactivés, `br-sync` sans adresse), persiste `ip_forward`, puis sonde jusqu’à ~15 s et vérifie l’état réel ainsi que les propriétés persistantes des profils (`macvlan.mode` accepte la valeur parsable `2` ou `bridge`) |
-| `root-bootstrap.sh` | Unique point d’entrée root relu (aucun argument accepté) : installe les paquets hôte manquants (dont `qemu-system-x86`, `network-manager`, `iproute2`, `procps`, `util-linux`, `debconf` ; pré-amorçage via `debconf-set-selections` si présent), se sérialise avec `flock`, exécute `host-bridges.sh --apply`, persiste le forwarding, vérifie ; journalise dans `/var/log/pfsense-ha-lab-bootstrap.log`. Seul chemin sudo sans mot de passe (sudoers restreint, sans argument) — voir le runbook host-network |
-| `cloud-nat.nft` | Masquerade nftables pour le segment cloud (NAT hôte via `cloud-shim`) |
-| `provision/` | Auxiliaires de provisionnement reconstruits (préparation d’images, installation unattended par série, téléchargement/restauration GUI et génération des configs de base, runner SSH) ; voir `provision/README.fr.md` |
+| `root-bootstrap.sh` | Unique point d’entrée root relu (aucun argument accepté) : installe les paquets hôte manquants (dont `qemu-system-x86`, `network-manager`, `iproute2`, `procps`, `util-linux`, `debconf` ; pré-amorçage via `debconf-set-selections` si présent), se sérialise avec `flock`, exécute `host-bridges.sh --apply`, persiste le forwarding, vérifie ; journalise dans `/var/log/pfsense-ha-lab-bootstrap.log`. Seul chemin sudo sans mot de passe (sudoers restreint `/etc/sudoers.d/90-pfsense-ha-lab`, chemin exact du script seul, sans argument) — **exécuté avec succès en M1 (#12)** ; la réexécution est idempotente. Voir le runbook host-network |
+| `cloud-nat.nft` | Masquerade nftables pour le segment cloud (NAT hôte via `cloud-shim`) ; toujours M2 (#13), pas encore appliqué comme chemin Internet prouvé |
+| `provision/` | Auxiliaires de provisionnement reconstruits et commités en M1 (#11) : préparation d’images, installation unattended par série, téléchargement/restauration GUI et génération des configs de base, runner SSH ; voir `provision/README.fr.md` |
+| `golden/` | Pilote de l’état golden de M1 (`golden.py`) : `start` → `verify` → `export-configs` → `snapshot` pour FW1/FW2 ; voir `golden/README.fr.md` |
 
 ## Choix de modèle non négociables (voir le protocole de recherche)
 
@@ -34,17 +35,32 @@
 - FW1/FW2 sont installées avec leurs configurations de base (restaurées via
   la GUI ; les deux GUI ont répondu HTTP 200 sur le LAN). Détails :
   `docs/fr/03-build-log.md`.
-- Aucun snapshot n’a encore été pris, et le réseau hôte (ponts/shims/nft/
-  iptables) était éphémère et perdu lors du redémarrage du 2026-12-15 —
-  les domaines libvirt ont persisté mais étaient arrêtés. La récupération
-  est suivie dans les issues #9–#12 et #13/#14.
-- La persistance du réseau hôte est désormais scriptée (M1 #9/#12) :
-  profils NetworkManager (autoconnect) + sysctl forwarding via
+- **M1 est terminé/vérifié en conditions réelles (2026-12-15 ; #9–#12 clos).**
+  Note historique : le réseau hôte d'avant M1 était éphémère et perdu lors du
+  redémarrage du 2026-12-15 (domaines persistés, arrêtés) ; la récupération
+  (#9–#12) est désormais livrée. Run golden : `verify` de `golden.py` 10 PASS /
+  0 FAIL / 0 SKIP (GUI 200, ordre des NIC WAN/LAN/SYNC, hostname SSH + IP des
+  interfaces) ; sauvegardes de configuration hors du dépôt vers
+  `/home/nkz/.local/share/pfsense-ha-lab/backups/20261215T102415Z` (0700/0600,
+  `SHA256SUMS` vérifié) ; les snapshots golden `fw1-clean` (fw1), `fw2-clean`
+  (fw2) et `fw-clean` (les deux domaines) existent. Les VM ont été laissées à
+  l'arrêt. Il n'existe encore ni expériences ni runs de preuve dans
+  `results/raw/`.
+- La persistance du réseau hôte est appliquée (M1 #9/#12) : profils
+  NetworkManager `lab-br-lan`/`lab-br-sync`/`lab-br-cloud` + `lab-lan-shim`
+  (macvlan sur `br-lan`, `10.10.20.2/24`) / `lab-cloud-shim` (`10.10.10.1/24`),
+  tous en autoconnect avec STP/multicast snooping désactivés, plus
+  `/etc/sysctl.d/99-pfsense-ha-lab.conf` (`ip_forward=1`), via
   `host-bridges.sh` / `root-bootstrap.sh` — voir le
-  [runbook host-network](../../docs/fr/runbooks/host-network.md).
-  Exécuter la commande unique
-  `sudo ".../infra/kvm/root-bootstrap.sh"` (sans argument) pour
-  l’appliquer sur l’hôte ; les règles NAT/firewall restent M2 (#13).
+  [runbook host-network](../../docs/fr/runbooks/host-network.md). La commande
+  `sudo ".../infra/kvm/root-bootstrap.sh"` sans argument et à périmètre limité
+  a été exécutée avec succès (sudoers au chemin exact seul ; réexécution
+  idempotente). Avec les VM à l'arrêt, les ponts sont en `DOWN`/`NO-CARRIER`
+  et les shims en `LOWERLAYERDOWN` jusqu'à ce qu'une VM fournisse une
+  porteuse, puis se reconnectent automatiquement. Un test en conditions
+  réelles de persistance après redémarrage de l'hôte reste à faire
+  (profils/sysctl persistés ; pas encore de preuve complète de redémarrage
+  G1). Les règles NAT/firewall restent M2 (#13/#14 ensuite).
 
 Définir un domaine à partir d’un modèle (déjà utilisé pour les installations
 FW1/FW2) : `virsh define domain-fw1.xml`.
