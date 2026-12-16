@@ -20,8 +20,18 @@ experiment (`e01`…`e08`, lowercase in the run-id, uppercase `E01`…`E08` in
 metadata), and a two-digit repetition number. Example:
 `20261212T120000Z-e03-r01`. The directory name must equal the `run_id` inside
 its `metadata.json`, and `experiment_id` must match the experiment encoded in
-the run-id. `harness/collect_evidence.sh <E0X> <run-id> <artifact> [artifact...]`
+the run-id. `harness/collect_evidence.sh <E0X|M2> <run-id> <artifact> [artifact...]`
 publishes one *new* run (see below) and refuses any existing run.
+
+### M2 infrastructure gate evidence
+
+M2 runs record infrastructure gate evidence (host NAT and cloud connectivity
+verification), not an experiment repetition. They use the same directory,
+metadata, hashing and append-only contract with a `-m2-rNN` run-id (`m2`
+lowercase in the run-id, counter still two digits) and `experiment_id` `M2`,
+e.g. `20261215T090000Z-m2-r01`; the run-id pattern accepts `e0[1-8]` or `m2`.
+Reports must present these runs as infrastructure gate evidence, never as
+E01…E08 experiment results.
 
 ## Metadata contract
 
@@ -31,7 +41,7 @@ Every run directory contains `metadata.json`, validated against
 | Field | Meaning |
 |---|---|
 | `run_id` | run-id above; must equal the directory name |
-| `experiment_id` | one of `E01`…`E08`; must match the run-id |
+| `experiment_id` | one of `E01`…`E08`, or `M2` for infrastructure gate evidence; must match the run-id |
 | `hypothesis` | e.g. `H1`, or `H0-baseline` for the control condition |
 | `started_utc` | run start, RFC 3339 date-time in UTC |
 | `operator` | who ran the experiment |
