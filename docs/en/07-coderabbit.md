@@ -61,11 +61,14 @@ and [configuration file guide](https://docs.coderabbit.ai/configuration/file)):
 | `reviews.abort_on_close` | `true` | Stop work on a closed/merged PR |
 | `reviews.review_progress` / `commit_status` | `true` / `true` | Visible `CodeRabbit` check run, commit-status fallback kept |
 | `reviews.fail_commit_status` | `true` | A review that errors fails the advisory `CodeRabbit` check (review gate, not required CI) instead of ending neutral |
-| `reviews.auto_approvals` | `enabled: true`, `approve_on_skipped_review: false`, `allow_author_approval: false`, `max_merge_risk: low` | Approve only low-risk PRs whose review passed; never on a skipped review or the author's approval |
+| `reviews.auto_approvals.enabled` | `true` | Bot `APPROVED` review is the normal merge signal for low-risk PRs that passed review (see below) |
+| `reviews.auto_approvals.approve_on_skipped_review` | `false` | Skipped reviews (draft, no files to review, rate-limited, paused) grant no approval; never set to `true` |
+| `reviews.auto_approvals.allow_author_approval` | `false` | The PR author cannot `@coderabbitai approve` their own PR |
+| `reviews.auto_approvals.max_merge_risk` | `low` | Auto-approval threshold: only PRs assessed `low` merge risk auto-approve; higher risk is never auto-approved (fix/simplify, or the documented human override) |
 | `reviews.auto_review.enabled` | `true` | Review PRs automatically on open |
 | `reviews.auto_review.drafts` | `false` | Drafts are skipped by default; marking ready triggers the first review |
 | `reviews.auto_review.base_branches` | `["^main$"]` | Explicit target (`main` is also the default branch, so this is belt-and-braces) |
-| `reviews.auto_review.auto_pause_after_reviewed_commits` | `0` | Never auto-pauses after reviewed pushes (0 disables); reviews keep running on push-heavy branches |
+| `reviews.auto_review.auto_pause_after_reviewed_commits` | `0` (currently configured) | `0` disables auto-pause, so pushes do not pause reviews and every push is re-reviewed; a manual `@coderabbitai pause` is still possible and is not an approval |
 | `reviews.path_filters` | exclusions only | Images/ISOs/captures/`config.xml`/secrets/`__pycache__` excluded; including a pattern would turn the list into an allowlist and skip code/docs/config outside it |
 | `reviews.path_instructions` | 12 entries | Bilingual twins, append-only evidence, shell dry-run guards, stdlib-only tools, infra templates, GitHub conventions, experiment protocols |
 | `reviews.tools` | shellcheck, ruff, yamllint, actionlint, gitleaks | Mirror the linters/gates this repo actually uses |
@@ -137,9 +140,62 @@ lives outside the repo:
 set the configuration source to the trusted `main` (default) branch — not
 the PR branch — mirror this repository's policy in the global overrides,
 and disable configuration changes from trusted PRs, so a PR cannot loosen
-its own review gate. After requesting a review, verify a fresh `APPROVED`
-review from `coderabbitai[bot]` on the current head — or a documented
-override (step 3); until one holds, do not treat the gate as satisfied.
+its own review gate. Bootstrap order: the dashboard pin and global
+overrides come first (they are what govern the configuration PR itself,
+while `main` may still carry an older file); the merged `.coderabbit.yaml`
+on `main` now carries `auto_approvals.enabled: true`,
+`approve_on_skipped_review: false`, `allow_author_approval: false`,
+`max_merge_risk: low`, and `auto_pause_after_reviewed_commits: 0` — but
+the dashboard source setting itself lives outside git and cannot be
+verified from the repository alone, so confirm it in the dashboard (and
+with `@coderabbitai configuration`, which prints the resolved values
+CodeRabbit actually used) before relying on the gate. After requesting a
+review, verify a fresh `APPROVED` review from `coderabbitai[bot]` on the
+current head — or a documented override (step 3); until one holds, do
+not treat the gate as satisfied.
+
+## Verifying the gate after a review request
+
+A green `CodeRabbit` check alone is not approval: skipped or
+rate-limited reviews may pass the advisory check while approval is
+withheld (`approve_on_skipped_review: false`), and review errors fail
+only the advisory check (`fail_commit_status: true`). Verify on the
+**exact current head SHA**, as follows.
+
+1. **Before requesting** (`@coderabbitai configuration` /
+   `@coderabbitai full review`), record the head SHA and the latest
+   existing bot review, so freshness can be proven afterwards:
+
+   ```bash
+   gh pr view <N> --json headRefOid --jq .headRefOid
+   gh api --paginate repos/Zeusse-Neumbi/pfsense-ha-lab/pulls/<N>/reviews \
+     --jq '.[] | select(.user.login == "coderabbitai[bot]") | {id, state, commit_id, submitted_at}'
+   ```
+
+   Use `--paginate` on every list endpoint (reviews, comments,
+   check-runs) so a long PR's later pages are not missed, and match the
+   REST `user.login` value `coderabbitai[bot]` exactly — not the
+   GraphQL `author.login` (`coderabbitai`, without `[bot]`) printed by
+   `gh pr view --json reviews`, which never equals the REST identity.
+2. **After the review finishes**, repeat the paginated reviews query
+   and require a *new* review (an `id`/`submitted_at` after the
+   pre-request snapshot) with `user.login` exactly
+   `coderabbitai[bot]`, `state` exactly `APPROVED`, and `commit_id`
+   exactly the current head SHA. An approval that predates the request
+   does not count, even for the same SHA: a dashboard or config change
+   does not change the SHA, so only a post-request approval proves the
+   trusted policy produced it. Cross-check the check run on that head
+   (`gh pr checks <N>`, or paginated
+   `repos/Zeusse-Neumbi/pfsense-ha-lab/commits/<SHA>/check-runs`
+   filtered to the `CodeRabbit` run), inspect paginated review
+   comments (`pulls/<N>/reviews/<review-id>/comments`), confirm all
+   conversation threads are resolved, and confirm required CI
+   (`hygiene`/`python`/`pr-policy`) is green on the same head.
+3. **Override sign-off is head-pinned:** the maintainer comment in
+   step 3 of Activation covers only the SHA it names. If head changes
+   (amend/push), that sign-off is invalid — re-run the checks above on
+   the new head, confirm the override condition still holds, and post
+   a renewed comment naming the new SHA before merging.
 
 ## Local alternative (optional, not in CI)
 

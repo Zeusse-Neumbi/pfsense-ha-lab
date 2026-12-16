@@ -106,3 +106,7 @@ removed and no partial run appears, so the run-id can be retried.
 | `tools/check_evidence.py` | `make check`, CI `hygiene` job | every committed run matches the schema, run-id, and experiment |
 | `tools/check_evidence_policy.py` | CI `hygiene` job vs PR base / push `before` | append-only: history under `results/raw/` is never rewritten |
 | `tools/check_hygiene.py` | `make check`, CI `hygiene` job | no `config.xml`, secrets, disk images, or captures tracked |
+
+This policy covers run evidence only. Review-gate evidence for merges
+(fresh `coderabbitai[bot]` `APPROVED` on the exact head SHA, verified as
+in `docs/en/07-coderabbit.md`) is defined in doc 07, not here.

@@ -76,6 +76,18 @@ enforced by `make check` and by CI on every pull request.
   without touching branch protection. Sign-off covers only that exact
   SHA — if head changes (amend/push) it is invalid and must be renewed
   for the new head. See `docs/en/07-coderabbit.md`.
+- After requesting a review, verify the gate on the exact head SHA
+  before merging: paginated REST reviews
+  (`gh api --paginate repos/<owner>/<repo>/pulls/<N>/reviews`) show a
+  fresh `coderabbitai[bot]` `APPROVED` review whose `commit_id` is the
+  current head (match REST `user.login`, not GraphQL `author.login`),
+  the `CodeRabbit` check run on that head is complete, required CI is
+  green, and threads are resolved. A green check alone is not approval:
+  skipped/rate-limited reviews withhold it and errors fail only the
+  advisory check. The dashboard configuration source must stay pinned
+  to the trusted `main` branch (verify the resolved config with
+  `@coderabbitai configuration`), so a PR cannot loosen its own gate.
+  Full commands: `docs/en/07-coderabbit.md` ("Verifying the gate").
 
 ## Protected `main`
 
@@ -131,8 +143,21 @@ make check   # i18n pairing, XML sanity, hygiene, evidence, scripts, python
 ```
 
 `make check` is fully offline (no downloads, no VMs). It needs `shellcheck`
-(`sudo apt install shellcheck` on Debian/Ubuntu) and, optionally, `ruff`
-(`pip install ruff`); CI installs both. Run the individual targets
+(`sudo apt install shellcheck` on Debian/Ubuntu) and, for parity with CI,
+`ruff` 0.12.0 in an isolated environment — `make check-python` skips ruff
+with a warning when it is absent locally, while CI always runs it:
+
+```bash
+pipx install 'ruff==0.12.0'   # isolated venv binary; ensure ~/.local/bin is on PATH (pipx ensurepath)
+```
+
+Alternatively use a dedicated venv kept on `PATH`
+(`python3 -m venv ~/.venvs/ruff-0.12.0`, install `ruff==0.12.0` into it,
+then export its `bin/` directory) — a bare system `pip install ruff` fails
+on externally-managed environments (e.g. Ubuntu 24.04) and may drift from
+the pinned version. CI currently installs ruff unpinned; pinning CI to
+0.12.0 is tracked separately (#43), so local and CI ruff versions may
+differ until that lands. Run the individual targets
 (`make check-i18n`, `make check-xml`, `make check-hygiene`,
 `make check-evidence`, `make check-scripts`, `make check-python`) to
 isolate a failure, and `python3 -m unittest discover -s tools/tests -v`

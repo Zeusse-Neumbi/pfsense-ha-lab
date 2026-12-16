@@ -83,6 +83,20 @@ reproductibles et l'absence de secrets dans git. Elles sont appliquées par
   modifier la protection de branche. La signature ne couvre que ce SHA
   exact — si la tête change (amend/push), elle est invalide et doit être
   renouvelée pour la nouvelle tête. Voir `docs/fr/07-coderabbit.md`.
+- Après une demande de revue, vérifiez la porte sur le SHA exact de la
+  tête avant de fusionner : les revues REST paginées
+  (`gh api --paginate repos/<owner>/<repo>/pulls/<N>/reviews`) montrent
+  une revue fraîche `coderabbitai[bot]` `APPROVED` dont le `commit_id`
+  est la tête courante (exigez le `user.login` REST, pas le
+  `author.login` GraphQL), le check run `CodeRabbit` sur cette tête est
+  terminé, la CI requise est verte et les fils sont résolus. Un
+  contrôle vert seul ne vaut pas approbation : les revues ignorées ou
+  limitées par le quota la refusent, et les erreurs ne font échouer que
+  le contrôle consultatif. La source de configuration du tableau de
+  bord doit rester épinglée sur la branche `main` de confiance
+  (vérifiez la configuration résolue via `@coderabbitai configuration`),
+  afin qu'une PR ne puisse pas relâcher sa propre porte. Commandes
+  complètes : `docs/fr/07-coderabbit.md` (« Vérifier la porte »).
 
 ## `main` protégée
 
@@ -150,8 +164,22 @@ make check   # appairage i18n, XML, hygiène, preuves, scripts, python
 
 `make check` est entièrement hors ligne (aucun téléchargement, aucune VM).
 Il requiert `shellcheck` (`sudo apt install shellcheck` sur
-Debian/Ubuntu) et, en option, `ruff` (`pip install ruff`) ; la CI installe
-les deux. Lancez les cibles individuelles (`make check-i18n`,
+Debian/Ubuntu) et, pour la parité avec la CI, `ruff` 0.12.0 dans un
+environnement isolé — `make check-python` ignore ruff localement avec un
+avertissement lorsqu'il est absent, alors que la CI l'exécute toujours :
+
+```bash
+pipx install 'ruff==0.12.0'   # binaire en venv isolé ; assurez-vous que ~/.local/bin est dans le PATH (pipx ensurepath)
+```
+
+Vous pouvez aussi utiliser un venv dédié conservé dans le `PATH`
+(`python3 -m venv ~/.venvs/ruff-0.12.0`, y installer `ruff==0.12.0`, puis
+exporter son répertoire `bin/`) — un simple `pip install ruff` système
+échoue sur les environnements gérés externement (par ex. Ubuntu 24.04)
+et peut diverger de la version épinglée. La CI installe actuellement
+ruff sans version épinglée ; l'épinglage CI à 0.12.0 est suivi
+séparément (#43), les versions locale et CI peuvent donc différer
+jusqu'à sa fusion. Lancez les cibles individuelles (`make check-i18n`,
 `make check-xml`, `make check-hygiene`, `make check-evidence`,
 `make check-scripts`, `make check-python`) pour isoler un échec, et
 `python3 -m unittest discover -s tools/tests -v` pour la suite de tests
