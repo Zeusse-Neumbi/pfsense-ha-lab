@@ -26,21 +26,21 @@ récentes.
   exigerait un secret de clé API que ce dépôt ne possède pas,
   consommerait le même quota de revues par développeur, et risquerait les
   contrôles obligatoires. Les portes déterministes restent dans la CI :
-  `hygiene`, `python`, `pr-policy` et `CodeRabbit` sont les contrôles
-  requis sur `main`, avec 1 approbation requise (approbations périmées
-  rejetées à chaque push). `make check` reste hors-ligne et limité à la
-  bibliothèque standard.
+  `hygiene`, `python`, `pr-policy` et `CodeRabbit` (achèvement) sont les
+  contrôles requis sur `main` ; la protection de branche exige 0
+  approbation (voir ci-dessous). `make check` reste hors-ligne et limité
+  à la bibliothèque standard.
 - CodeRabbit est une **porte d'approbation** :
   `reviews.auto_approvals.enabled` vaut `true`, avec
   `approve_on_skipped_review: false`, `allow_author_approval: false` et
   `max_merge_risk: low` — il n'approuve que les PR à faible risque dont
   la revue est passée. `reviews.fail_commit_status` vaut `true`, de
   sorte qu'une revue en erreur fait échouer le contrôle requis GitHub.
-  GitHub impose les contrôles requis + 1 approbation (tout réviseur
-  éligible suffit) et ne peut pas épingler l'identité du robot.
+  GitHub impose les contrôles requis (dont l'achèvement CodeRabbit),
+  exige 0 approbation et ne peut pas épingler l'identité du réviseur.
   **Politique du projet :** ne fusionner qu'avec `APPROVED`
-  `coderabbitai[bot]` sur la tête courante, contrôles verts et
-  conversations résolues.
+  `coderabbitai[bot]` sur la tête courante, contrôles verts, fils
+  résolus — ou contournement humain documenté (étape 3, Activation).
 
 ## État observé (2026-12-15, inspection en lecture seule)
 
@@ -106,21 +106,28 @@ application est hors du dépôt :
    résolue réellement utilisée, et `@coderabbitai full review` pour
    forcer une revue fraîche.
 3. **Imposé par GitHub vs politique du projet :** GitHub exige les
-   contrôles `hygiene`, `python`, `pr-policy` et `CodeRabbit`, plus 1
-   approbation (tout réviseur éligible satisfait GitHub ; les
-   approbations périmées sont rejetées à chaque push) — la protection
-   de branche ne peut pas épingler l'identité du réviseur sur le robot.
-   **Politique du projet :** ne fusionner qu'avec `APPROVED`
-   `coderabbitai[bot]` sur le commit de tête courant, tous les
-   contrôles verts et toutes les conversations résolues ; une
-   approbation humaine ne doit pas contourner une approbation
-   CodeRabbit manquante (le faire est une violation de la politique).
-   **Risque élevé :** si le risque dépasse `low`, l'auto-approbation
-   est refusée et réessayer n'y changera rien — diviser ou réduire la
-   portée pour baisser le risque. Aucun contournement admin/humain :
-   la PR reste bloquée tant que les conditions de la politique ne sont
-   pas remplies. (Une revue ignorée/limitée peut passer le contrôle
-   sans accorder d'approbation ; les erreurs le font échouer.)
+   contrôles `hygiene`, `python`, `pr-policy` et `CodeRabbit`
+   (achèvement) ; la protection de branche exige 0 approbation et ne
+   peut pas épingler l'identité du réviseur (un mainteneur seul ne peut
+   pas s'auto-approuver). **Politique du projet :** ne fusionner qu'avec
+   `APPROVED` `coderabbitai[bot]` sur le commit de tête courant, tous les
+   contrôles verts, tous les fils résolus — ou contournement documenté
+   ci-dessous. **Rounds/constats :** 3 rounds CodeRabbit maximum ; si le
+   round 3 n'approuve pas, arrêtez, ne poussez rien, escaladez au
+   mainteneur. Les constats Critical/Major bloquent (corrigez, ou
+   simplifiez/divisez) ; les constats minor/architecture non — ouvrez une
+   issue `review-debt`, liez-la dans les réponses aux fils, résolvez les
+   fils. **Contournement humain autorisé** (uniquement) : (a) CodeRabbit
+   indisponible/panne/limite de débit empêchant la revue, (b) risque
+   supérieur à `low` irréductible sans changement de portée déraisonnable,
+   (c) réparation d'urgence/rollback, ou (d) limite de 3 rounds atteinte
+   avec seulement des constats minor/architecture restants. Procédure :
+   commentaire du mainteneur sur la PR documentant la raison + liens
+   `review-debt` pour les constats minor non résolus ; CI requise verte
+   (ne jamais la contourner) ; fils résolus ; signature du mainteneur
+   consignée via le commentaire/la fusion sur la PR ; consignez le
+   contournement dans la PR/l'issue. (Une revue ignorée peut passer le
+   contrôle sans accorder d'approbation ; les erreurs le font échouer.)
 4. Dépenser le quota délibérément : regrouper les commits en un seul
    push, garder les PR en cours en brouillon, et utiliser
    `@coderabbitai pause` / `resume` sur les longues branches (voir les
@@ -134,8 +141,9 @@ PR — refléter la politique de ce dépôt dans les surcharges globales et
 désactiver les changements de configuration depuis les PR de confiance,
 afin qu'une PR ne puisse pas relâcher sa propre porte de revue. Après une
 demande de revue, vérifier une revue fraîche `APPROVED` de
-`coderabbitai[bot]` sur la tête courante ; tant que ce n'est pas vérifié,
-ne pas considérer la porte d'approbation comme active.
+`coderabbitai[bot]` sur la tête courante — ou un contournement documenté
+(étape 3) ; tant qu'aucun des deux ne tient, ne pas considérer la porte
+comme satisfaite.
 
 ## Alternative locale (optionnelle, hors CI)
 
@@ -167,7 +175,7 @@ python3 -c 'import json,yaml,jsonschema; jsonschema.validate(yaml.safe_load(open
 | Les revues s'arrêtent après quelques pushes | La pause automatique est désactivée (`auto_pause_after_reviewed_commits: 0`) ; un `@coderabbitai pause` manuel est la cause probable | `@coderabbitai resume` ou `@coderabbitai review` |
 | Aucun contrôle `CodeRabbit` du tout | Application non installée/activée, webhook perdu, ou permission Checks/statut de commit absente | Le mainteneur revérifie l'installation et les permissions au tableau de bord, puis `@coderabbitai full review` |
 | « No files to review » / revue ignorée | Tous les fichiers changés correspondent à `path_filters` (par ex. uniquement images, captures ou `config.xml`) | Attendu pour les PR d'artefacts seuls ; l'hygiène CI interdit toujours de les committer |
-| « Review rate limited » / revue ignorée mais contrôle vert | Quota atteint ; le contrôle peut passer, mais aucune approbation n'est accordée (`approve_on_skipped_review: false`), donc la règle de fusion bloque toujours | Attendre le renouvellement, puis demander une revue manuellement |
+| « Review rate limited » / revue ignorée mais contrôle vert | Quota atteint ; le contrôle peut passer, mais aucune approbation n'est accordée (`approve_on_skipped_review: false`), donc la fusion normale exige encore l'approbation ou un contournement documenté | Attendre le renouvellement, puis demander une revue manuellement |
 | Contrôle en échec après une erreur de revue | La revue a échoué (résumé non publié, délais) ; `fail_commit_status: true` fait échouer le contrôle requis | `@coderabbitai full review` rejoue le même commit |
 | Changement de config apparemment ignoré | La source du tableau de bord est épinglée sur `main` de confiance (par conception), ou une erreur d'analyse est retombée sur les défauts | `@coderabbitai configuration` affiche la config effective ; fusionner les changements de config via `main` |
 

@@ -42,6 +42,33 @@ reproductibles et l'absence de secrets dans git. Elles sont appliquées par
   CodeRabbit peut approuver automatiquement les pull requests à faible
   risque qui passent la revue.
 
+## Politique de revue (CodeRabbit)
+
+- Gardez les PR petites, à sujet unique et à faible risque : cible
+  ≤200–300 lignes modifiées, plafond strict 500 (appliqué par la CI),
+  pas de refactorisations mélangées ; un seul push par cycle de revue.
+- Au maximum **3 rounds CodeRabbit** par PR. Si le round 3 n'approuve
+  pas (ou demande encore des changements / ne peut pas aboutir),
+  arrêtez, ne poussez plus rien et escaladez au mainteneur.
+- Les constats **Critical/Major** bloquent la fusion : corrigez-les, ou
+  simplifiez/divisez la PR. Les constats **Minor/architecture** ne
+  bloquent pas : ouvrez une issue `review-debt`
+  (`.github/ISSUE_TEMPLATE/review_debt.yml`), liez-la dans les réponses
+  aux fils, résolvez les fils et ne les poursuivez pas dans la PR.
+- Fusion normale : `APPROVED` CodeRabbit sur la tête courante, tous les
+  contrôles requis verts, tous les fils résolus.
+- Contournement humain autorisé uniquement pour : (a) CodeRabbit
+  indisponible/panne/limite de débit empêchant la revue, (b) risque
+  supérieur à `low` irréductible sans changement de portée déraisonnable,
+  (c) réparation d'urgence/rollback, ou (d) limite de 3 rounds atteinte
+  avec seulement des constats minor/architecture restants. Procédure :
+  commentaire du mainteneur sur la PR documentant la raison + liens vers
+  les issues `review-debt`, CI requise verte (ne jamais la contourner),
+  fils résolus, signature du mainteneur consignée sur la PR (protection
+  de branche : 0 approbation requise ; un mainteneur seul ne peut pas
+  s'auto-approuver, le commentaire/la fusion vaut signature) ; consignez
+  le contournement dans la PR/l'issue. Voir `docs/fr/07-coderabbit.md`.
+
 ## `main` protégée
 
 `main` est protégée et accessible uniquement par pull request :

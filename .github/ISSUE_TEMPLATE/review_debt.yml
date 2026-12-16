@@ -1,0 +1,57 @@
+name: Review debt
+description: Non-blocking minor/architecture review finding deferred from a pull request.
+title: "[review-debt] "
+labels: ["review-debt", "type:chore"]
+assignees: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Record a **minor/architecture** finding that must not block its source PR
+        (see `CONTRIBUTING.en.md`); link this issue in PR thread replies.
+  - type: input
+    id: source-pr
+    attributes:
+      label: Source PR / commit
+      description: Pull request number and head commit the finding came from.
+      placeholder: "PR #NNN at abc1234"
+    validations:
+      required: true
+  - type: dropdown
+    id: severity
+    attributes:
+      label: Finding severity
+      description: Only non-blocking severities may use this form.
+      options:
+        - Minor
+        - Architecture
+    validations:
+      required: true
+  - type: textarea
+    id: files-lines
+    attributes:
+      label: Files / lines
+      description: Paths and line ranges (or thread links) for the finding.
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: The finding, why it is non-blocking, and its impact if deferred.
+    validations:
+      required: true
+  - type: textarea
+    id: disposition
+    attributes:
+      label: Disposition / follow-up plan
+      description: Planned fix, owning PR/issue, or rationale for wontfix; include a target if known.
+    validations:
+      required: true
+  - type: checkboxes
+    id: completeness
+    attributes:
+      label: Completeness check
+      options:
+        - label: I confirmed this is minor/architecture only (no Critical/Major), the source PR is linked, and the PR threads will be resolved with a reference to this issue.
+          required: true

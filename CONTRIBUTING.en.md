@@ -38,6 +38,31 @@ enforced by `make check` and by CI on every pull request.
   (`tools/check_pr_size.py`); CodeRabbit may auto-approve low-risk pull
   requests that pass review.
 
+## Review policy (CodeRabbit)
+
+- Keep PRs small, single-concern, low-risk: aim ≤200–300 changed lines,
+  hard cap 500 (CI enforced), no mixed refactors; batch one push per
+  review cycle.
+- At most **3 CodeRabbit rounds** per PR. If round 3 does not approve
+  (or still requests changes/cannot complete), stop, push nothing more,
+  and escalate to the maintainer.
+- **Critical/Major** findings block merge: fix them, or simplify/split
+  the PR. **Minor/architecture** findings are non-blocking: open a
+  `review-debt` issue (`.github/ISSUE_TEMPLATE/review_debt.yml`), link
+  it in thread replies, resolve the threads, and do not chase them in-PR.
+- Normal merge: CodeRabbit `APPROVED` on the current head, all required
+  checks green, all threads resolved.
+- Authorized human override only for: (a) CodeRabbit unavailable/outage/
+  rate-limit preventing review, (b) risk above `low` irreducible without
+  unreasonable scope change, (c) emergency repair/rollback, or (d) the
+  3-round limit reached with only minor/architecture findings left.
+  Procedure: maintainer PR comment documenting the reason + links to any
+  `review-debt` issues, required CI green (never bypass CI), threads
+  resolved, maintainer sign-off recorded in the PR (branch protection
+  requires 0 approvals; a solo maintainer cannot self-approve, so the
+  comment/merge is the sign-off); record the override in PR/issue. See
+  `docs/en/07-coderabbit.md`.
+
 ## Protected `main`
 
 `main` is protected and PR-only:
