@@ -20,6 +20,7 @@
   et les changements de MAC initiés par l'invité (MAC virtuelles CARP).
 - Ordre des NIC identique sur les deux domaines : WAN, LAN, SYNC. La
   synchronisation XMLRPC le suppose.
+- `make check` applique ce contrat de modèle (`tools/check_repo.py` : nom, ordre/ponts/MAC des NIC, slots PCI 4/5/6 + disque 7, série) et l’appariement récursif `infra/**/README.{en,fr}.md` (`tools/check_i18n.py`).
 - Le disque et les NIC virtio sont épinglés aux slots 7/4/5/6 du bus 0 :
   le noyau allégé de pfSense n’énumère aucun périphérique virtio/e1000
   derrière les ports racines PCIe q35 (voir le journal de bord, 2026-12-14).
