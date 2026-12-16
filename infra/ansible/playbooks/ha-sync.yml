@@ -1,0 +1,66 @@
+---
+# Apply the HA baseline (PR1 of M3 issue #15):
+#   - pfsync state synchronization over the dedicated SYNC interface (opt1)
+#   - one distinct pf host ID per node
+#   - the three SYNC pass rules: pfsync, XMLRPC 443 and ICMP echo
+# CARP virtual IPs and XMLRPC configuration synchronization come in later
+# PRs. This playbook is idempotent: a second run must report changed=0.
+- name: HA baseline - pfsync and SYNC rules
+  hosts: firewalls
+  gather_facts: false
+  become: true
+  vars:
+    # Keep in sync with playbooks/verify-ha.yml and the address plan:
+    # fw1 SYNC 172.16.20.1/30, fw2 SYNC 172.16.20.2/30.
+    ha_nodes:
+      fw1:
+        pfhostid: "1"
+        pfsync_peer: 172.16.20.2
+      fw2:
+        pfhostid: "2"
+        pfsync_peer: 172.16.20.1
+  tasks:
+    - name: Configure pfsync and the pf host ID
+      pfsensible.core.pfsense_hasync:
+        pfsyncenabled: true
+        pfsyncinterface: opt1
+        pfsyncpeerip: "{{ ha_nodes[inventory_hostname].pfsync_peer }}"
+        pfhostid: "{{ ha_nodes[inventory_hostname].pfhostid }}"
+      # No XMLRPC fields in PR1: synchronizetoip, username and password stay
+      # unset until the configuration-synchronization PR.
+
+    - name: Allow pfsync on the SYNC interface
+      pfsensible.core.pfsense_rule:
+        name: HA pfsync SYNC
+        interface: opt1
+        action: pass
+        ipprotocol: inet
+        protocol: pfsync
+        source: "NET:opt1"
+        destination: any
+        statetype: none
+        state: present
+
+    - name: Allow XMLRPC synchronization on the SYNC interface
+      pfsensible.core.pfsense_rule:
+        name: HA XMLRPC SYNC
+        interface: opt1
+        action: pass
+        ipprotocol: inet
+        protocol: tcp
+        source: "NET:opt1"
+        destination: "IP:opt1"
+        destination_port: "443"
+        state: present
+
+    - name: Allow ICMP echo between the HA nodes
+      pfsensible.core.pfsense_rule:
+        name: HA ping SYNC
+        interface: opt1
+        action: pass
+        ipprotocol: inet
+        protocol: icmp
+        source: "NET:opt1"
+        destination: any
+        icmptype: echoreq
+        state: present

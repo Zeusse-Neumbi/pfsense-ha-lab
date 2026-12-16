@@ -17,6 +17,8 @@ pfsensible.core 0.8.0, sudo 1.9.14p3, pfSense-pkg-sudo 0.3_8.
 | `ansible.cfg` | `inventory.ini` par défaut, chemins de collections local + utilisateur, vérification stricte des clés hôtes (`known_hosts` doit être pré-rempli) |
 | `inventory.example.ini` | Exemple, **non secret** : copier vers `inventory.ini` (ignoré par Git) ; fw1/fw2 (`10.10.20.252/.253`), SSH en `admin`, interpréteur, IP et sous-réseaux WAN/LAN/SYNC attendus |
 | `playbooks/check-ha.yml` | Lecture seule : assertions de configuration de base + prérequis sudo ; chaque tâche rapporte `changed=0` |
+| `playbooks/ha-sync.yml` | Applique la base HA (PR1) : pfsync sur SYNC (`opt1`) avec ID d'hôte et pair par nœud, plus les trois règles pass SYNC (pfsync, XMLRPC 443, ICMP echo) ; idempotent, sans cible XMLRPC ni CARP pour l'instant |
+| `playbooks/verify-ha.yml` | Lecture seule : vérifie la base hasync/pfsync, les règles SYNC chargées, l'interface/pair `pfsync0` et la joignabilité du pair |
 | `pfsense-packages.yml` | Base du miroir hors ligne et paquets sudo épinglés (noms de fichiers, versions, sha256) |
 
 ## Installation hors ligne de sudo
@@ -58,6 +60,20 @@ manuellement (ou utiliser `ssh-keyscan`) et comparer l'empreinte hors bande ;
 ne jamais désactiver la vérification pour contourner une incohérence.
 
 Attendu : `PLAY RECAP` avec `changed=0` et `failed=0` pour fw1 et fw2.
+
+## Appliquer et vérifier la base HA (PR1)
+
+Faire d'abord un snapshot de la paire (`ha-pre`), car `ha-sync.yml` modifie la
+configuration en production. Une simulation est en lecture seule :
+
+    ansible-playbook -i inventory.ini -e @vault.yml --ask-vault-pass --check --diff playbooks/ha-sync.yml
+    ansible-playbook -i inventory.ini -e @vault.yml --ask-vault-pass playbooks/ha-sync.yml
+    ansible-playbook -i inventory.ini -e @vault.yml --ask-vault-pass playbooks/verify-ha.yml
+
+La PR1 ne configure que pfsync/les ID d'hôte et les règles SYNC ; la
+synchronisation de configuration XMLRPC et les IP virtuelles CARP arrivent
+dans des PR ultérieures. Une seconde exécution de `ha-sync.yml` doit
+rapporter `changed=0`.
 
 Les secrets restent uniquement dans `vault.yml` (ignoré par Git), jamais
 dans `inventory.ini` ni `inventory.example.ini`. Ne jamais lancer une
