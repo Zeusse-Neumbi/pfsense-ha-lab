@@ -20,8 +20,8 @@ experiment (`e01`…`e08`, lowercase in the run-id, uppercase `E01`…`E08` in
 metadata), and a two-digit repetition number. Example:
 `20261212T120000Z-e03-r01`. The directory name must equal the `run_id` inside
 its `metadata.json`, and `experiment_id` must match the experiment encoded in
-the run-id. `harness/collect_evidence.sh <E0X> <run-id>` creates the skeleton
-and refuses to overwrite an existing run.
+the run-id. `harness/collect_evidence.sh <E0X> <run-id> <artifact> [artifact...]`
+publishes one *new* run (see below) and refuses any existing run.
 
 ## Metadata contract
 
@@ -48,6 +48,18 @@ fields must still be documented when the schema is next revised).
 `python3 tools/check_evidence.py` is a self-contained, stdlib-only validator
 for this schema and runs as part of `make check`. An empty store (only
 `results/raw/.gitkeep`) passes.
+
+The collector requires `HYPOTHESIS`, `OPERATOR`, `PFSENSE_VERSION`,
+`CONFIG_SHA256_FW1`/`FW2`, and `SNAPSHOT` in the environment (`NOTES` optional,
+`GIT_COMMIT` otherwise `HEAD`), derives `started_utc` from the run-id, and
+hashes the given artifacts by basename. It copies them into a private staging
+directory (`0700`, files `0600`) on the same filesystem, validates the staged
+metadata require-present — every artifact present with matching SHA-256 and
+size, captures included — and only then publishes by atomic exclusive
+(no-replace) rename to
+`results/raw/<run-id>`. An existing destination (file, directory, or symlink)
+is refused before and at publication; on any failure the staging directory is
+removed and no partial run appears, so the run-id can be retried.
 
 ## Append-only rule
 
