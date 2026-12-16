@@ -13,7 +13,13 @@ Rules enforced here:
   - all required fields are present with the right types; config_sha256
     requires fw1/fw2 64-hex lowercase hashes; every artifact requires a
     path and a 64-hex sha256 (bytes, when present, is a non-negative int);
-  - started_utc parses as a date-time;
+  - started_utc parses as a date-time (RFC 3339 offset hours 00-23,
+    minutes 00-59; overflowing/unrepresentable dates are validation
+    errors, not crashes);
+  - when a run directory is known (validate_metadata_file/check_root),
+    every declared artifact must be present and readable under it,
+    except absent .pcap/.pcapng captures (case-insensitive suffix,
+    gitignored), which are allowed with only their hash format checked;
   - additional properties are allowed (forward compatibility).
 
 An empty store (only results/raw/.gitkeep) passes. Exit 1 on any failure.
@@ -21,7 +27,7 @@ An empty store (only results/raw/.gitkeep) passes. Exit 1 on any failure.
 import json
 import re
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -29,6 +35,8 @@ RAW_DIRNAME = Path("results") / "raw"
 
 RUN_ID_RE = re.compile(r"^[0-9]{8}T[0-9]{6}Z-e0[1-8]-r[0-9]{2}$")
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+OFFSET_RE = re.compile(r"([+-])(\d{2}):(\d{2})$")
+CAPTURE_SUFFIXES = (".pcap", ".pcapng")
 EXPERIMENTS = tuple(f"E{i:02d}" for i in range(1, 9))
 REQUIRED_FIELDS = (
     "run_id",
@@ -61,20 +69,83 @@ def _is_int(value: object) -> bool:
 
 
 def _parse_datetime(value: str) -> bool:
-    """True if value parses as an ISO-8601 date-time (JSON Schema date-time)."""
+    """True if value is an RFC 3339 date-time with offset HH 00-23/MM 00-59.
+
+    Checked before parsing (fromisoformat rolls +02:60 to +03:00); dates
+    overflowing UTC conversion are rejected cleanly, never raised.
+    """
     text = value.strip()
     if not text:
         return False
     # calendar date must be valid (e.g. reject month 13) and a 'T' separator
     # must be present between date and time, per RFC 3339.
-    if "T" not in text and " " not in text:
+    if "T" not in text and "t" not in text and " " not in text:
         return False
+    if not text.endswith(("Z", "z")):
+        match = OFFSET_RE.search(text)
+        if not match:
+            return False
+        if int(match.group(2)) > 23 or int(match.group(3)) > 59:
+            return False
     candidate = text[:-1] + "+00:00" if text.endswith(("Z", "z")) else text
     try:
         parsed = datetime.fromisoformat(candidate)
-    except ValueError:
+    except (OverflowError, ValueError):
         return False
-    return parsed.tzinfo is not None
+    if parsed.tzinfo is None:
+        return False
+    try:
+        parsed.astimezone(timezone.utc)
+    except (OverflowError, ValueError):
+        return False
+    return True
+
+
+def _is_capture_path(path: str) -> bool:
+    return path.lower().endswith(CAPTURE_SUFFIXES)
+
+
+def _probe_artifact_readable(path: Path) -> None:
+    """Open an artifact and read one byte; raises OSError if unreadable."""
+    with path.open("rb") as handle:
+        handle.read(1)
+
+
+def _validate_artifact_files(artifacts: list, run_dir: Path, err) -> None:
+    """Presence/readability under run_dir: absent fails unless a .pcap /
+    .pcapng capture (case-insensitive); unreadable fails, never crashes."""
+    for index, artifact in enumerate(artifacts):
+        if not isinstance(artifact, dict):
+            continue
+        rel = artifact.get("path")
+        if (
+            not isinstance(rel, str)
+            or not rel
+            or Path(rel).is_absolute()
+            or ".." in Path(rel).parts
+        ):
+            continue
+        candidate = run_dir / rel
+        where = f"artifacts[{index}]"
+        try:
+            candidate.stat()
+        except FileNotFoundError:
+            if not _is_capture_path(rel):
+                err(
+                    f"{where} file missing ({rel!r}); only .pcap/.pcapng "
+                    "captures may be absent"
+                )
+            continue
+        except (OSError, ValueError) as exc:  # ValueError: e.g. NUL byte in path
+            err(f"{where} cannot be read ({rel!r}): {exc}")
+            continue
+        if not candidate.is_file():
+            err(f"{where} cannot be read ({rel!r}): not a regular file")
+            continue
+        try:
+            _probe_artifact_readable(candidate)
+        except OSError as exc:
+            err(f"{where} cannot be read ({rel!r}): {exc}")
 
 
 def experiment_from_run_id(run_id: str) -> str | None:
@@ -85,8 +156,14 @@ def experiment_from_run_id(run_id: str) -> str | None:
     return match.group(1).upper()
 
 
-def validate_metadata(data: object, run_dir_name: str | None = None) -> list[str]:
-    """Validate one parsed metadata object. Returns a list of errors."""
+def validate_metadata(
+    data: object, run_dir_name: str | None = None, run_dir: Path | None = None
+) -> list[str]:
+    """Validate one parsed metadata object. Returns a list of errors.
+
+    When run_dir is given, declared artifacts are additionally checked
+    for presence/readability under it (see _validate_artifact_files).
+    """
     label = run_dir_name or (data.get("run_id") if isinstance(data, dict) else None) or "<metadata>"
     errors: list[str] = []
 
@@ -169,6 +246,8 @@ def validate_metadata(data: object, run_dir_name: str | None = None) -> list[str
                     not _is_int(artifact["bytes"]) or artifact["bytes"] < 0
                 ):
                     err(f"{where}.bytes must be a non-negative integer")
+            if run_dir is not None:
+                _validate_artifact_files(artifacts, run_dir, err)
 
     return errors
 
@@ -184,7 +263,7 @@ def validate_metadata_file(path: Path, run_dir_name: str | None = None) -> list[
         data = json.loads(text)
     except json.JSONDecodeError as exc:
         return [f"{name}: metadata.json is not valid JSON: {exc}"]
-    return validate_metadata(data, run_dir_name=name)
+    return validate_metadata(data, run_dir_name=name, run_dir=path.parent)
 
 
 def run_dirs(raw_dir: Path) -> list[Path]:

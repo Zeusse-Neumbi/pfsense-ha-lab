@@ -55,6 +55,13 @@ def write_run(root: Path, run_id: str, metadata: dict) -> Path:
     (run_dir / "metadata.json").write_text(
         json.dumps(metadata, indent=2) + "\n", encoding="utf-8"
     )
+    # check_evidence now requires non-capture artifacts to be present.
+    for artifact in metadata.get("artifacts") or []:
+        rel = artifact.get("path") if isinstance(artifact, dict) else None
+        if isinstance(rel, str) and rel and "/" not in rel:
+            target = run_dir / rel
+            if not target.exists():
+                target.write_text("log\n", encoding="utf-8")
     return run_dir
 
 

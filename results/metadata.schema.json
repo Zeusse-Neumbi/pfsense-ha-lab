@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://example.invalid/pfsense-ha-lab/results/metadata.schema.json",
   "title": "pfSense HA lab run metadata",
-  "description": "Contract for results/raw/<run-id>/metadata.json. Validation in tools/check_evidence.py is a self-contained stdlib implementation of this schema.",
+  "description": "Contract for results/raw/<run-id>/metadata.json. Validation in tools/check_evidence.py is a self-contained stdlib implementation of this schema. started_utc offset hours must be 00-23 and minutes 00-59; every declared artifact must be present and readable under the run directory, except absent .pcap/.pcapng captures (case-insensitive), which may be absent.",
   "type": "object",
   "required": [
     "run_id",
@@ -33,7 +33,9 @@
     },
     "started_utc": {
       "type": "string",
-      "format": "date-time"
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}[Tt ]\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?([Zz]|[+-](?:[01]\\d|2[0-3]):[0-5]\\d)$",
+      "description": "RFC 3339 date-time; offset hours 00-23 and minutes 00-59."
     },
     "operator": {
       "type": "string"
@@ -67,6 +69,7 @@
     },
     "artifacts": {
       "type": "array",
+      "description": "Every artifact must be present and readable under the run directory, except absent .pcap/.pcapng captures (case-insensitive), which may be absent.",
       "items": {
         "type": "object",
         "required": ["path", "sha256"],

@@ -69,6 +69,10 @@ for this schema and runs as part of `make check`. An empty store (only
   a capture or disk image is ever tracked.
 - Verify an artefact locally with `sha256sum <file>` against the recorded
   hash before analysing it.
+- `tools/check_evidence.py` also checks every declared artifact is present
+  and readable under its run directory; an absent artifact fails unless its
+  path ends in `.pcap`/`.pcapng` (case-insensitive). `started_utc` offsets
+  must be `±HH:MM` with hours 00–23 and minutes 00–59.
 
 ## No fabrication
 
