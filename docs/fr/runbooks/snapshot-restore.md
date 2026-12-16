@@ -4,18 +4,26 @@ Points de contrôle canoniques (snapshots libvirt/qcow2) :
 
 | Snapshot | Signification |
 |---|---|
-| `fw1-clean`, `fw2-clean` | Configuration de base vérifiée par nœud (état doré M1 ; **non** capturée à l'installation fraîche — les configurations de base ont déjà été appliquées sur disque) |
-| `fw-clean` | Point de contrôle de la paire sur les deux nœuds : ordre d'interfaces identique, IP de base uniques par nœud (même état doré M1 vérifié) |
+| `fw1-clean`, `fw2-clean` | Configuration de base vérifiée par nœud (état doré M1 ; **non** capturée à l'installation fraîche — les configurations de base ont déjà été appliquées sur disque). Elles précèdent le paquet sudo hors ligne (M2 #14) : en restaurer une seule retire le prérequis sudo d'Ansible. |
+| `fw-clean` | Point de contrôle de la paire sur les deux nœuds : ordre d'interfaces identique, IP de base uniques par nœud (même état doré M1 vérifié ; précède aussi le paquet sudo hors ligne) |
+| `ha-pre` | Point de contrôle de paire pris avant les changements HA de M3 (secours ; remplacé par `ha-working`) |
 | `pfsync-on` | Règles SYNC + pfsync configurés sur les deux nœuds |
 | `xmlrpc-on` | Synchronisation de configuration vérifiée |
-| `ha-working` | VIP CARP actives : FW1 MASTER / FW2 BACKUP — **référence des expériences** |
+| `ha-working` | HA M3 #15 vérifiée : pfsync/XMLRPC/CARP actifs, FW1 MASTER / FW2 BACKUP. Point de paire pris **disk-only, les deux VM arrêtées gracieusement**, le 2026-12-16 ; **référence des expériences** |
 | `services-ready` | NAT + Kea HA + DNS terminés |
 | `ha-working-pfsync-off` | Dérivé de `ha-working`, pfsync désactivé (ablation E04) |
+
+> Réserve : les points de contrôle dorés précèdent le paquet sudo hors
+> ligne (M2 #14). En restaurer un seul retire `pfSense-pkg-sudo` et casse le
+> prérequis d'Ansible ; réinstaller le paquet épinglé avant de lancer
+> Ansible. Les points M3 `ha-pre` et `ha-working` ont été ajoutés à côté des
+> snapshots dorés, qui sont restés intacts.
 
 ## Créer un point de contrôle
 
 Créer les points de paire sur les **deux** nœuds depuis le même état
-vérifié (exemple : la référence `ha-working`) :
+vérifié, les deux VM éteintes pour un point disk-only (exemple : la
+référence `ha-working`, créée le 2026-12-16) :
 
 ```bash
 virsh -c qemu:///system snapshot-list fw1
@@ -24,7 +32,9 @@ virsh -c qemu:///system snapshot-create-as fw1 ha-working "CARP up, FW1 MASTER"
 virsh -c qemu:///system snapshot-create-as fw2 ha-working "CARP up, FW2 BACKUP"
 ```
 
-Les points de contrôle dorés M1 (`fw1-clean` sur fw1, `fw2-clean` sur
+`ha-working` existe déjà sur les deux nœuds ; ne pas le recréer sur place.
+Dériver un nouveau nom pour un nouvel état. Les points de contrôle dorés M1
+(`fw1-clean` sur fw1, `fw2-clean` sur
 fw2, et `fw-clean` sur les deux nœuds) sont créés par
 [`infra/kvm/golden/golden.py`](../../../infra/kvm/golden/README.fr.md) :
 lancer `start -> verify -> export-configs -> snapshot` depuis la
@@ -39,7 +49,7 @@ sauvegarde — et ne consigner que son SHA-256 dans le journal de bord
 
 > Revenir seulement `fw1` à un point de paire pendant que `fw2`
 > reste sur un autre état désynchronise la paire. Les snapshots de
-> paire (`fw-clean`, `pfsync-on`, `xmlrpc-on`, `ha-working`,
+> paire (`fw-clean`, `ha-pre`, `pfsync-on`, `xmlrpc-on`, `ha-working`,
 > `services-ready`, …) doivent toujours être restaurés sur les
 > **deux** nœuds. Pour les snapshots pris à l'arrêt, les deux VM
 > sont éteintes d'abord (ci-dessous) ; pour les snapshots pris VM
@@ -118,18 +128,20 @@ les deux nœuds dans des états différents. Récupération :
    deux** nœuds sont restaurés et vérifiés et tous deux éteints,
    démarrer la paire ensemble (`golden.py start`, puis `verify`).
 
-### Restaurer un snapshot actif (pris VM en marche), p. ex. `ha-working`
+### Restaurer un snapshot actif (pris VM en marche)
 
-Les snapshots créés pendant que les VM tournent (`ha-working`
-ci-dessus, sans `--disk-only`) sont *actifs* (disque et RAM) : une
-restauration simple ramènerait fw1 en marche immédiatement, avant
-la restauration de fw2. Restaurer les deux **en pause** à la
-place, et ne reprendre qu'après la réussite des deux
-restaurations :
+Les snapshots créés pendant que les VM tournent (sans `--disk-only`)
+sont *actifs* (disque et RAM) : une restauration simple ramènerait fw1
+en marche immédiatement, avant la restauration de fw2. Le point
+`ha-working` du 2026-12-16 est **disk-only** (les deux VM étaient
+éteintes) : le restaurer avec la procédure à l'arrêt ci-dessus. Pour un
+point actif, restaurer les deux **en pause** à la place, et ne
+reprendre qu'après la réussite des deux restaurations (remplacer
+`active-checkpoint` par son nom) :
 
 ```bash
-virsh -c qemu:///system snapshot-revert --paused fw1 ha-working &&
-virsh -c qemu:///system snapshot-revert --paused fw2 ha-working &&
+virsh -c qemu:///system snapshot-revert --paused fw1 active-checkpoint &&
+virsh -c qemu:///system snapshot-revert --paused fw2 active-checkpoint &&
 test "$(virsh -c qemu:///system domstate fw1)" = "paused" &&
 test "$(virsh -c qemu:///system domstate fw2)" = "paused" &&
 
@@ -172,10 +184,10 @@ snapshot clean d'un nœud avec le snapshot de paire de l'autre.
 > définir `LIBVIRT_DEFAULT_URI=qemu:///system`).
 
 Règles : snapshot seulement depuis un état connu ; restaurer le point
-de paire (`ha-working` avant chaque run d'expérience) sur les
-**deux** nœuds — snapshots à l'arrêt avec les deux nœuds éteints,
-snapshots actifs avec `--paused` — et ne démarrer/reprendre aucun
-nœud avant la réussite des deux restaurations ; un snapshot n'est
+de paire (`ha-working` avant chaque run d'expérience ; disk-only depuis
+le 2026-12-16) sur les **deux** nœuds — snapshots à l'arrêt avec les deux
+nœuds éteints, snapshots actifs avec `--paused` — et ne démarrer/reprendre
+aucun nœud avant la réussite des deux restaurations ; un snapshot n'est
 pas une sauvegarde — exporter aussi `config.xml` à chaque porte et
 consigner son SHA-256 dans le journal de bord. Ces sauvegardes
 exportées sont des fichiers **en clair**, **non chiffrés**, conservés
