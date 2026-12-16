@@ -1,0 +1,19 @@
+[Unit]
+Description=pfSense HA lab host NAT (nftables table inet labnat)
+Documentation=file:///etc/pfsense-ha-lab/cloud-nat.nft
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# Idempotent (re)load of our own table only. The leading "-" makes the delete
+# non-fatal when the table is absent (first run, or already stopped).
+ExecStartPre=-/usr/sbin/nft delete table inet labnat
+ExecStart=/usr/sbin/nft -f /etc/pfsense-ha-lab/cloud-nat.nft
+ExecReload=-/usr/sbin/nft delete table inet labnat
+ExecReload=/usr/sbin/nft -f /etc/pfsense-ha-lab/cloud-nat.nft
+ExecStop=-/usr/sbin/nft delete table inet labnat
+
+[Install]
+WantedBy=multi-user.target

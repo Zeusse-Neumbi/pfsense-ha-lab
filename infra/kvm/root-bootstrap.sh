@@ -11,8 +11,9 @@
 #   sudo "/home/nkz/Projects/Projet SSR/pfsense-ha-lab/infra/kvm/root-bootstrap.sh"
 #
 # It installs missing host packages, applies the persistent lab network
-# via host-bridges.sh --apply, persists IP forwarding, and verifies the
-# result. It does NOT configure NAT/firewall rules; that is M2 (#13).
+# via host-bridges.sh --apply, persists IP forwarding, installs/enables the
+# host NAT service via cloud-nat.sh --apply (nftables table inet labnat,
+# pfsense-ha-lab-nat.service), and verifies the result.
 set -euo pipefail
 
 LOG_FILE="/var/log/pfsense-ha-lab-bootstrap.log"
@@ -180,8 +181,8 @@ diagnose_firewall() {
   echo "--- conntrack (first 20 entries) ---"
   head -20 /proc/net/nf_conntrack 2>/dev/null || true
 
-  echo "--- services: docker ufw nftables ---"
-  systemctl is-active docker ufw nftables 2>&1 || true
+  echo "--- services: docker ufw nftables pfsense-ha-lab-nat ---"
+  systemctl is-active docker ufw nftables pfsense-ha-lab-nat 2>&1 || true
 
   echo "--- tool versions / libvirt networks ---"
   iptables -V 2>&1 || true
@@ -208,6 +209,9 @@ main() {
   echo "==> Verifying host network state"
   verify_network
 
+  echo "==> Installing and applying persistent host NAT (pfsense-ha-lab-nat.service)"
+  "$(dirname "$0")/cloud-nat.sh" --apply
+
   echo "==> Capturing read-only firewall/network diagnostic snapshot"
   diagnose_firewall
 
@@ -217,10 +221,12 @@ main() {
   echo "  - Persistent NetworkManager profiles: lab-br-lan, lab-br-sync,"
   echo "    lab-br-cloud, lab-lan-shim, lab-cloud-shim (autoconnect yes)"
   echo "  - IP forwarding: enabled and persisted in $SYSCTL_FILE"
-  echo "  - NAT/firewall rules: NOT configured here (M2, issue #13)"
+  echo "  - Host NAT: 10.10.10.0/24 masqueraded and persisted by"
+  echo "    pfsense-ha-lab-nat.service (table inet labnat, cloud-nat.nft)"
   echo "  - Log: $LOG_FILE"
-  echo "  - Reboot persistence: NetworkManager autoconnect + sysctl.d;"
-  echo "    re-verify after reboot (see docs runbook host-network)."
+  echo "  - Reboot persistence: NetworkManager autoconnect + sysctl.d +"
+  echo "    pfsense-ha-lab-nat.service; re-verify after reboot (see docs"
+  echo "    runbook host-network)."
   echo "=================================================================="
   echo "Done. Safe to re-run."
 }

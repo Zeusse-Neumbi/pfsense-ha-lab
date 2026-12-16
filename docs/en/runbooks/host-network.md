@@ -28,11 +28,13 @@ mechanism. `host-bridges.sh` creates/updates them with
   templates).
 - IP forwarding is persisted in `/etc/sysctl.d/99-pfsense-ha-lab.conf`
   (`net.ipv4.ip_forward=1`).
-- This runbook covers link/address persistence only. Host NAT/firewall
-  rules are **not** created here; that is M2 (#13).
+- This runbook covers link/address persistence. Host NAT for the cloud
+  segment is applied separately by `pfsense-ha-lab-nat.service`
+  (nftables table `inet labnat` from `cloud-nat.nft`), which
+  `root-bootstrap.sh` installs and enables via `cloud-nat.sh --apply`.
 
 ```
-fw1/fw2 virtio NICs ── br-cloud ── cloud-shim 10.10.10.1 (host NAT, M2)
+fw1/fw2 virtio NICs ── br-cloud ── cloud-shim 10.10.10.1 (host NAT)
                   └── br-lan   ── lan-shim   10.10.20.2 (host mgmt)
                   └── br-sync  ── (no host interface at all)
 ```
@@ -87,8 +89,14 @@ What the bootstrap does, in order:
    inactive, then activates them; profiles already active are left
    untouched).
 3. (Re)writes and applies the persistent IP-forwarding sysctl.
-4. Verifies the live state and prints a summary. Full output is logged
-   to `/var/log/pfsense-ha-lab-bootstrap.log`.
+4. Runs `cloud-nat.sh --apply`: installs `cloud-nat.nft` and
+   `pfsense-ha-lab-nat.service` under `/etc`, then daemon-reloads,
+   enables and restarts the unit (masquerade for `10.10.10.0/24`,
+   persisted across reboots). The distro `nftables.service` stays
+   disabled; only our table `inet labnat` is loaded.
+5. Verifies the live state, snapshots firewall diagnostics (including
+   the loaded `labnat` table) and prints a summary. Full output is
+   logged to `/var/log/pfsense-ha-lab-bootstrap.log`.
 
 It is safe to re-run, including while `fw1`/`fw2` run: profiles that are
 already active are skipped (`[skip] … already active; leaving it
@@ -150,6 +158,11 @@ cat /sys/class/net/br-lan/bridge/multicast_snooping   # 0
 sysctl net.ipv4.ip_forward           # = 1
 grep . /etc/sysctl.d/99-pfsense-ha-lab.conf
 
+# Host NAT (M2 #13): our table only, plus the persistent unit
+sudo nft list table inet labnat
+systemctl status pfsense-ha-lab-nat.service
+systemctl is-enabled pfsense-ha-lab-nat.service   # enabled
+
 # Optional: VM NICs land on the right bridges once domains are defined/started
 virsh -c qemu:///system domiflist fw1
 ```
@@ -183,8 +196,9 @@ verification.
 After a reboot, NetworkManager autoconnects the five `lab-*` profiles
 (stored under `/etc/NetworkManager/system-connections/`), recreating
 `br-lan`/`br-sync`/`br-cloud` and the two macvlan shims with their
-addresses (subject to the carrier note above), and systemd applies
-`/etc/sysctl.d/99-pfsense-ha-lab.conf`. Re-run the verification commands
+addresses (subject to the carrier note above), systemd applies
+`/etc/sysctl.d/99-pfsense-ha-lab.conf`, and `pfsense-ha-lab-nat.service`
+reloads table `inet labnat`. Re-run the verification commands
 above after every reboot before starting the domains. Persistence of
 the *network* does not autostart the libvirt domains themselves; start
 them explicitly as usual.
