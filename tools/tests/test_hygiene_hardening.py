@@ -111,13 +111,15 @@ class TestDecodingAndFailClosed(unittest.TestCase):
                 self.assertEqual(check_hygiene.main([str(root)]), 1)
 
     def test_missing_git_is_fail_closed(self):
-        with mock.patch.object(
-            check_hygiene.subprocess,
-            "run",
-            side_effect=FileNotFoundError("no git"),
+        with (
+            mock.patch.object(
+                check_hygiene.subprocess,
+                "run",
+                side_effect=FileNotFoundError("no git"),
+            ),
+            self.assertRaises(RuntimeError),
         ):
-            with self.assertRaises(RuntimeError):
-                check_hygiene.tracked_files(Path("."))
+            check_hygiene.tracked_files(Path("."))
 
 
 if __name__ == "__main__":
