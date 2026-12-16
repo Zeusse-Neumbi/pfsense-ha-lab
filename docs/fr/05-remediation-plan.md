@@ -5,10 +5,12 @@ conception écrite et le laboratoire tel qu'il existe réellement sur l'hôte.
 Épopée : **#1**. Passe de vérité documentaire : **#2**. Règles de preuve pour
 chaque run revendiqué au titre de ce plan :
 [`docs/fr/06-evidence-policy.md`](06-evidence-policy.md).
-**M0 et M1 sont terminés (2026-12-15 ; #9–#12 clos) ; ensuite M2 (#13/#14),
-en parallèle de M3.** Un test en conditions réelles de persistance après
-redémarrage de l'hôte reste à faire (les profils/sysctl sont persistés ; ne
-pas encore revendiquer la preuve complète de redémarrage G1).
+**M0, M1 et M2 sont terminés (M0/M1 le 2026-12-15 ; M2 vérifié le
+2026-12-16 ; #13/#14 vérifiés) ; ensuite M3 (#15–#17).** La persistance après
+un vrai redémarrage de l'hôte a été vérifiée le 2026-12-16 (profils/shims,
+`ip_forward` et le service NAT du labo sont remontés automatiquement) ; la
+joignabilité des conteneurs sur LAN/cloud reste en attente (#17), donc la
+preuve complète de G1 n'est pas revendiquée.
 
 > Jumeau anglais : [`docs/en/05-remediation-plan.md`](../en/05-remediation-plan.md)
 
@@ -46,12 +48,16 @@ pas encore revendiquer la preuve complète de redémarrage G1).
   profils persistés ci-dessus. Avec les VM à l'arrêt, les ponts sont en
   `DOWN`/`NO-CARRIER` et les shims en `LOWERLAYERDOWN` (aucune `inet` tant
   qu'une VM ne fournit pas de porteuse, puis reconnexion automatique —
-  vérifié en conditions réelles avec un démarrage test de fw1). Il n'existe
-  pas encore de NAT hôte (M2/#13) et aucun conteneur satellite n'est déployé
-  (décision #17 approuvée ; construction toujours en attente). Un test en
-  conditions réelles de persistance après redémarrage de l'hôte n'a **pas
-  encore** été exécuté : les profils/sysctl sont persistés, mais la preuve
-  complète de redémarrage G1 reste à faire. Voir les faits vérifiés dans
+  vérifié en conditions réelles avec un démarrage test de fw1). Le NAT hôte
+  est désormais présent et persistant (M2/#13 vérifié le 2026-12-16 :
+  `pfsense-ha-lab-nat.service`, masquerade pour 10.10.10.0/24 sur
+  `cloud-shim`), et aucun conteneur satellite n'est déployé (décision #17
+  approuvée ; construction toujours en attente). Un test en conditions
+  réelles de persistance après redémarrage de l'hôte a été exécuté le
+  2026-12-16 : profils/shims, `ip_forward` et le service NAT sont remontés
+  automatiquement ; la joignabilité des conteneurs sur LAN/cloud reste en
+  attente, donc la preuve complète de G1 n'est pas revendiquée. Voir les
+  faits vérifiés dans
   [`docs/fr/00-host-inventory.md`](00-host-inventory.md).
 - **Aucune preuve expérimentale pour l'instant.** Les snapshots golden
   existent, mais il n'y a ni snapshot `ha-working`/`services-ready`, ni
@@ -66,11 +72,11 @@ pas encore revendiquer la preuve complète de redémarrage G1).
   plan, #2, en était la correction, et le statut M1 ci-dessus remplace son
   cadrage d'avant M1.
 - **Les contraintes fortes ont changé.** Le disque (et la RAM) ne sont plus
-  les ressources rares (voir l'inventaire). Les bases de persistance et la
-  voie du bootstrap privilégié sont livrées par M1 ; ce qui bloque désormais
-  un travail digne de confiance, c'est le **NAT/la connectivité de M2**
-  (#13/#14) et la **configuration HA de M3** (#15–#17), plus le test de
-  persistance après redémarrage, toujours en attente, noté ci-dessus.
+  les ressources rares (voir l'inventaire). Les bases de persistance, la
+  voie du bootstrap privilégié (M1) et le NAT/la connectivité (M2, vérifié
+  le 2026-12-16) sont livrés ; ce qui bloque désormais un travail digne de
+  confiance, c'est la **configuration HA de M3** (#15–#17) et les conteneurs
+  satellites toujours non déployés (#17).
 
 ## 2. Principes de remédiation
 
@@ -135,17 +141,17 @@ objectif bonus/facultatif sauf requalification explicite (§6).
 
 | Issue | Priorité | Travail |
 |---|---|---|
-| #9 | P0 | Réseau hôte persistant et idempotent : `br-lan`/`br-cloud`/`br-sync` + `lan-shim`/`cloud-shim` définis dans une configuration versionnée (NetworkManager, selon l'inventaire/le runbook), appliqués de façon idempotente — **clos le 2026-12-15** : profils `lab-br-lan`/`lab-br-sync`/`lab-br-cloud`/`lab-lan-shim`/`lab-cloud-shim` persistés avec `autoconnect=yes`, STP/multicast snooping désactivés, sysctl `ip_forward=1` persisté ; test en conditions réelles après redémarrage toujours en attente, donc la preuve complète de redémarrage G1 n'est pas revendiquée |
+| #9 | P0 | Réseau hôte persistant et idempotent : `br-lan`/`br-cloud`/`br-sync` + `lan-shim`/`cloud-shim` définis dans une configuration versionnée (NetworkManager, selon l'inventaire/le runbook), appliqués de façon idempotente — **clos le 2026-12-15** : profils `lab-br-lan`/`lab-br-sync`/`lab-br-cloud`/`lab-lan-shim`/`lab-cloud-shim` persistés avec `autoconnect=yes`, STP/multicast snooping désactivés, sysctl `ip_forward=1` persisté ; persistance après redémarrage vérifiée le 2026-12-16 (voir preuves M2), joignabilité des conteneurs toujours en attente, donc la preuve complète de G1 n'est pas revendiquée |
 | #10 | P0 | Restaurer VM/sauvegardes et prendre les snapshots golden : faire repartir FW1/FW2 avec leurs configurations de base (ou reconstruire selon #7), vérifier, puis snapshoter `fw1-clean`, `fw2-clean` et le combiné `fw-clean` — **clos le 2026-12-15** : `verify` golden 10 PASS / 0 FAIL / 0 SKIP, sauvegardes de configuration exportées hors du dépôt (`…/backups/20261215T102415Z`, `SHA256SUMS` vérifié), snapshots `fw1-clean`/`fw2-clean`/`fw-clean` sur les deux domaines, VM laissées à l'arrêt |
 | #11 | P0 | Scripts de provisioning dans le dépôt : chaque étape affectant l'hôte/les VM de la session éphémère perdue recréée en scripts relus dans `infra/` (contrôle seul par défaut, application explicite), rien n'est reconstruit uniquement dans `/tmp` — **clos/livré le 2026-12-15** : scripts commités sous `infra/kvm/provision/` |
 | #12 | P0 | Voie bootstrap root unique et relue : un seul point d'entrée root audité (périmètre sans mot de passe ou lancé par l'opérateur, selon la décision §6) remplaçant les dialogues `pkexec` graphiques répétés — **clos/livré et exécuté le 2026-12-15** : `infra/kvm/root-bootstrap.sh` unique et sans argument sous le `sudoers` à périmètre limité `/etc/sudoers.d/90-pfsense-ha-lab` (chemin exact seul, aucun `NOPASSWD:ALL`, aucun `pkexec`) ; paquets manquants installés, réexécution idempotente |
 
-### M2 — Connectivité cloud et outillage — **ouvert (suite)**
+### M2 — Connectivité cloud et outillage — **terminé et vérifié le 2026-12-16 ; #13/#14 vérifiés**
 
 | Issue | Priorité | Travail |
 |---|---|---|
-| #13 | P0* | Diagnostic et correction du chemin NAT/Internet : étudier la sémantique d'abandon `FORWARD` de Docker/libvirt (chaîne `DOCKER-USER`), les symptômes de zéro réponse ; prouver le chemin avec `tcpdump`/`conntrack` sur l'hôte et pfSense ; persister les règles corrigées dans le dépôt (nftables). *P0 pour toute revendication Internet/DNS/apt/`pfSense-pkg` ; E02/E03 cœur (§4) peuvent tourner sans Internet externe. |
-| #14 | P1 | Prérequis `sudo` de pfSense-pkg / Ansible : faire fonctionner la voie d'automatisation `pfsensible.core` sur les invités pfSense (p. ex. prérequis pkg-sudo) de façon reproductible, consignés en scripts/playbooks dans le dépôt |
+| #13 | P0* | Diagnostic et correction du chemin NAT/Internet : étudier la sémantique d'abandon `FORWARD` de Docker/libvirt (chaîne `DOCKER-USER`), les symptômes de zéro réponse ; prouver le chemin avec `tcpdump`/`conntrack` sur l'hôte et pfSense ; persister les règles corrigées dans le dépôt (nftables). *P0 pour toute revendication Internet/DNS/apt/`pfSense-pkg` ; E02/E03 cœur (§4) peuvent tourner sans Internet externe. — **vérifié le 2026-12-16** : la cause racine était l'absence de règle hôte de masquerade/forward pour 10.10.10.0/24 (`cloud-nat.nft` jamais appliqué) ; persistée via `pfsense-ha-lab-nat.service` et persistance après redémarrage vérifiée, contrôles DNS/TCP/HTTPS des invités réussis ; preuves `results/raw/20261216T133414Z-m2-r01/` (`host-nat-diagnosis.txt`, `guest-connectivity.txt`, `reboot-persistence.txt`), sauvegarde de configuration `20261216T133613Z` SHA-256 fw1 `118c5f4a06abbe358b1218120b7f7cc43c330354a212dee41f3584bfa830f0f0`, fw2 `f90d05ab8460d27da861d0502e449473e81c9757726bd1dcf2e6e934c7a595e4` |
+| #14 | P1 | Prérequis `sudo` de pfSense-pkg / Ansible : faire fonctionner la voie d'automatisation `pfsensible.core` sur les invités pfSense (p. ex. prérequis pkg-sudo) de façon reproductible, consignés en scripts/playbooks dans le dépôt — **vérifié le 2026-12-16** : chargement hors ligne du sudo avec paquets épinglés et SHA-256 vérifié sur les deux nœuds (aucun enregistrement DNS A/AAAA du dépôt), `check-ha.yml` code de sortie 0 avec PLAY RECAP `fw1`/`fw2` `ok=7 changed=0 failed=0` ; épinglages dans `infra/ansible/pfsense-packages.yml` et `requirements.yml` |
 
 ### M3 — Configuration HA et services
 
@@ -181,17 +187,17 @@ objectif bonus/facultatif sauf requalification explicite (§6).
   preuve complète de G1/G2.** L'implémentation de M0/M1 est terminée
   (2026-12-15 : profils/sysctl NetworkManager persistants, provisioning +
   bootstrap à périmètre limité, vérification golden 10/10, snapshots/
-  sauvegardes golden, VM laissées à l'arrêt), mais le test en conditions
-  réelles de persistance après redémarrage de G1 n'a pas encore été exécuté
-  et les conteneurs satellites ne sont pas déployés, donc la preuve complète
-  de G1 ne doit pas être revendiquée. E01 exige toujours une HA fonctionnelle
+  sauvegardes golden, VM laissées à l'arrêt ; M2 vérifié le 2026-12-16), et
+  le test en conditions réelles de persistance après redémarrage de G1 a été
+  exécuté le 2026-12-16, mais les conteneurs satellites ne sont pas déployés,
+  donc la preuve complète de G1 ne doit pas être revendiquée. E01 exige
+  toujours une HA fonctionnelle
   (#15) avant de pouvoir tourner. Un run d'expérience sur un état hôte
   éphémère n'est pas répétable, donc ne serait pas une preuve.
 - **Chemin critique :** `M0 → M1 (terminé) → M3 → M4 → M5`, avec le
-  **diagnostic M2 (#13/#14, ouvert/suite) en parallèle de M3**. M2 doit être
-  terminé avant toute revendication nécessitant Internet (installation de
-  paquets, DNS externe, joignabilité cloud), mais ne bloque pas le travail
-  cœur CARP/pfsync.
+  **diagnostic M2 (#13/#14) vérifié le 2026-12-16**. Les revendications
+  dépendant d'Internet (installation de paquets, DNS externe, joignabilité
+  cloud) sont débloquées ; M3 reste le prochain jalon.
 - **E01 avant E02–E07.** E01 (#19) est la preuve de baseline/XMLRPC que l'état
   stable et la synchronisation fonctionnent ; chaque expérience ultérieure se
   restaure depuis l'état qu'E01 valide. Au sein de M4, suivre l'ordre
@@ -228,7 +234,7 @@ passée qu'avec cette preuve liée à son issue/PR.
 | Porte | Critère (protocole) | Issue(s) de clôture | Preuve requise |
 |---|---|---|---|
 | G0 hôte | KVM/libvirt présents ; inventaire consigné ; marge disque revérifiée | #2, #8, #10 | Inventaire vérifié du 2026-12-15 (ce dépôt) ; `virsh -c qemu:///system list --all` montrant `fw1`/`fw2` définies ; chiffres disque montrant la marge |
-| G1 ponts | `br-lan`/`br-sync`/`br-cloud` + shims persistent ; conteneur jetable joignable sur LAN et cloud | #9, #11, #12 | Configuration réseau versionnée dans le dépôt (faite en M1 : profils NM `lab-*` en autoconnect + sysctl persistés, vérifiés VM à l'arrêt / démarrage test fw1) ; **`ip -br link`/`ip addr` après un vrai redémarrage toujours en attente** (preuve de persistance pas encore exécutée — ne pas revendiquer le G1 complet) ; log ping/DNS du conteneur via `br-lan` et `br-cloud` toujours en attente (conteneurs non déployés, #17) |
+| G1 ponts | `br-lan`/`br-sync`/`br-cloud` + shims persistent ; conteneur jetable joignable sur LAN et cloud | #9, #11, #12 | Configuration réseau versionnée dans le dépôt (faite en M1 : profils NM `lab-*` en autoconnect + sysctl persistés, vérifiés VM à l'arrêt / démarrage test fw1) ; **persistance après un vrai redémarrage vérifiée le 2026-12-16** (`ip -br link`/`ip addr`, `ip_forward=1`, `pfsense-ha-lab-nat.service` démarré automatiquement ; voir `results/raw/20261216T133414Z-m2-r01/reboot-persistence.txt`) ; log ping/DNS du conteneur via `br-lan` et `br-cloud` toujours en attente (conteneurs non déployés, #17) |
 | G2 golden FW1/FW2 | Installations fraîches, ordre d'interfaces identique, ping SYNC dans les deux sens | #7, #10, #11 | Trace de reconstruction (#7) ; snapshots `fw1-clean`, `fw2-clean`, `fw-clean` listés par `virsh snapshot-list` (**fait le 2026-12-15**, vérification golden 10 PASS / 0 FAIL / 0 SKIP) ; ping SYNC dans les deux sens ; SHA-256 de configuration consigné (jamais `config.xml` dans git ; sauvegardes hors du dépôt, `…/backups/20261215T102415Z`, `SHA256SUMS` vérifié) |
 | G3 pfsync | Les deux Filter Host IDs dans l'état de synchronisation d'état sur les deux nœuds | #15 | Sorties/captures d'état sur FW1 et FW2 montrant les deux IDs (`1` et `2`) |
 | G4 XMLRPC | Un alias créé sur FW1 apparaît sur FW2 | #15, prouvé par #19 | Log alias-créé-sur-FW1 / apparaît-sur-FW2 horodaté (log de sondage E01) |
@@ -284,17 +290,18 @@ passée qu'avec cette preuve liée à son issue/PR.
   FW1/FW2 ont été vérifiées (10 PASS / 0 FAIL / 0 SKIP) et les snapshots
   golden `fw1-clean`/`fw2-clean`/`fw-clean` ainsi que des sauvegardes de
   configuration hors du dépôt existent (#10), VM laissées à l'arrêt, SYNC
-  pingant dans les deux sens prouvé lors du run golden (G2). **Toujours en
-  attente au titre de M1/G1 :** le test en conditions réelles de persistance
-  après redémarrage de l'hôte (les profils/sysctl sont persistés, mais ce run
-  de redémarrage n'a pas été fait — preuve complète de redémarrage G1 non
-  revendiquée) et la joignabilité des conteneurs sur LAN/cloud (conteneurs
-  non déployés, M3/#17).
+  pingant dans les deux sens prouvé lors du run golden (G2). **Persistance
+  après redémarrage vérifiée le 2026-12-16** (profils/shims, `ip_forward`,
+  service NAT) ; **toujours en attente au titre de G1 :** la joignabilité des
+  conteneurs sur LAN/cloud (conteneurs non déployés, M3/#17).
 - **M2 terminé quand :** le chemin #13 est prouvé par des captures
   `tcpdump`/`conntrack` jointes à l'issue et la correction persistée dans le
   dépôt (plus aucun mystère de zéro réponse inexpliqué), et les prérequis
   Ansible/`pfsensible.core` #14 tournent de façon reproductible sur les deux
   invités.
+  **M2 vérifié le 2026-12-16 :** chemin #13 prouvé (preuves
+  `results/raw/20261216T133414Z-m2-r01/`) avec la correction persistée, et
+  #14 exécuté en lecture seule sur les deux invités (`changed=0`).
 - **M3 terminé quand :** G3–G5 sont prouvées et `ha-working` existe (#15),
   G6 est prouvée et `services-ready` existe (#16), les conteneurs satellites
   tournent à leurs IP fixes (#17), et la décision instructeur du §6.1 est
