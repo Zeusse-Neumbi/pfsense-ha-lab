@@ -19,3 +19,4 @@ Closes #
 - [ ] Evidence is append-only: no existing `results/raw/` run edited, renamed, or deleted
 - [ ] No secrets, `config.xml`, ISO, qcow2, or other forbidden artefacts committed
 - [ ] Branch created off `main`; this change goes through a pull request only (no direct pushes to `main`)
+- [ ] PR size ≤500 changed lines (additions+deletions, text files; binary excluded), ideally ≤300, one concern / one leaf issue

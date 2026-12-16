@@ -13,14 +13,16 @@ reviews:
   abort_on_close: true
   review_progress: true
   commit_status: true
-  fail_commit_status: false
+  fail_commit_status: true
   poem: false
   in_progress_fortune: false
-  # Advisory only: the legacy request_changes_workflow key is a deprecated
-  # alias of auto_approvals.enabled in the current schema, so the modern
-  # key is set explicitly instead. CodeRabbit neither approves nor blocks.
+  # Automatic approval gate: approve only low-risk PRs whose review has
+  # passed; never approve on a skipped review or on the author's say-so.
   auto_approvals:
-    enabled: false
+    enabled: true
+    approve_on_skipped_review: false
+    allow_author_approval: false
+    max_merge_risk: low
 
   auto_review:
     enabled: true
@@ -28,7 +30,7 @@ reviews:
     base_branches:
       - "^main$"
     auto_incremental_review: true
-    auto_pause_after_reviewed_commits: 2
+    auto_pause_after_reviewed_commits: 0
 
   # Exclusions only: any include pattern would turn this list into an
   # allowlist and stop review of everything else (code, docs, config).
