@@ -124,7 +124,7 @@ Les preuves brutes vivent dans `results/raw/<run-id>/` et sont en
 
 Ne commitez jamais de secrets ni d'état sensible du laboratoire :
 
-- Les sauvegardes `config.xml`, `vault.yml`, `.env` / `*.env.local`, les
+- Les sauvegardes `config.xml`/`*-config.xml`/`*-base.xml` (modèles de domaine KVM exceptés), `vault.yml`/`vault.yaml`, `.env`/`.env.*`/`*.env.local`, les
   clés privées, les tokens et les journaux contenant des identifiants sont
   interdits dans git (`tools/check_hygiene.py` fait échouer la CI si un
   fichier suivi correspond).
