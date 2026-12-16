@@ -176,10 +176,10 @@ Vous pouvez aussi utiliser un venv dédié conservé dans le `PATH`
 (`python3 -m venv ~/.venvs/ruff-0.12.0`, y installer `ruff==0.12.0`, puis
 exporter son répertoire `bin/`) — un simple `pip install ruff` système
 échoue sur les environnements gérés externement (par ex. Ubuntu 24.04)
-et peut diverger de la version épinglée. La CI installe actuellement
-ruff sans version épinglée ; l'épinglage CI à 0.12.0 est suivi
-séparément (#43), les versions locale et CI peuvent donc différer
-jusqu'à sa fusion. Lancez les cibles individuelles (`make check-i18n`,
+et peut diverger de la version épinglée. La CI installe le même
+`ruff==0.12.0` (épinglé dans `.github/workflows/ci.yml`), donc
+l'installation pipx/venv ci-dessus correspond à la CI. Lancez les
+cibles individuelles (`make check-i18n`,
 `make check-xml`, `make check-hygiene`, `make check-evidence`,
 `make check-scripts`, `make check-python`) pour isoler un échec, et
 `python3 -m unittest discover -s tools/tests -v` pour la suite de tests

@@ -155,9 +155,9 @@ Alternatively use a dedicated venv kept on `PATH`
 (`python3 -m venv ~/.venvs/ruff-0.12.0`, install `ruff==0.12.0` into it,
 then export its `bin/` directory) — a bare system `pip install ruff` fails
 on externally-managed environments (e.g. Ubuntu 24.04) and may drift from
-the pinned version. CI currently installs ruff unpinned; pinning CI to
-0.12.0 is tracked separately (#43), so local and CI ruff versions may
-differ until that lands. Run the individual targets
+the pinned version. CI installs the same `ruff==0.12.0` (pinned in
+`.github/workflows/ci.yml`), so the pipx/venv install above matches CI.
+Run the individual targets
 (`make check-i18n`, `make check-xml`, `make check-hygiene`,
 `make check-evidence`, `make check-scripts`, `make check-python`) to
 isolate a failure, and `python3 -m unittest discover -s tools/tests -v`
