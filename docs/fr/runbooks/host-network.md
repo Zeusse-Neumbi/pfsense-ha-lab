@@ -55,14 +55,22 @@ seule entrée du drop-in sudoers restreint
 root, relu via le processus de revue du dépôt) :
 
 ```
-nkz ALL=(root) NOPASSWD: "/home/nkz/Projects/Projet SSR/pfsense-ha-lab/infra/kvm/root-bootstrap.sh"
+nkz ALL=(root) NOPASSWD: "/home/nkz/Projects/Projet SSR/pfsense-ha-lab/infra/kvm/root-bootstrap.sh" ""
 ```
+
+Le `""` final est essentiel : dans sudoers, il restreint la commande
+à **zéro argument**, exactement comme la règle installée dans
+`/etc/sudoers.d/90-pfsense-ha-lab`. Sans lui, sudoers autoriserait
+ce chemin *avec n’importe quels arguments* ; le refus par le script
+de tout argument (exit 2) est une défense en profondeur en plus de
+la restriction sudoers, pas un substitut.
 
 Compromis de sécurité, dit clairement :
 
 - Il n’y a **aucun `NOPASSWD:ALL`** ni de sudo sans mot de passe pour
-  une commande arbitraire. Seul ce chemin de script relu peut s’exécuter
-  sans mot de passe, et le script lui-même **refuse tout argument**
+  une commande arbitraire. Seul ce chemin de script relu, sans
+  argument, peut s’exécuter sans mot de passe, et le script lui-même
+  **refuse tout argument**
   (exit 2) et exige EUID 0 : la voie sans mot de passe ne peut donc pas
   être détournée vers un autre comportement. Aucun outil graphique
   d’élévation de privilèges n’est utilisé nulle part.
@@ -150,8 +158,12 @@ il sonde jusqu’à ~15 s la stabilisation de NetworkManager et contrôle
 les propriétés *persistantes des profils* (`bridge.stp`/
 `bridge.multicast-snooping` = no, macvlan parent/mode/`tap=no`,
 méthodes/adresses IPv4, autoconnect = yes) en plus de l’état réel ;
-pour `macvlan.mode`, il accepte la valeur parsable `2` ou `bridge`
-et rejette tout autre mode.
+pour `macvlan.mode`, `nmcli -g macvlan.mode` affiche l’énumération
+parsable `2` pour le mode bridge sur NetworkManager 1.46 (cet hôte),
+donc le contrôle accepte `2` ou `bridge` et rejette tout autre mode
+— un profil ne peut donc pas passer sur le seul état réel tout en
+étant faux après redémarrage. Le mode vérification (simulation)
+reste sans mutation et n’exécute pas cette vérification.
 
 ## Persistance au redémarrage
 
@@ -165,6 +177,12 @@ systemd applique
 vérification ci-dessus après chaque redémarrage, avant de démarrer les
 domaines. La persistance du *réseau* ne démarre pas les domaines
 libvirt eux-mêmes ; les démarrer explicitement comme d’habitude.
+
+Statut : il s’agit encore d’une attente — depuis l’application des
+profils NetworkManager en M1, aucun test réel de persistance au
+redémarrage n’a encore été exécuté. Considérer cette section comme
+le comportement attendu et le confirmer avec les commandes de
+vérification après le premier redémarrage réel.
 
 ## Démontage / réinitialisation (commandes root manuelles, non scriptées)
 

@@ -48,13 +48,21 @@ in the scoped sudoers drop-in `/etc/sudoers.d/90-pfsense-ha-lab`
 (documented here, installed once by hand as root):
 
 ```
-nkz ALL=(root) NOPASSWD: "/home/nkz/Projects/Projet SSR/pfsense-ha-lab/infra/kvm/root-bootstrap.sh"
+nkz ALL=(root) NOPASSWD: "/home/nkz/Projects/Projet SSR/pfsense-ha-lab/infra/kvm/root-bootstrap.sh" ""
 ```
+
+The trailing `""` is load-bearing: in sudoers it restricts the
+command to **zero arguments**, exactly matching the installed
+`/etc/sudoers.d/90-pfsense-ha-lab` rule. Without it, sudoers would
+allow that path *with any arguments*; the script's own refusal of
+every argument (exit 2) is defence-in-depth on top of the sudoers
+restriction, not a substitute for it.
 
 Security tradeoff, stated plainly:
 
 - There is **no `NOPASSWD:ALL`** and no arbitrary-command passwordless
-  sudo. Only that one reviewed script path may run passwordlessly, and
+  sudo. Only that one reviewed script path, with no arguments, may
+  run passwordlessly, and
   the script itself **refuses every argument** (exit 2) and requires
   EUID 0, so the passwordless route cannot be steered into other
   behaviour. No graphical privilege-escalation helper is used anywhere.
@@ -139,8 +147,13 @@ these checks and exits non-zero on any mismatch. In `--apply` mode it
 polls up to ~15 s for NetworkManager to settle and asserts the
 *persistent profile* properties (`bridge.stp`/`bridge.multicast-snooping`
 = no, macvlan parent/mode/`tap=no`, IPv4 methods/addresses,
-autoconnect = yes) as well as live state; for `macvlan.mode` it
-accepts parsable `2` or `bridge` and rejects any other mode.
+autoconnect = yes) as well as live state; for `macvlan.mode`,
+`nmcli -g macvlan.mode` prints the parsable enum `2` for bridge on
+NetworkManager 1.46 (this host), so the check accepts `2` or
+`bridge` and rejects any other mode — a profile therefore cannot
+pass on live state alone while being wrong after a reboot. Check
+(dry-run) mode remains non-mutating and does not run this
+verification.
 
 ## Reboot persistence expectation
 
@@ -152,6 +165,11 @@ addresses (subject to the carrier note above), and systemd applies
 above after every reboot before starting the domains. Persistence of
 the *network* does not autostart the libvirt domains themselves; start
 them explicitly as usual.
+
+Status: this is still an expectation — since the NetworkManager
+profiles were applied in M1, no live reboot-persistence test has
+been run yet. Treat this section as expected behaviour and confirm
+it with the verification commands after the first real reboot.
 
 ## Teardown / reset (manual root commands, not scripted)
 
