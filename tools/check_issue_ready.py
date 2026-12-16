@@ -45,14 +45,14 @@ def extract_linked_issues(body: str | None) -> list[int]:
 def parse_labels(payload: object) -> list[str]:
     """Extract label names from a GitHub issue payload; raise on malformed."""
     if not isinstance(payload, dict):
-        raise ValueError("issue response is not a JSON object")
+        raise TypeError("issue response is not a JSON object")
     raw = payload.get("labels")
     if not isinstance(raw, list):
-        raise ValueError("issue response has no 'labels' list")
+        raise TypeError("issue response has no 'labels' list")
     names: list[str] = []
     for item in raw:
         if not isinstance(item, dict) or not isinstance(item.get("name"), str):
-            raise ValueError("issue response has a malformed label entry")
+            raise TypeError("issue response has a malformed label entry")
         names.append(item["name"])
     return names
 
@@ -79,7 +79,7 @@ def fetch_issue_labels(
         raise RuntimeError(f"GET {url} failed: {error}") from error
     try:
         return parse_labels(payload)
-    except ValueError as error:
+    except TypeError as error:
         raise RuntimeError(f"GET {url} returned malformed labels: {error}") from error
 
 
@@ -94,7 +94,10 @@ def validate(body: str | None, fetch_labels: FetchLabels) -> list[str]:
     for number in numbers:
         try:
             labels = fetch_labels(number)
-        except Exception as error:  # fail closed on any fetch failure
+        # Fail closed on expected fetch failures: HTTP/network errors are
+        # wrapped as RuntimeError by fetch_issue_labels; OSError covers raw
+        # URLError, TypeError/ValueError cover malformed payloads.
+        except (OSError, RuntimeError, TypeError, ValueError) as error:
             errors.append(f"issue #{number}: could not fetch labels ({error})")
             continue
         if (

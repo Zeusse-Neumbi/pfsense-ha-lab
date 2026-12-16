@@ -37,11 +37,10 @@ def fetch_from(mapping):
 
 def _run_main(fetch_labels=None, env=None):
     out = io.StringIO()
-    with mock.patch.dict(os.environ, env or {}, clear=True):
-        with contextlib.redirect_stdout(out):
-            code = check_issue_ready.main(fetch_labels=fetch_labels)
+    with mock.patch.dict(os.environ, env or {}, clear=True), \
+            contextlib.redirect_stdout(out):
+        code = check_issue_ready.main(fetch_labels=fetch_labels)
     return code, out.getvalue()
-
 
 
 class TestExtractLinkedIssues(unittest.TestCase):
@@ -113,7 +112,7 @@ class TestParseLabels(unittest.TestCase):
             {"labels": ["status:ready"]},
         ]
         for payload in bad:
-            with self.assertRaises(ValueError, msg=payload):
+            with self.assertRaises(TypeError, msg=payload):
                 check_issue_ready.parse_labels(payload)
 
 
@@ -151,9 +150,9 @@ class TestFetchIssueLabels(unittest.TestCase):
         error = urllib.error.HTTPError(
             "https://api.example.test/repos/o/r/issues/42", 404, "Not Found", {}, None
         )
-        with mock.patch("urllib.request.urlopen", side_effect=error):
-            with self.assertRaises(RuntimeError):
-                check_issue_ready.fetch_issue_labels("o/r", 42, "tok")
+        with mock.patch("urllib.request.urlopen", side_effect=error), \
+                self.assertRaises(RuntimeError):
+            check_issue_ready.fetch_issue_labels("o/r", 42, "tok")
 
 
 class TestMain(unittest.TestCase):
@@ -184,9 +183,9 @@ class TestMain(unittest.TestCase):
                 mock.patch.object(
                     check_issue_ready, "fetch_issue_labels",
                     return_value=["status:ready"],
-                ) as fetch:
-            with contextlib.redirect_stdout(out):
-                code = check_issue_ready.main()
+                ) as fetch, \
+                contextlib.redirect_stdout(out):
+            code = check_issue_ready.main()
         self.assertEqual(code, 0, out.getvalue())
         fetch.assert_called_once_with("o/r", 42, "test-token",
                                        "https://api.github.com")
