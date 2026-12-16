@@ -75,7 +75,9 @@ run-id peut être réessayé.
   d'un push) : toute suppression/modification/renommage d'un chemin
   préexistant fait échouer, et les ajouts ne sont autorisés que dans un
   nouveau répertoire de run comportant un `metadata.json` valide au regard
-  du schéma.
+  du schéma. Les ajouts/mises à jour de `.gitkeep` sont ignorés ; la CI
+  exécute `--strict` (`EVIDENCE_REQUIRE_BASE=1`) : PR en merge-base (trois
+  points), push en deux points, base introuvable = échec (pas d'ignoré).
 
 ## Hash des artefacts et captures
 
