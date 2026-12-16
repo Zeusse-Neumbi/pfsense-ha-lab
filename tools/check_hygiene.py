@@ -2,15 +2,17 @@
 """Repository hygiene check over git-tracked files only (offline, stdlib).
 
 Fails if any tracked file is forbidden:
-  - any config.xml / config.xml.* (pfSense config backups)
+  - pfSense config backups: basename ``config.xml*``, ``*-config.xml`` or
+    ``*-base.xml`` (case-insensitive), except KVM domain templates under
+    ``infra/kvm/domain-*.xml``
   - disk/install artefacts: *.qcow2 *.iso *.img *.vdi *.vmdk
   - captures: *.pcap *.pcapng (hashes live in metadata.json instead)
-  - vault.yml, .env, *.env.local (secrets)
+  - vault.yml / vault.yaml, .env, .env.*, *.env.local (secrets)
 
-Also scans tracked text files for obvious secret patterns:
-  - private key blocks
-  - GitHub classic personal access tokens (ghp_ prefix)
-  - AWS access key IDs (AKIA pattern)
+Also scans tracked files for private keys, GitHub/AWS/Slack tokens and JWTs.
+Files are decoded leniently (UTF-8 ignoring errors, latin-1, plus UTF-16
+LE/BE when NUL bytes are present) so encoded secrets are not skipped, and
+``git ls-files`` failures are fail-closed errors, not an empty clean scan.
 
 And requires results/raw/ to exist.
 
@@ -34,14 +36,20 @@ SECRET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
         "private key block",
         re.compile(r"-----BEGIN " + r"(?:[A-Z0-9 ]* )?PRIVATE KEY-----"),
     ),
+    ("GitHub token (ghp_)", re.compile("gh" + r"p_[A-Za-z0-9]{20,}")),
+    ("GitHub token (gho_)", re.compile("gh" + r"o_[A-Za-z0-9]{20,}")),
+    ("GitHub token (ghu_)", re.compile("gh" + r"u_[A-Za-z0-9]{20,}")),
+    ("GitHub token (ghs_)", re.compile("gh" + r"s_[A-Za-z0-9]{20,}")),
+    ("GitHub token (ghr_)", re.compile("gh" + r"r_[A-Za-z0-9]{20,}")),
     (
-        "GitHub token (ghp_)",
-        re.compile("gh" + r"p_[A-Za-z0-9]{20,}"),
+        "GitHub token (github_pat_)",
+        re.compile("github" + r"_pat_[A-Za-z0-9_]{20,}"),
     ),
-    (
-        "AWS access key ID",
-        re.compile("AK" + r"IA[0-9A-Z]{16}"),
-    ),
+    ("AWS access key ID", re.compile("A" + r"(?:KIA|SIA)[0-9A-Z]{16}")),
+    ("Slack token", re.compile("x" + r"ox[bapers]-[A-Za-z0-9-]{10,}")),
+    ("Slack app token", re.compile("x" + r"app-[A-Za-z0-9-]{10,}")),
+    ("JWT", re.compile("ey" + r"J[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}"
+                       r"\.[A-Za-z0-9_-]{10,}")),
 ]
 
 
@@ -49,17 +57,34 @@ def forbidden_reason(path: str) -> str | None:
     """Return why a repo-relative path is forbidden, or None if allowed."""
     name = Path(path).name
     lower = name.lower()
-    if name == "config.xml" or name.startswith("config.xml."):
-        return "pfSense config backup (config.xml*) must never be committed"
+    parts = [p for p in path.replace("\\", "/").split("/") if p not in ("", ".")]
+    # Intentional KVM domain templates live only in infra/kvm/domain-*.xml.
+    if (
+        len(parts) == 3
+        and parts[0].lower() == "infra"
+        and parts[1].lower() == "kvm"
+        and lower.startswith("domain-")
+        and lower.endswith(".xml")
+    ):
+        return None
+    # config.xml.bak / fw1-config.xml.bak share the stem before ".xml".
+    stem = lower.split(".xml", 1)[0] if ".xml" in lower else ""
+    if stem == "config" or stem.endswith(("-config", "-base")):
+        return (
+            "pfSense config backup (config.xml* / *-config.xml / "
+            "*-base.xml) must never be committed (case-insensitive)"
+        )
     if lower.endswith(FORBIDDEN_SUFFIXES):
         suffix = lower[lower.rfind(".") :]
         return f"disk/capture artefact ({suffix}) must not be committed"
-    if name == "vault.yml":
-        return "Ansible vault (vault.yml) must never be committed"
-    if name == ".env":
-        return ".env file must never be committed"
-    if lower.endswith(".env.local"):
-        return "*.env.local file must never be committed"
+    if lower in ("vault.yml", "vault.yaml"):
+        return f"Ansible vault ({name}) must never be committed"
+    if (
+        lower == ".env"
+        or lower.startswith((".env.", ".env-"))
+        or lower.endswith(".env.local")
+    ):
+        return ".env / .env.* / *.env.local file must never be committed"
     return None
 
 
@@ -76,16 +101,33 @@ def scan_text(text: str, label: str) -> list[str]:
     return [f"{label}: contains {name}" for name in find_secrets(text)]
 
 
+def decode_bytes(data: bytes) -> str:
+    """Decode bytes leniently so scanning never skips a file on encoding.
+
+    latin-1 never fails and preserves ASCII tokens; UTF-16 LE/BE decodings
+    are added when NUL bytes suggest UTF-16 so encoded tokens still match.
+    """
+    parts = [data.decode("utf-8", errors="ignore"), data.decode("latin-1")]
+    if b"\x00" in data:
+        parts.append(data.decode("utf-16-le", errors="ignore"))
+        parts.append(data.decode("utf-16-be", errors="ignore"))
+    return "\n".join(parts)
+
+
 def tracked_files(root: Path) -> list[str]:
-    """Git-tracked files under root ([] outside a repo / on git failure)."""
-    result = subprocess.run(
-        ["git", "-C", str(root), "ls-files"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    """Git-tracked files under root. Raises RuntimeError if git fails."""
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(root), "ls-files"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError as exc:
+        raise RuntimeError(f"git ls-files failed for {root}: {exc}") from exc
     if result.returncode != 0:
-        return []
+        detail = (result.stderr or "").strip() or f"exit {result.returncode}"
+        raise RuntimeError(f"git ls-files failed for {root}: {detail}")
     return [line.strip() for line in result.stdout.splitlines() if line.strip()]
 
 
@@ -97,7 +139,14 @@ def check_root(
     if not (root / "results" / "raw").is_dir():
         errors.append("results/raw: directory missing")
 
-    files = tracked_files(root) if tracked is None else tracked
+    if tracked is None:
+        try:
+            files = tracked_files(root)
+        except RuntimeError as exc:
+            errors.append(f"cannot list tracked files (fail closed): {exc}")
+            return errors
+    else:
+        files = tracked
     for relpath in files:
         reason = forbidden_reason(relpath)
         if reason:
@@ -107,10 +156,11 @@ def check_root(
         if not path.is_file():
             continue
         try:
-            text = path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
-            continue  # binary / unreadable: filename rules above still apply
-        errors.extend(scan_text(text, relpath))
+            data = path.read_bytes()
+        except OSError:
+            errors.append(f"{relpath}: unreadable tracked file")
+            continue
+        errors.extend(scan_text(decode_bytes(data), relpath))
     return errors
 
 

@@ -109,7 +109,7 @@ Raw evidence lives in `results/raw/<run-id>/` and is **append-only**:
 
 Never commit secrets or sensitive lab state:
 
-- `config.xml` backups, `vault.yml`, `.env` / `*.env.local`, private keys,
+- `config.xml`/`*-config.xml`/`*-base.xml` backups (except KVM domain templates), `vault.yml`/`vault.yaml`, `.env`/`.env.*`/`*.env.local`, private keys,
   tokens, and logs containing credentials are forbidden in git
   (`tools/check_hygiene.py` fails CI if a tracked file matches).
 - Record only SHA-256 hashes of configs, never the configs themselves.
