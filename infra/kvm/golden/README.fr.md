@@ -88,8 +88,7 @@ contrôle échoue :
   `br-cloud`, `br-lan`, `br-sync` dans cet ordre (WAN/LAN/SYNC) ;
 - les deux GUI répondent HTTP 200 ;
 - `ping` atteint 10.10.20.252 et 10.10.20.253 ;
-- si `PFSENSE_PASSWORD` est défini : SSH (paramiko, clé hôte TOFU
-  dans ce réseau de lab de confiance) vers les deux nœuds, avec
+- si `PFSENSE_PASSWORD` est défini : SSH (paramiko ; clés vérifiées contre `~/.ssh/known_hosts` par défaut — l'amorcer avec `ssh-keyscan`, ou `verify --auto-add-host-key` pour un TOFU explicite) vers les deux nœuds, avec
   vérification de `vtnet0` = 10.10.10.11/.12, `vtnet1` =
   10.10.20.252/.253, `vtnet2` = 172.16.20.1/.2 et du hostname
   `fw1`/`fw2` (un FQDN de type `fw1.lab.local` est accepté). Sans
@@ -204,5 +203,6 @@ HA (CARP, pfsync, synchronisation XMLRPC) — jalons ultérieurs.
 | `verify` FAIL sur les ponts NIC | L'ordre/sources NIC du domaine a dérivé des `domain-fw*.xml` ; corriger la définition du domaine — l'ordre est contractuel pour la synchronisation XMLRPC ultérieure. |
 | Contrôles SSH `[SKIP]` | `PFSENSE_PASSWORD` non défini dans ce shell ; l'exporter pour les activer. |
 | Échec d'authentification SSH | Mauvais `PFSENSE_USER`/`PFSENSE_PASSWORD`, ou SSH non activé dans la configuration de base de l'invité. |
+| Échec de vérification de la clé hôte SSH | Clé absente de `~/.ssh/known_hosts` (RejectPolicy par défaut) ; l'amorcer (`ssh-keyscan <IP LAN>`) ou utiliser `verify --auto-add-host-key`. |
 | `paramiko`/`requests` absent | Installer selon les Prérequis ; `start`/`status` (et `verify` sans mot de passe) fonctionnent sans eux. |
 | « refusing to write … inside a git working tree » | Le répertoire de sauvegarde est dans le dépôt ; utiliser l'emplacement par défaut ou un chemin hors dépôt (voir la dérogation ci-dessus). |

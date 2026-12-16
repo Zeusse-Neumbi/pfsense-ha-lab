@@ -83,8 +83,7 @@ final summary; exits non-zero if anything failed:
   `br-cloud`, `br-lan`, `br-sync` in that order (WAN/LAN/SYNC);
 - both GUIs answer HTTP 200;
 - `ping` reaches 10.10.20.252 and 10.10.20.253;
-- if `PFSENSE_PASSWORD` is set: SSH (paramiko, host-key TOFU inside
-  this trusted lab network) into both nodes and assert
+- if `PFSENSE_PASSWORD` is set: SSH (paramiko; keys verified against `~/.ssh/known_hosts` by default — seed with `ssh-keyscan`, or `verify --auto-add-host-key` for explicit TOFU) into both nodes and assert
   `vtnet0` = 10.10.10.11/.12, `vtnet1` = 10.10.20.252/.253,
   `vtnet2` = 172.16.20.1/.2 and hostname `fw1`/`fw2`
   (a `fw1.lab.local`-style FQDN is accepted). Without the password
@@ -191,5 +190,6 @@ any HA configuration (CARP, pfsync, XMLRPC sync) — later milestones.
 | `verify` FAIL on NIC bridges | Domain NIC order/sources drifted from `domain-fw*.xml`; fix the domain definition — order is contractual for later XMLRPC sync. |
 | SSH checks `[SKIP]` | `PFSENSE_PASSWORD` unset in this shell; export it to enable them. |
 | SSH auth failure | Wrong `PFSENSE_USER`/`PFSENSE_PASSWORD`, or SSH not enabled in the guest base config. |
+| SSH host-key verification failed | Key not in `~/.ssh/known_hosts` (RejectPolicy default); seed it (`ssh-keyscan <LAN IP>`) or use `verify --auto-add-host-key`. |
 | `paramiko`/`requests` missing | Install per Prerequisites; `start`/`status` (and `verify` without a password) work without them. |
 | "refusing to write … inside a git working tree" | Backup dir is inside the repo; use the default location or a path outside it (see override above). |
