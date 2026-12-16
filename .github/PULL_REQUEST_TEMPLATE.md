@@ -20,3 +20,5 @@ Closes #
 - [ ] No secrets, `config.xml`, ISO, qcow2, or other forbidden artefacts committed
 - [ ] Branch created off `main`; this change goes through a pull request only (no direct pushes to `main`)
 - [ ] PR size ≤500 changed lines (additions+deletions, all files including binary), ideally ≤300, one concern / one leaf issue
+- [ ] Critical/Major CodeRabbit findings resolved; minor/architecture findings recorded in a review-debt issue (link: )
+- [ ] Review rounds ≤3 or documented override per CONTRIBUTING
