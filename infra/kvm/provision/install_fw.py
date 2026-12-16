@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3
 """Unattended pfSense install driver over the libvirt serial console.
 
 Reconstructed from the Dec 14-15 install helper that lived in /tmp and
@@ -11,12 +11,6 @@ was lost on reboot. The recovered helper:
 3. captured the serial log while polling ``virsh domblkinfo`` allocation
    growth as a rough install-progress signal until a deadline passed.
 
-This version keeps that behaviour (including the final ``vda`` disk-device
-name from the bus-0 virtio templates) but adds argparse, timeouts, exit
-codes, a non-destructive default for running domains, and a log location
-outside the repository. It needs no pfSense password: it only drives the
-installer on the serial console.
-
 Examples:
     python3 install_fw.py fw1 --force
     python3 install_fw.py fw2 --reuse-domain
@@ -24,6 +18,7 @@ Examples:
 
 import argparse
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -34,6 +29,16 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 STATE_DIR = Path(
     os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")
 ) / "pfsense-ha-lab"
+REBOOT_RE = re.compile(r"\b(reboot|rebooting|restarting)\b", re.IGNORECASE)
+PROGRESS_RE = re.compile(r"(welcome to pfsense|pfsense console|login:|freebsd.*(?:boot|loader))", re.IGNORECASE)
+
+
+def allocation_grew(initial: int | None, maximum: int | None, threshold: int) -> bool:
+    return maximum is not None and maximum > threshold and (initial is None or maximum > initial or initial > threshold)
+
+
+def install_succeeded(*, prompt_seen, initial_allocation, max_allocation, allocation_threshold, reboot_seen, progress_after_threshold, eof_after_threshold, capture_error=False) -> bool:
+    return not capture_error and prompt_seen and allocation_grew(initial_allocation, max_allocation, allocation_threshold) and (reboot_seen or progress_after_threshold or eof_after_threshold)
 
 
 def virsh_command(args: list[str], uri: str, use_sg: bool) -> list[str]:
@@ -85,15 +90,22 @@ def prepare_domain(args: argparse.Namespace) -> int:
 
     state = domain_state(name, args.uri, args.use_sg)
     if state is not None:
-        if state == "running" and not args.force:
+        if state != "shut off" and not args.force:
             print(
-                f"error: domain '{name}' is running; pass --force to "
+                f"error: domain '{name}' is '{state}' (not shut off); pass --force to "
                 "destroy it before reinstalling, or use --reuse-domain",
                 file=sys.stderr,
             )
             return 1
         if state == "running":
             run_virsh(["destroy", name], args.uri, args.use_sg)
+        elif state != "shut off":
+            print(
+                f"error: refusing to destroy '{name}' in state '{state}' "
+                "(--force only destroys running domains); shut it down first",
+                file=sys.stderr,
+            )
+            return 1
         run_virsh(["undefine", name], args.uri, args.use_sg)
 
     result = run_virsh(
@@ -119,7 +131,7 @@ def parse_allocation(output: str) -> int | None:
 
 
 def capture_install(args: argparse.Namespace) -> int:
-    """Attach to the serial console and capture the unattended install."""
+    """Capture the install; 0 only on install_succeeded() (see module docstring)."""
     try:
         import pexpect
     except ImportError:
@@ -130,48 +142,73 @@ def capture_install(args: argparse.Namespace) -> int:
         )
         return 1
     log_path = args.log_file
-    log_path.parent.mkdir(parents=True, exist_ok=True)
+    log_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     console_cmd = virsh_command(
         ["console", args.node], args.uri, args.use_sg
     )
     # pexpect.spawn wants the program and an argv list without the program.
     child = pexpect.spawn(
-        console_cmd[0], console_cmd[1:], timeout=15
+        console_cmd[0], console_cmd[1:], timeout=15, encoding="utf-8", codec_errors="replace"
     )
-    with open(log_path, "wb") as log_file:
+    prompt_seen = reboot_seen = progress_after_threshold = eof_after_threshold = capture_error = False
+    initial_allocation = max_allocation = None
+    log_fd = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(log_fd, "w", encoding="utf-8", errors="replace") as log_file:
         child.logfile = log_file
         try:
             child.expect(
                 "Console type", timeout=args.console_prompt_timeout
             )
+            prompt_seen = True
             print("console-type prompt -> xterm", flush=True)
             child.sendline("xterm")
-        except Exception as exc:  # pexpect.TIMEOUT / EOF
-            print(f"console-type wait failed: {exc}", flush=True)
-
-        deadline = time.time() + args.install_timeout
-        while time.time() < deadline:
+        except Exception as exc:  # pexpect.TIMEOUT / EOF: never success
+            print(f"error: console-type prompt not seen: {exc}", file=sys.stderr, flush=True)
+            child.close(force=True)
+            print(f"serial log: {log_path}")
+            return 1
+        patterns = [pexpect.TIMEOUT, pexpect.EOF, REBOOT_RE, PROGRESS_RE]
+        deadline = time.monotonic() + args.install_timeout
+        next_poll = time.monotonic()
+        while time.monotonic() < deadline:
             try:
-                child.expect(pexpect.TIMEOUT, timeout=args.poll_interval)
-            except Exception as exc:  # EOF or a closed console ends capture
-                print(f"expect ended: {exc}", flush=True)
+                index = child.expect(
+                    patterns, timeout=max(0, min(next_poll, deadline) - time.monotonic())
+                )
+            except Exception as exc:  # EOF/TIMEOUT are patterns; this is unexpected
+                print(f"error: console capture failed: {exc}", file=sys.stderr, flush=True)
+                capture_error = True
                 break
+            evidence, over = f"{child.before or ''}{child.after or ''}", max_allocation is not None and max_allocation > args.allocation_threshold
+            if index == 1:  # EOF: evidence only if allocation already crossed
+                eof_after_threshold = over
+                break
+            if index == 2 and over and REBOOT_RE.search(evidence):
+                reboot_seen = True
+            elif index == 3 and over and PROGRESS_RE.search(evidence):
+                progress_after_threshold = True
+            if time.monotonic() < next_poll:
+                continue
+            next_poll = time.monotonic() + args.poll_interval
             result = run_virsh(
                 ["domblkinfo", args.node, args.disk_device],
                 args.uri,
                 args.use_sg,
             )
-            allocation = parse_allocation(result.stdout)
+            allocation = parse_allocation(result.stdout) if result.returncode == 0 else None
             print(f"alloc={allocation}", flush=True)
-            if allocation is not None and allocation > args.allocation_threshold:
-                print(
-                    "install data present; continuing capture for reboot",
-                    flush=True,
-                )
+            if allocation is not None:
+                initial_allocation, max_allocation = (initial_allocation if initial_allocation is not None else allocation), max(max_allocation or 0, allocation)
+                if allocation > args.allocation_threshold:
+                    print("install data present; continuing capture for reboot", flush=True)
     child.close(force=True)
-    print("install capture done")
+    print(f"install capture ended: prompt_seen={prompt_seen} initial={initial_allocation} max={max_allocation} reboot={reboot_seen} progress={progress_after_threshold} eof={eof_after_threshold} capture_error={capture_error}")
     print(f"serial log: {log_path}")
-    return 0
+    if install_succeeded(prompt_seen=prompt_seen, initial_allocation=initial_allocation, max_allocation=max_allocation, allocation_threshold=args.allocation_threshold, reboot_seen=reboot_seen, progress_after_threshold=progress_after_threshold, eof_after_threshold=eof_after_threshold, capture_error=capture_error):
+        print("install capture done (does NOT prove guest booted — verify fresh boot separately)")
+        return 0
+    print("error: install capture incomplete (prompt + allocation growth + post-threshold reboot/progress/EOF required)", file=sys.stderr)
+    return 1
 
 
 def build_parser() -> argparse.ArgumentParser:

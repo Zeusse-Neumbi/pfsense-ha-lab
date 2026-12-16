@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3
 """Probe the pfSense GUI backup page (diagnostic counterpart of pfdownload).
 
 Reconstructed from the Dec 15 helper that lived in /tmp and was lost on
@@ -30,6 +30,9 @@ import re
 import sys
 import warnings
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _pfcommon import resolve_ca_verify, write_private
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 CSRF_RE = re.compile(r'__csrf_magic[^>]*value="([^"]+)"')
@@ -80,10 +83,8 @@ def is_inside(path: Path, directory: Path) -> bool:
 
 
 def save_html(path: Path, text: str) -> None:
-    """Save a debug page outside the repo with mode 0600."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
-    path.chmod(0o600)
+    """Save a debug page outside the repo with mode 0600 from creation."""
+    write_private(path, text.encode("utf-8"))
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -120,7 +121,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--ca-file",
         type=Path,
         default=None,
-        help="CA bundle to verify the GUI certificate against (optional)",
+        help="CA bundle file/dir (wins over REQUESTS_CA_BUNDLE/CURL_CA_BUNDLE env bundle)",
     )
     parser.add_argument(
         "--save-html-dir",
@@ -140,27 +141,31 @@ def main(argv: list[str] | None = None) -> int:
     base = args.base.rstrip("/")
     if args.save_html_dir is not None and is_inside(args.save_html_dir, REPO_ROOT):
         parser.error("--save-html-dir must be outside the repository")
-    if args.ca_file is not None and not args.ca_file.is_file():
-        parser.error(f"CA file not found: {args.ca_file}")
+    if args.ca_file is not None and not (args.ca_file.is_file() or args.ca_file.is_dir()):
+        parser.error(f"CA file or directory not found: {args.ca_file}")
     password = resolve_password(parser)
+    try:
+        ca_verify = resolve_ca_verify(args.ca_file)
+    except ValueError as exc:
+        parser.error(str(exc))
 
     requests = import_requests()
     session = requests.Session()
-    if args.ca_file is None:
+    if ca_verify is False:
         session.verify = False
         warnings.filterwarnings(
             "ignore", message="Unverified HTTPS request"
         )
         print(
             "warning: TLS verification disabled for the lab GUI "
-            "(self-signed certificate); pass --ca-file to verify",
+            "(self-signed certificate); pass --ca-file or set REQUESTS_CA_BUNDLE/CURL_CA_BUNDLE to verify",
             file=sys.stderr,
         )
     else:
-        session.verify = str(args.ca_file)
+        session.verify = ca_verify
 
     try:
-        page = session.get(base + "/index.php", timeout=args.timeout)
+        page = session.get(base + "/index.php", timeout=args.timeout, verify=ca_verify)
         page.raise_for_status()
         csrf = extract_csrf(page.text, "login page")
         print(f"login csrf found: {bool(csrf)}")
@@ -172,15 +177,25 @@ def main(argv: list[str] | None = None) -> int:
                 "__csrf_magic": csrf,
                 "login": "Login",
             },
-            timeout=args.timeout,
+            timeout=args.timeout, verify=ca_verify,
         )
+        after_login.raise_for_status()
         print(f"after login: {after_login.status_code} {after_login.url}")
         backup_page = session.get(
-            base + "/diag_backup.php", timeout=args.timeout
+            base + "/diag_backup.php", timeout=args.timeout, verify=ca_verify
         )
         backup_page.raise_for_status()
+        auth_failed = "usernamefld" in backup_page.text  # still login form
     except (requests.RequestException, RuntimeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    if args.save_html_dir is not None:
+        save_html(args.save_html_dir / "pf-after-login.html", after_login.text)
+        save_html(args.save_html_dir / "pf-backup.html", backup_page.text)
+        print(f"saved HTML dumps under {args.save_html_dir}")
+    if auth_failed:
+        print("error: login failed (backup page still shows login form); check PFSENSE_USER/PFSENSE_PASSWORD", file=sys.stderr)
         return 1
 
     print(
@@ -190,11 +205,6 @@ def main(argv: list[str] | None = None) -> int:
         print(f" input: {field}")
     for field in re.findall(r'<select[^>]*name="([^"]+)"', backup_page.text):
         print(f" select: {field}")
-
-    if args.save_html_dir is not None:
-        save_html(args.save_html_dir / "pf-after-login.html", after_login.text)
-        save_html(args.save_html_dir / "pf-backup.html", backup_page.text)
-        print(f"saved HTML dumps under {args.save_html_dir}")
     return 0
 
 

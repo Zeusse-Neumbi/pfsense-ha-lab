@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3
 """Run one command on a pfSense node over SSH (paramiko).
 
 Reconstructed from the Dec 15 helper that lived in /tmp and was lost on
@@ -27,9 +27,53 @@ README.en.md in this directory.
 """
 
 import argparse
+import contextlib
 import getpass
 import os
 import sys
+import threading
+from pathlib import Path
+
+
+def read_channels(stdout, stderr, channel=None) -> tuple[bytes, bytes]:
+    if channel is None:
+        channel = getattr(stdout, "channel", None) or getattr(stderr, "channel", None)
+    chunks, errors = {}, {}
+    def drain(name, stream):
+        try:
+            chunks[name] = stream.read()
+        except Exception as exc:  # re-raised in caller thread
+            errors[name] = exc
+    threads = [threading.Thread(target=drain, args=("stdout", stdout), daemon=True), threading.Thread(target=drain, args=("stderr", stderr), daemon=True)]
+    for thread in threads:
+        thread.start()
+    try:
+        while any(t.is_alive() for t in threads):
+            for thread in threads:
+                thread.join(timeout=0.1)
+            if errors:
+                break
+    except BaseException:
+        if channel is not None:
+            with contextlib.suppress(Exception):
+                channel.close()
+        raise
+    if errors:
+        if channel is not None:
+            with contextlib.suppress(Exception):
+                channel.close()
+        raise next(iter(errors.values()))
+    return chunks.get("stdout", b""), chunks.get("stderr", b"")
+
+
+def prepare_tofu_known_hosts(path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if not path.exists():
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        try:
+            os.fchmod(fd, 0o600)
+        finally:
+            os.close(fd)
 
 
 def resolve_password(parser: argparse.ArgumentParser) -> str:
@@ -129,10 +173,14 @@ def main(argv: list[str] | None = None) -> int:
 
     client = paramiko.SSHClient()
     client.load_system_host_keys()
+    known_hosts = Path(os.path.expanduser("~/.ssh/known_hosts"))
+    if args.auto_add_host_key:
+        try:
+            prepare_tofu_known_hosts(known_hosts)
+        except OSError:
+            pass  # the connect below fails loudly instead
     try:
-        client.load_host_keys(
-            os.path.expanduser("~/.ssh/known_hosts")
-        )
+        client.load_host_keys(str(known_hosts))
     except OSError:
         pass  # verification will fail loudly for unknown hosts below
     if args.auto_add_host_key:
@@ -158,9 +206,15 @@ def main(argv: list[str] | None = None) -> int:
         _stdin, stdout, stderr = client.exec_command(
             command, timeout=args.command_timeout
         )
-        out_text = stdout.read().decode(errors="replace")
-        err_text = stderr.read().decode(errors="replace")
+        out_bytes, err_bytes = read_channels(
+            stdout, stderr, channel=getattr(stdout, "channel", None)
+        )
+        out_text = out_bytes.decode(errors="replace")
+        err_text = err_bytes.decode(errors="replace")
         status = stdout.channel.recv_exit_status()
+    except KeyboardInterrupt:
+        client.close()  # read_channels already closed the channel (daemon readers)
+        raise
     except Exception as exc:
         print(f"SSH COMMAND FAIL {args.host}: {exc}", file=sys.stderr)
         client.close()
