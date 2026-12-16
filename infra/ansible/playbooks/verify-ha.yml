@@ -67,12 +67,15 @@
       ansible.builtin.assert:
         that:
           - pf_rules.rc == 0
-          - pf_rules.stdout is search('proto pfsync from 172\.16\.20\.0/30')
-          - pf_rules.stdout is search('proto tcp from 172\.16\.20\.0/30 .*port = (https|443)')
-          - pf_rules.stdout is search('proto icmp from 172\.16\.20\.0/30 .*icmp-type echoreq')
+          # pfSense prints NET:opt1 as the <OPT1__NETWORK> alias token on the
+          # live ruleset; accept the expanded subnet too. Labels identify the
+          # exact rule, and IP:opt1 shows up as the interface IP literal.
+          - 'pf_rules.stdout is search("pass in quick on vtnet2 inet proto pfsync from (?:<OPT1__NETWORK>|172\.16\.20\.0/30) to any no state.*label .*USER_RULE: HA pfsync SYNC")'
+          - 'pf_rules.stdout is search("pass in quick on vtnet2 inet proto tcp from (?:<OPT1__NETWORK>|172\.16\.20\.0/30) to 172\.16\.20\.[12] port = (?:https|443).*label .*USER_RULE: HA XMLRPC SYNC")'
+          - 'pf_rules.stdout is search("pass in quick on vtnet2 inet proto icmp from (?:<OPT1__NETWORK>|172\.16\.20\.0/30) to any icmp-type echoreq.*label .*USER_RULE: HA ping SYNC")'
         fail_msg: >-
-          missing pfsync/TCP 443/ICMP echo pass rules from the SYNC subnet
-          172.16.20.0/30 in `pfctl -sr` on {{ inventory_hostname }}
+          missing pfsync/TCP 443/ICMP echo pass rules on vtnet2 for the SYNC
+          subnet in `pfctl -sr` on {{ inventory_hostname }}
           (rc={{ pf_rules.rc }}).
 
     - name: Read the pfsync interface status
