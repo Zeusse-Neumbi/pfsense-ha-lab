@@ -4,9 +4,11 @@ Status: **current plan of record** for closing the gap between the written
 design and the lab as it actually exists on the host. Epic: **#1**.
 Documentation truth pass: **#2**. Evidence rules for every run claimed under
 this plan: [`docs/en/06-evidence-policy.md`](06-evidence-policy.md).
-**M0 and M1 are complete (2026-12-15; #9–#12 closed); next is M2 (#13/#14),
-in parallel with M3.** A live host-reboot persistence test is still pending
-(profiles/sysctl are persisted; do not claim full G1 reboot proof yet).
+**M0, M1 and M2 are complete (M0/M1 2026-12-15; M2 verified 2026-12-16;
+#13/#14 verified); next is M3 (#15–#17).** Live host-reboot persistence was
+verified on 2026-12-16 (profiles/shims, `ip_forward` and the lab NAT service
+came up automatically); container reachability on LAN/cloud is still pending
+(#17), so full G1 proof is not claimed.
 
 > French twin: [`docs/fr/05-remediation-plan.md`](../fr/05-remediation-plan.md)
 
@@ -40,10 +42,13 @@ in parallel with M3.** A live host-reboot persistence test is still pending
   M1 replaced them with the persisted profiles above. With the VMs shut off
   the bridges are `DOWN`/`NO-CARRIER` and the shims `LOWERLAYERDOWN` (no
   `inet` until a VM provides carrier, then they reconnect automatically —
-  live-verified with a fw1 test start). No host NAT exists yet (M2/#13) and
-  no satellite containers are deployed (#17 decision approved; build still
-  pending). A live host-reboot persistence test has **not** been run yet:
-  profiles/sysctl are persisted, but full G1 reboot proof is still pending.
+  live-verified with a fw1 test start). Host NAT now exists and is persisted
+  (M2/#13 verified 2026-12-16: `pfsense-ha-lab-nat.service`, masquerade for
+  10.10.10.0/24 on `cloud-shim`), and no satellite containers are deployed
+  (#17 decision approved; build still pending). A live host-reboot
+  persistence test was run on 2026-12-16: profiles/shims, `ip_forward` and
+  the NAT service came up automatically; container reachability on LAN/cloud
+  is still pending, so full G1 proof is not claimed.
   See the verified facts in
   [`docs/en/00-host-inventory.md`](00-host-inventory.md).
 - **No experiment evidence yet.** Golden snapshots exist, but there is no
@@ -57,10 +62,10 @@ in parallel with M3.** A live host-reboot persistence test is still pending
   longer held on 2026-12-15. This plan, #2, was the correction, and the M1
   status above supersedes its pre-M1 framing.
 - **Binding constraints have moved.** Disk (and RAM) are no longer the scarce
-  resources (see inventory). Persistence basics and the privileged-bootstrap
-  path are delivered by M1; what blocks trustworthy work now is **M2
-  NAT/connectivity** (#13/#14) and **M3 HA configuration** (#15–#17), plus the
-  still-pending live reboot-persistence test above.
+  resources (see inventory). Persistence basics, the privileged-bootstrap
+  path (M1) and NAT/connectivity (M2, verified 2026-12-16) are delivered; what
+  blocks trustworthy work now is **M3 HA configuration** (#15–#17) and the
+  still-undeployed satellite containers (#17).
 
 ## 2. Remediation principles
 
@@ -122,17 +127,17 @@ explicitly re-scoped (§6).
 
 | Issue | Priority | Work |
 |---|---|---|
-| #9 | P0 | Persistent, idempotent host network: `br-lan`/`br-cloud`/`br-sync` + `lan-shim`/`cloud-shim` defined in version-controlled config (NetworkManager, as recorded in the inventory/runbook), applied idempotently — **closed 2026-12-15**: profiles `lab-br-lan`/`lab-br-sync`/`lab-br-cloud`/`lab-lan-shim`/`lab-cloud-shim` persisted with `autoconnect=yes`, STP/multicast snooping off, sysctl `ip_forward=1` persisted; live reboot test still pending, so full G1 reboot proof is not claimed |
+| #9 | P0 | Persistent, idempotent host network: `br-lan`/`br-cloud`/`br-sync` + `lan-shim`/`cloud-shim` defined in version-controlled config (NetworkManager, as recorded in the inventory/runbook), applied idempotently — **closed 2026-12-15**: profiles `lab-br-lan`/`lab-br-sync`/`lab-br-cloud`/`lab-lan-shim`/`lab-cloud-shim` persisted with `autoconnect=yes`, STP/multicast snooping off, sysctl `ip_forward=1` persisted; live reboot persistence verified 2026-12-16 (see M2 evidence), container reachability still pending, so full G1 proof is not claimed |
 | #10 | P0 | Restore VMs/backups and take golden snapshots: bring FW1/FW2 up with their base configs (or rebuild per #7), verify, then snapshot `fw1-clean`, `fw2-clean` and combined `fw-clean` — **closed 2026-12-15**: golden `verify` 10 PASS / 0 FAIL / 0 SKIP, config backups exported outside the repo (`…/backups/20261215T102415Z`, `SHA256SUMS` verified), snapshots `fw1-clean`/`fw2-clean`/`fw-clean` on both domains, VMs left shut off |
 | #11 | P0 | Provisioning scripts in repo: every host/VM-affecting step from the lost ephemeral session re-created as reviewed scripts in `infra/` (check-only default, explicit apply), nothing rebuilt only in `/tmp` — **closed/delivered 2026-12-15**: scripts committed under `infra/kvm/provision/` |
 | #12 | P0 | Single reviewed root bootstrap path: one audited root entry point (passwordless-scoped or operator-run, per §6 decision) replacing repeated GUI `pkexec` dialogs — **closed/delivered and executed 2026-12-15**: single no-argument `infra/kvm/root-bootstrap.sh` under scoped sudoers `/etc/sudoers.d/90-pfsense-ha-lab` (exact path only, no `NOPASSWD:ALL`, no `pkexec`); installed missing packages, rerun idempotent |
 
-### M2 — Cloud connectivity & tooling — **open (next)**
+### M2 — Cloud connectivity & tooling — **complete and verified 2026-12-16; #13/#14 verified**
 
 | Issue | Priority | Work |
 |---|---|---|
-| #13 | P0* | NAT/Internet path diagnosis and fix: investigate Docker/libvirt `FORWARD` drop semantics (`DOCKER-USER` chain), zero-reply symptoms; prove the path with `tcpdump`/`conntrack` on host and pfSense; persist the corrected rules in repo (nftables). *P0 for any Internet/DNS/apt/`pfSense-pkg` claim; core E02/E03 (§4) can run without external Internet. |
-| #14 | P1 | pfSense-pkg `sudo` / Ansible prerequisites: make the `pfsensible.core` automation path work on the pfSense guests (e.g. pkg-sudo prerequisite) reproducibly, recorded as scripts/playbooks in repo |
+| #13 | P0* | NAT/Internet path diagnosis and fix: investigate Docker/libvirt `FORWARD` drop semantics (`DOCKER-USER` chain), zero-reply symptoms; prove the path with `tcpdump`/`conntrack` on host and pfSense; persist the corrected rules in repo (nftables). *P0 for any Internet/DNS/apt/`pfSense-pkg` claim; core E02/E03 (§4) can run without external Internet. — **verified 2026-12-16**: root cause was no host masquerade/forward rule for 10.10.10.0/24 (`cloud-nat.nft` never applied); persisted as `pfsense-ha-lab-nat.service` and reboot-persistence verified, guest DNS/TCP/HTTPS checks passed; evidence `results/raw/20261216T133414Z-m2-r01/` (`host-nat-diagnosis.txt`, `guest-connectivity.txt`, `reboot-persistence.txt`), config backup `20261216T133613Z` SHA-256 fw1 `118c5f4a06abbe358b1218120b7f7cc43c330354a212dee41f3584bfa830f0f0`, fw2 `f90d05ab8460d27da861d0502e449473e81c9757726bd1dcf2e6e934c7a595e4` |
+| #14 | P1 | pfSense-pkg `sudo` / Ansible prerequisites: make the `pfsensible.core` automation path work on the pfSense guests (e.g. pkg-sudo prerequisite) reproducibly, recorded as scripts/playbooks in repo — **verified 2026-12-16**: offline sudo side-load with pinned SHA-256 packages on both nodes (repo DNS had no A/AAAA record), `check-ha.yml` exit 0 with `fw1`/`fw2` PLAY RECAP `ok=7 changed=0 failed=0`; pins in `infra/ansible/pfsense-packages.yml` and `requirements.yml` |
 
 ### M3 — HA configuration & services
 
@@ -167,15 +172,16 @@ explicitly re-scoped (§6).
 - **No experiments until M3 HA configuration is done — and G1/G2 evidence is
   complete.** M0/M1 implementation is complete (2026-12-15: persistent
   NetworkManager profiles/sysctl, provisioning + scoped bootstrap, golden
-  verify 10/10, golden snapshots/backups, VMs left shut off), but the live
-  host-reboot persistence test for G1 has not been run yet and the satellite
-  containers are undeployed, so full G1 proof must not be claimed. E01 still
+  verify 10/10, golden snapshots/backups, VMs left shut off; M2 verified
+  2026-12-16), and the live host-reboot persistence test for G1 ran on
+  2026-12-16, but the satellite containers are undeployed, so full G1 proof
+  must not be claimed. E01 still
   needs working HA (#15) before it can run. An experiment run on ephemeral
   host state cannot be repeated, so it would not be evidence.
 - **Critical path:** `M0 → M1 (done) → M3 → M4 → M5`, with **M2 diagnosis
-  (#13/#14, open/next) in parallel with M3**. M2 must finish before any claim
-  that needs the Internet (package installs, external DNS, cloud
-  reachability), but it does not block core CARP/pfsync failover work.
+  (#13/#14) verified 2026-12-16**. Internet-dependent claims (package
+  installs, external DNS, cloud reachability) are unblocked; M3 remains the
+  next milestone.
 - **E01 before E02–E07.** E01 (#19) is the baseline/XMLRPC proof that steady
   state and sync work; every later experiment restores from the state E01
   validates. Within M4, run in numeric order unless an issue records a
@@ -209,7 +215,7 @@ is passed only with that evidence linked from its issue/PR.
 | Gate | Criterion (protocol) | Closing issue(s) | Evidence required |
 |---|---|---|---|
 | G0 host | KVM/libvirt present; inventory recorded; disk headroom re-checked | #2, #8, #10 | Verified 2026-12-15 inventory (this repo); `virsh -c qemu:///system list --all` showing `fw1`/`fw2` defined; disk figures showing headroom |
-| G1 bridges | `br-lan`/`br-sync`/`br-cloud` + shims persist; throwaway container reachable on LAN and cloud | #9, #11, #12 | Version-controlled network config in repo (done in M1: NM profiles `lab-*` autoconnect + sysctl persisted, verified with VMs off / fw1 test start); **`ip -br link`/`ip addr` after a live reboot still pending** (persistence proof not yet run — do not claim full G1); container ping/DNS log via `br-lan` and `br-cloud` still pending (containers undeployed, #17) |
+| G1 bridges | `br-lan`/`br-sync`/`br-cloud` + shims persist; throwaway container reachable on LAN and cloud | #9, #11, #12 | Version-controlled network config in repo (done in M1: NM profiles `lab-*` autoconnect + sysctl persisted, verified with VMs off / fw1 test start); **live reboot persistence verified 2026-12-16** (`ip -br link`/`ip addr`, `ip_forward=1`, `pfsense-ha-lab-nat.service` auto-started; see `results/raw/20261216T133414Z-m2-r01/reboot-persistence.txt`); container ping/DNS log via `br-lan` and `br-cloud` still pending (containers undeployed, #17) |
 | G2 golden FW1/FW2 | Fresh installs, identical interface order, SYNC pings both ways | #7, #10, #11 | Rebuild record (#7); snapshots `fw1-clean`, `fw2-clean`, `fw-clean` listed by `virsh snapshot-list` (**done 2026-12-15**, golden verify 10 PASS / 0 FAIL / 0 SKIP); SYNC ping both ways; config SHA-256 recorded (never `config.xml` in git; backups outside repo, `…/backups/20261215T102415Z`, `SHA256SUMS` verified) |
 | G3 pfsync | Both Filter Host IDs in state-sync status on both nodes | #15 | Status output/screenshots on FW1 and FW2 showing both IDs (`1` and `2`) |
 | G4 XMLRPC | Alias created on FW1 appears on FW2 | #15, proven by #19 | Alias-created-on-FW1 / appears-on-FW2 log with timestamps (E01 poll log) |
@@ -259,15 +265,17 @@ is passed only with that evidence linked from its issue/PR.
   (#9/#11/#12, scoped bootstrap executed), FW1/FW2 were verified (10 PASS /
   0 FAIL / 0 SKIP) and golden snapshots `fw1-clean`/`fw2-clean`/`fw-clean`
   plus outside-repo config backups exist (#10), VMs left shut off, SYNC
-  pinging both ways evidenced in the golden run (G2). **Still pending under
-  M1/G1:** the live host-reboot persistence test (profiles/sysctl are
-  persisted, but that reboot run has not been done — full G1 reboot proof
-  not claimed) and container reachability on LAN/cloud (containers
-  undeployed, M3/#17).
+  pinging both ways evidenced in the golden run (G2). **Reboot persistence
+  verified 2026-12-16** (profiles/shims, `ip_forward`, NAT service);
+  **still pending under G1:** container reachability on LAN/cloud
+  (containers undeployed, M3/#17).
 - **M2 done when:** #13 path is proven with `tcpdump`/`conntrack` captures
   attached to the issue and the fix persisted in repo (no zero-reply mystery
   remains unexplained), and #14 Ansible/`pfsensible.core` prerequisites run
   reproducibly against both guests.
+  **M2 verified 2026-12-16:** #13 path proven (evidence
+  `results/raw/20261216T133414Z-m2-r01/`) with the fix persisted, and #14
+  ran read-only on both guests (`changed=0`).
 - **M3 done when:** G3–G5 are evidenced and `ha-working` exists (#15), G6 is
   evidenced and `services-ready` exists (#16), satellite containers run at
   their fixed IPs (#17), and the instructor decision in §6.1 is recorded
