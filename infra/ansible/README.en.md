@@ -34,7 +34,7 @@ packages, so both were downloaded from
 ## Run the read-only checks
 
     cd infra/ansible
-    cp inventory.example.ini inventory.ini   # git-ignored
+    [ -e inventory.ini ] || cp inventory.example.ini inventory.ini   # git-ignored
     [ -e vault.yml ] || ansible-vault create vault.yml
     ansible-playbook -i inventory.ini -e @vault.yml --ask-vault-pass playbooks/check-ha.yml
 

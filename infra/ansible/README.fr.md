@@ -35,7 +35,7 @@ les paquets : les deux ont été téléchargés depuis
 ## Lancer les vérifications en lecture seule
 
     cd infra/ansible
-    cp inventory.example.ini inventory.ini   # ignoré par Git
+    [ -e inventory.ini ] || cp inventory.example.ini inventory.ini   # ignoré par Git
     [ -e vault.yml ] || ansible-vault create vault.yml
     ansible-playbook -i inventory.ini -e @vault.yml --ask-vault-pass playbooks/check-ha.yml
 
