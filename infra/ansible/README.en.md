@@ -18,7 +18,9 @@ pfsensible.core 0.8.0, sudo 1.9.14p3, pfSense-pkg-sudo 0.3_8.
 | `playbooks/check-ha.yml` | Read-only: baseline config assertions + sudo prerequisite checks; every task reports `changed=0` |
 | `playbooks/ha-sync.yml` | Applies the HA baseline (PR1): pfsync over SYNC (`opt1`) with a per-node host ID and peer, plus the three SYNC pass rules (pfsync, XMLRPC 443, ICMP echo); idempotent, no XMLRPC target or CARP yet |
 | `playbooks/ha-xmlrpc.yml` | Configures the XMLRPC configuration sync on the primary only (PR2: target `172.16.20.2`, `admin`, aliases) and measures an alias propagation probe (create, sync, latency assertion, always cleanup); the hasync task is idempotent |
-| `playbooks/verify-ha.yml` | Read-only: checks the hasync/pfsync baseline, the XMLRPC sync direction (target/credentials on fw1, passive fw2), the loaded SYNC rules, `pfsync0` interface/peer and peer reachability |
+| `playbooks/ha-carp.yml` | Applies the CARP VIPs (PR3): LAN `10.10.20.254/24` vhid 1 and WAN `10.10.10.254/24` vhid 2 on fw1 with advskew 1, enables rule and VIP synchronization, triggers the XMLRPC sync only when needed and asserts fw2 received both VIPs with advskew 101 (BACKUP) while fw1 is MASTER |
+| `playbooks/tasks/verify-carp.yml` | Read-only CARP runtime assertions shared by `ha-carp.yml` and `verify-ha.yml`: role (fw1 MASTER, fw2 BACKUP), advskew (1/101), vhid/address per interface, no INIT, and `carp.allow`/`demotion`/`preempt` |
+| `playbooks/verify-ha.yml` | Read-only: checks the hasync/pfsync baseline, the XMLRPC sync direction (target/credentials on fw1, passive fw2), the rule/VIP sync flags, the loaded SYNC rules, `pfsync0` interface/peer, peer reachability, the CARP VIP configuration and the CARP runtime state |
 | `pfsense-packages.yml` | Offline mirror base and pinned sudo packages (file names, versions, sha256) |
 
 ## Offline sudo side-load
@@ -91,8 +93,32 @@ attempts). The hasync task reports `changed=0` on the rerun; the probe
 create/remove/rewrite tasks do change on every run by design. `--check`
 only previews the hasync diff: the probe is skipped.
 
+## Apply and verify the CARP VIPs (PR3)
+
+`ha-carp.yml` creates the two CARP VIPs on the primary: LAN
+`10.10.20.254/24` (vhid 1) and WAN `10.10.10.254/24` (vhid 2), with
+`advbase 1` and `advskew 1`, using
+`vault_carp_password | default(ansible_password)`. It also turns on the
+firewall rule and virtual IP synchronization, then triggers the XMLRPC sync
+only when the primary changed or fw2 is missing a VIP (a rerun is
+`changed=0`). It polls fw2's configuration and asserts both VIPs arrived
+with **advskew 101** (`rc.filter_synchronize` adds 100 on the secondary),
+then asserts the live state on both nodes:
+
+    ansible-playbook -i inventory.ini -e @vault.yml --ask-vault-pass playbooks/ha-carp.yml
+    ansible-playbook -i inventory.ini -e @vault.yml --ask-vault-pass playbooks/ha-carp.yml  # changed=0
+    ansible-playbook -i inventory.ini -e @vault.yml --ask-vault-pass playbooks/verify-ha.yml
+
+Verified on the live pair (2026-12-16): fw1 is MASTER on both VIPs
+(vhid 1 on LAN `vtnet1`, vhid 2 on WAN `vtnet0`, advskew 1) and fw2 is
+BACKUP on both with advskew 101; no INIT and no double master,
+`carp.allow=1`, `carp.demotion=0`, `carp.preempt=1` on both. Never run the
+VIP module on fw2 with advskew 1: it stores 101 after the sync, and
+lowering it to 1 would make both nodes MASTER. fw2 is only read and
+asserted.
+
 Keep secrets in the git-ignored `vault.yml` only, never in `inventory.ini`
 or `inventory.example.ini`.
 Never run a GUI save and an Ansible apply concurrently on synced objects;
 snapshot (`ha-working`) first. The pfsensible modules do not trigger XMLRPC
-sync by themselves: the `pfsense_rewrite_config` handler does.
+sync by themselves: a `pfsense_rewrite_config` task does.

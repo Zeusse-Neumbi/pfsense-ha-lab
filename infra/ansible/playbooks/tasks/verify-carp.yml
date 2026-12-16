@@ -1,0 +1,56 @@
+---
+# Read-only CARP runtime assertions, shared by ha-carp.yml and verify-ha.yml.
+# The caller sets, per firewall:
+#   carp_vips   - list of {address, interface, vhid, if}
+#   carp_role   - MASTER on fw1, BACKUP on fw2
+#   carp_advskew - 1 on fw1, 101 on fw2 (rc.filter_synchronize adds 100)
+# Every task reports changed=0 and never writes.
+- name: Read the CARP interface status
+  ansible.builtin.command:
+    cmd: "ifconfig {{ item.if }}"
+  loop: "{{ carp_vips }}"
+  register: carp_if
+  # Let CARP settle after a sync: poll the expected role for a few seconds.
+  until: "carp_if.stdout is search('carp: ' ~ carp_role)"
+  retries: 5
+  delay: 1
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Assert the CARP role, skew and address on each interface
+  ansible.builtin.assert:
+    that:
+      - item.rc == 0
+      - "item.stdout is search('vhid ' ~ item.item.vhid)"
+      - "item.stdout is search('advskew ' ~ carp_advskew)"
+      - "item.stdout is search('carp: ' ~ carp_role)"
+      - "item.stdout is not search('carp: INIT')"
+      - "item.stdout is search(item.item.address | regex_escape)"
+    fail_msg: >-
+      {{ item.item.if }} on {{ inventory_hostname }} is not
+      {{ carp_role }}/advskew {{ carp_advskew }} for vhid {{ item.item.vhid }}
+      with {{ item.item.address }}:
+      {{ item.stdout | default('') }}
+  loop: "{{ carp_if.results }}"
+  loop_control:
+    label: "{{ item.item.if }} vhid {{ item.item.vhid }}"
+
+- name: Read the CARP kernel settings
+  ansible.builtin.command:
+    cmd: sysctl net.inet.carp.allow net.inet.carp.demotion net.inet.carp.preempt
+  register: carp_sysctl
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Assert CARP is allowed, not demoted and preempts
+  ansible.builtin.assert:
+    that:
+      - carp_sysctl.rc == 0
+      - "'net.inet.carp.allow: 1' in carp_sysctl.stdout"
+      - "'net.inet.carp.demotion: 0' in carp_sysctl.stdout"
+      - "'net.inet.carp.preempt: 1' in carp_sysctl.stdout"
+    fail_msg: >-
+      CARP kernel settings mismatch on {{ inventory_hostname }} (expected
+      allow=1, demotion=0, preempt=1): {{ carp_sysctl.stdout | default('') }}

@@ -1,0 +1,132 @@
+---
+# PR3 of M3 issue #15: CARP virtual IPs on the HA pair, propagated by XMLRPC.
+#
+#   10.10.20.254/24 vhid 1 on lan  -> shared LAN gateway (fw1: advskew 1)
+#   10.10.10.254/24 vhid 2 on wan  -> shared WAN gateway (fw1: advskew 1)
+#
+# fw1 (primary) owns the VIP definitions. fw2 receives them through the XMLRPC
+# configuration sync, and rc.filter_synchronize adds 100 to advskew on the
+# secondary (capped at 254): fw2 stores and runs advskew 101 and stays BACKUP
+# while fw1 is MASTER. Never run the VIP module on fw2 with advskew 1, that
+# would make it MASTER too (double master): fw2 is only read and asserted here.
+#
+# Idempotence: a rerun reports changed=0. pfsense_rewrite_config always reports
+# a change, so it only runs when the primary changed or fw2 is missing a VIP.
+- name: CARP VIPs and synchronization flags on the primary
+  hosts: fw1
+  gather_facts: false
+  become: true
+  vars:
+    # Keep in sync with playbooks/verify-ha.yml and the address plan.
+    carp_vip_defs:
+      - {address: 10.10.20.254/24, interface: lan, vhid: 1, descr: "LAN CARP VIP"}
+      - {address: 10.10.10.254/24, interface: wan, vhid: 2, descr: "WAN CARP VIP"}
+    carp_advbase: 1
+    carp_advskew_primary: 1
+  tasks:
+    - name: Enable firewall rule and virtual IP synchronization
+      pfsensible.core.pfsense_hasync:
+        # Omitted options are preserved: pfsync, XMLRPC target/credentials and
+        # synchronizealiases stay as configured by the PR1 and PR2 playbooks.
+        synchronizerules: true
+        synchronizevirtualip: true
+      register: hasync_carp
+
+    - name: Create the CARP VIPs on the primary
+      pfsensible.core.pfsense_virtual_ip_carp:
+        address: "{{ item.address }}"
+        interface: "{{ item.interface }}"
+        vhid: "{{ item.vhid }}"
+        advbase: "{{ carp_advbase }}"
+        advskew: "{{ carp_advskew_primary }}"
+        # The password is a no_log argument and is stripped from the diff.
+        password: "{{ vault_carp_password | default(ansible_password) }}"
+        descr: "{{ item.descr }}"
+        state: present
+      loop: "{{ carp_vip_defs }}"
+      loop_control:
+        label: "{{ item.address }} vhid {{ item.vhid }}"
+      register: carp_vips_result
+
+    - name: Read the virtual IPs already present on the secondary
+      pfsensible.core.pfsense_config_info:
+        paths:
+          - virtualip/vip
+      delegate_to: fw2
+      register: fw2_vips_before
+
+    - name: Decide whether a configuration sync is needed
+      ansible.builtin.set_fact:
+        carp_sync_needed: >-
+          {{ (hasync_carp is changed) or (carp_vips_result is changed) or
+             ((fw2_vips_before.config['virtualip/vip'] | default([], true)) | length < (carp_vip_defs | length)) }}
+
+    # write_config starts the XMLRPC sync on fw1: no write happens in check mode.
+    - name: Trigger the XMLRPC configuration sync
+      pfsensible.core.pfsense_rewrite_config:
+      when: carp_sync_needed | bool
+
+- name: Wait for the synchronized CARP VIPs on the secondary
+  hosts: fw2
+  gather_facts: false
+  become: true
+  vars:
+    # rc.filter_synchronize adds 100 to the primary advskew on the secondary.
+    secondary_advskew: "101"
+    expected_secondary_vips:
+      - {address: 10.10.20.254, interface: lan, vhid: "1"}
+      - {address: 10.10.10.254, interface: wan, vhid: "2"}
+  tasks:
+    - name: Poll the synchronized virtual IPs
+      pfsensible.core.pfsense_config_info:
+        paths:
+          - virtualip/vip
+      register: fw2_vips
+      until: >-
+        (fw2_vips.config['virtualip/vip'] | default([], true)
+         | selectattr('vhid', 'in', expected_secondary_vips | map(attribute='vhid') | list)
+         | list | length) == (expected_secondary_vips | length)
+      retries: 15
+      delay: 2
+      changed_when: false
+      failed_when: false
+      when: not ansible_check_mode
+
+    - name: Assert the secondary received both VIPs with advskew 101
+      vars:
+        secondary_vips: "{{ fw2_vips.config['virtualip/vip'] | default([], true) }}"
+      ansible.builtin.assert:
+        that:
+          - secondary_vips | selectattr('mode', 'equalto', 'carp') | list | length == 2
+          - >-
+            secondary_vips | selectattr('vhid', 'equalto', item.vhid)
+            | selectattr('subnet', 'equalto', item.address)
+            | selectattr('subnet_bits', 'equalto', '24')
+            | selectattr('interface', 'equalto', item.interface)
+            | selectattr('advbase', 'equalto', '1')
+            | selectattr('advskew', 'equalto', secondary_advskew)
+            | list | length == 1
+        fail_msg: >-
+          fw2 is missing {{ item.address }}/24 vhid {{ item.vhid }} on
+          {{ item.interface }} with advskew {{ secondary_advskew }}:
+          got {{ secondary_vips | map(attribute='vhid') | list }} vhid(s),
+          {{ secondary_vips | map(attribute='advskew') | list }} advskew(s).
+      loop: "{{ expected_secondary_vips }}"
+      loop_control:
+        label: "{{ item.address }} vhid {{ item.vhid }}"
+      when: not ansible_check_mode
+
+- name: CARP status on both nodes
+  hosts: firewalls
+  gather_facts: false
+  become: true
+  vars:
+    carp_role: "{{ 'MASTER' if inventory_hostname == 'fw1' else 'BACKUP' }}"
+    carp_advskew: "{{ '1' if inventory_hostname == 'fw1' else '101' }}"
+    carp_vips:
+      - {address: 10.10.20.254, interface: lan, vhid: "1", if: vtnet1}
+      - {address: 10.10.10.254, interface: wan, vhid: "2", if: vtnet0}
+  tasks:
+    - name: Verify the CARP runtime state
+      ansible.builtin.include_tasks: tasks/verify-carp.yml
+      when: not ansible_check_mode
