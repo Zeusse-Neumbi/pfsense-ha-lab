@@ -37,10 +37,14 @@ au démarrage.
   segment cloud est appliqué séparément par `pfsense-ha-lab-nat.service`
   (table nftables `inet labnat` issue de `cloud-nat.nft`), que
   `root-bootstrap.sh` installe et active via
-  `LAB_CONFIRM=YES cloud-nat.sh --apply`. L’unité garantit aussi, de
-  façon idempotente, deux règles iptables ACCEPT dans FORWARD pour le
-  trafic cloud-shim, donc le montage fonctionne même si la politique
-  FORWARD est DROP ; aucune chaîne n’est vidée ni réécrite.
+  `LAB_CONFIRM=YES cloud-nat.sh --apply`. L’entrée du labo est reconnue à
+  la fois sur `cloud-shim` (trafic Docker/macvlan) et sur `br-cloud` (les
+  trames WAN de pfSense issues des ports vnet de libvirt peuvent apparaître
+  directement sur le pont, #108) ; le masquerade reste limité à
+  `10.10.10.0/24` et exclut l’égression `br-cloud`. L’unité garantit aussi,
+  de façon idempotente, des règles iptables ACCEPT dans FORWARD (sortie et
+  retour établi) pour les deux interfaces, donc le montage fonctionne même
+  si la politique FORWARD est DROP ; aucune chaîne n’est vidée ni réécrite.
 
 ```
 fw1/fw2 virtio NICs ── br-cloud ── cloud-shim 10.10.10.1 (NAT hôte)
@@ -105,8 +109,8 @@ Ce que fait le bootstrap, dans l’ordre :
    NAT avec `nft -c -f`, installe `cloud-nat.nft`, `cloud-nat-load.sh`
    et `pfsense-ha-lab-nat.service` sous `/etc`, puis fait un
    daemon-reload, active et recharge-ou-redémarre l’unité (masquerade de
-   `10.10.10.0/24` limitée à l’entrée `cloud-shim`, plus les ACCEPT
-   FORWARD, persistants aux redémarrages). Le `nftables.service` de la
+   `10.10.10.0/24` limitée à l’entrée `cloud-shim`/`br-cloud`, plus les
+   ACCEPT FORWARD, persistants aux redémarrages). Le `nftables.service` de la
    distribution reste désactivé ; seule notre table `inet labnat` est
    chargée. Le fichier nft est transactionnel : un rechargement remplace
    la table de façon atomique et un fichier invalide laisse l’ancienne
@@ -197,7 +201,7 @@ grep . /etc/sysctl.d/99-pfsense-ha-lab.conf
 sudo nft list table inet labnat
 systemctl status pfsense-ha-lab-nat.service
 systemctl is-enabled pfsense-ha-lab-nat.service   # enabled
-sudo iptables -S FORWARD | grep cloud-shim        # les deux règles ACCEPT
+sudo iptables -S FORWARD | grep -E 'cloud-shim|br-cloud'  # règles ACCEPT
 # Si Docker/UFW réécrit ensuite les règles FORWARD, les ré-assurer :
 sudo systemctl reload pfsense-ha-lab-nat.service
 

@@ -10,6 +10,11 @@
 # Return traffic is de-translated by conntrack back to the VIP on br-cloud,
 # where CARP MASTER (virtual MAC) answers ARP via the Linux bridge.
 #
+# Lab ingress is matched on both cloud-shim and br-cloud: Docker/macvlan
+# traffic arrives on cloud-shim, but pfSense WAN frames from the libvirt
+# vnet ports can appear directly on the br-cloud bridge (issue #108).
+# Both rules stay scoped to the lab subnet and exclude br-cloud egress.
+#
 # This file only defines our own table: it never flushes or edits the
 # iptables-nft `filter` table or the Docker/libvirt chains, and the distro
 # nftables.service stays disabled (iptables-nft and Docker manage their own
@@ -29,11 +34,11 @@ delete table inet labnat
 table inet labnat {
     chain postrouting {
         type nat hook postrouting priority srcnat; policy accept;
-        iifname "cloud-shim" ip saddr 10.10.10.0/24 oifname != "br-cloud" counter masquerade
+        iifname { "cloud-shim", "br-cloud" } ip saddr 10.10.10.0/24 oifname != "br-cloud" counter masquerade
     }
     chain forward {
         type filter hook forward priority filter; policy accept;
-        iifname "cloud-shim" oifname != "br-cloud" counter accept
+        iifname { "cloud-shim", "br-cloud" } oifname != "br-cloud" counter accept
         ct state established,related counter accept
     }
 }
