@@ -8,11 +8,11 @@
 #
 # It never flushes or rewrites Docker/libvirt/UFW chains. For the iptables
 # filter FORWARD chain (which may have policy DROP) it only checks (-C) and,
-# when absent, inserts (-I FORWARD 1) its own ACCEPT rules. Outbound and
-# established-return accepts are ensured for both lab ingress interfaces,
-# cloud-shim and br-cloud, because pfSense WAN frames from the vnet ports
-# can arrive on the br-cloud bridge while Docker/macvlan traffic uses
-# cloud-shim (issue #108).
+# when absent, inserts (-I FORWARD 1) its own ACCEPT rules. The accepts are
+# keyed on the lab source/destination subnet 10.10.10.0/24, not on ingress
+# interface, because VM packets can reach the forward hook through a
+# bridge/vnet netfilter path whose iifname is neither cloud-shim nor
+# br-cloud (issue #108).
 #
 # Rerun/reload after Docker, libvirt or UFW rewrites FORWARD rules if the
 # accepts are lost.
@@ -25,17 +25,15 @@ IPTABLES="${IPTABLES:-/usr/sbin/iptables}"
 NFT_FILE="${NFT_FILE:-/etc/pfsense-ha-lab/cloud-nat.nft}"
 IPT_WAIT=5
 
-LAB_IFACES=(cloud-shim br-cloud)
-
 usage() {
   cat <<'EOF'
 Usage: cloud-nat-load.sh [--cleanup | --help]
 
 No argument: validate and load /etc/pfsense-ha-lab/cloud-nat.nft
   (nftables table inet labnat, transactional), then ensure the
-  iptables filter FORWARD ACCEPT rules (outbound and established
-  return) for cloud-shim and br-cloud lab traffic.
---cleanup: delete exactly those FORWARD rules (while present) and
+  iptables filter FORWARD ACCEPT rules for 10.10.10.0/24 lab traffic
+  (outbound excluding br-cloud, and established return).
+--cleanup: delete exactly those FORWARD rules (every copy) and
   table inet labnat.
 --help:    show this help.
 Run as root; the pfsense-ha-lab-nat.service unit is the normal caller.
@@ -66,12 +64,10 @@ remove_rule() {
 }
 
 # Apply ACTION (ensure_rule/remove_rule) to every lab FORWARD rule.
-each_lab_rule() {
-  local action="$1" iface
-  for iface in "${LAB_IFACES[@]}"; do
-    "$action" -i "$iface" ! -o br-cloud -j ACCEPT
-    "$action" -o "$iface" -m conntrack --ctstate "ESTABLISHED,RELATED" -j ACCEPT
-  done
+each_forward_rule() {
+  local action="$1"
+  "$action" -s 10.10.10.0/24 ! -o br-cloud -j ACCEPT
+  "$action" -d 10.10.10.0/24 -m conntrack --ctstate "ESTABLISHED,RELATED" -j ACCEPT
 }
 
 load() {
@@ -81,11 +77,11 @@ load() {
   fi
   "$NFT" -c -f "$NFT_FILE"
   "$NFT" -f "$NFT_FILE"
-  each_lab_rule ensure_rule
+  each_forward_rule ensure_rule
 }
 
 cleanup() {
-  each_lab_rule remove_rule
+  each_forward_rule remove_rule
   if "$NFT" list table inet labnat >/dev/null 2>&1; then
     "$NFT" delete table inet labnat
   fi

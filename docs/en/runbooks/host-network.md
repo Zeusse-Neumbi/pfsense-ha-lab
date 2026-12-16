@@ -32,14 +32,16 @@ mechanism. `host-bridges.sh` creates/updates them with
   segment is applied separately by `pfsense-ha-lab-nat.service`
   (nftables table `inet labnat` from `cloud-nat.nft`), which
   `root-bootstrap.sh` installs and enables via
-  `LAB_CONFIRM=YES cloud-nat.sh --apply`. Lab ingress is matched on both
-  `cloud-shim` (Docker/macvlan traffic) and `br-cloud` (pfSense WAN frames
-  from the libvirt vnet ports can appear directly on the bridge, #108);
-  the masquerade stays scoped to `10.10.10.0/24` and excludes `br-cloud`
-  egress. The unit also idempotently ensures iptables FORWARD ACCEPT rules
-  (outbound and established return) for both interfaces, so the design
-  works even when the FORWARD policy is DROP; no chain is flushed or
-  rewritten.
+  `LAB_CONFIRM=YES cloud-nat.sh --apply`. Rules are scoped by the lab
+  source subnet `10.10.10.0/24` and `br-cloud` egress exclusion, not by
+  ingress interface: VM packets can arrive through a bridge/vnet netfilter
+  path that is neither `cloud-shim` nor `br-cloud`, while Docker/macvlan
+  traffic uses `cloud-shim` (#108). This is a lab-controlled RFC1918 subnet
+  only, and each rule carries a counter (`nft list table inet labnat`) for
+  diagnosis. The unit also idempotently ensures iptables FORWARD ACCEPT
+  rules (outbound excluding `br-cloud`, established return) keyed on the
+  same subnet, so the design works even when the FORWARD policy is DROP; no
+  chain is flushed or rewritten.
 
 ```
 fw1/fw2 virtio NICs ── br-cloud ── cloud-shim 10.10.10.1 (host NAT)
@@ -101,7 +103,7 @@ What the bootstrap does, in order:
    source with `nft -c -f`, installs `cloud-nat.nft`, `cloud-nat-load.sh`
    and `pfsense-ha-lab-nat.service` under `/etc`, then daemon-reloads,
    enables and reload-or-restarts the unit (masquerade for `10.10.10.0/24`
-   restricted to `cloud-shim`/`br-cloud` ingress, plus the FORWARD accepts,
+   excluding `br-cloud` egress, plus the FORWARD accepts,
    persisted across reboots). The distro `nftables.service` stays disabled; only our
    table `inet labnat` is loaded. The nft file is transactional, so a
    reload replaces the table atomically and a bad file leaves the previous
@@ -185,7 +187,7 @@ grep . /etc/sysctl.d/99-pfsense-ha-lab.conf
 sudo nft list table inet labnat
 systemctl status pfsense-ha-lab-nat.service
 systemctl is-enabled pfsense-ha-lab-nat.service   # enabled
-sudo iptables -S FORWARD | grep -E 'cloud-shim|br-cloud'  # ACCEPT rules
+sudo iptables -S FORWARD | grep 10.10.10.0/24  # ACCEPT rules (outbound + return)
 # If Docker/UFW later rewrites FORWARD rules, re-ensure the accepts:
 sudo systemctl reload pfsense-ha-lab-nat.service
 
