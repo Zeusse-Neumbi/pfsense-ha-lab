@@ -31,7 +31,8 @@ mechanism. `host-bridges.sh` creates/updates them with
 - This runbook covers link/address persistence. Host NAT for the cloud
   segment is applied separately by `pfsense-ha-lab-nat.service`
   (nftables table `inet labnat` from `cloud-nat.nft`), which
-  `root-bootstrap.sh` installs and enables via `cloud-nat.sh --apply`.
+  `root-bootstrap.sh` installs and enables via
+  `LAB_CONFIRM=YES cloud-nat.sh --apply`.
 
 ```
 fw1/fw2 virtio NICs ── br-cloud ── cloud-shim 10.10.10.1 (host NAT)
@@ -89,11 +90,14 @@ What the bootstrap does, in order:
    inactive, then activates them; profiles already active are left
    untouched).
 3. (Re)writes and applies the persistent IP-forwarding sysctl.
-4. Runs `cloud-nat.sh --apply`: installs `cloud-nat.nft` and
+4. Runs `LAB_CONFIRM=YES cloud-nat.sh --apply`: validates the NAT
+   source with `nft -c -f`, installs `cloud-nat.nft` and
    `pfsense-ha-lab-nat.service` under `/etc`, then daemon-reloads,
-   enables and restarts the unit (masquerade for `10.10.10.0/24`,
+   enables and reload-or-restarts the unit (masquerade for `10.10.10.0/24`,
    persisted across reboots). The distro `nftables.service` stays
-   disabled; only our table `inet labnat` is loaded.
+   disabled; only our table `inet labnat` is loaded. The nft file is
+   transactional, so a reload replaces the table atomically and a bad
+   file leaves the previous one in place.
 5. Verifies the live state, snapshots firewall diagnostics (including
    the loaded `labnat` table) and prints a summary. Full output is
    logged to `/var/log/pfsense-ha-lab-bootstrap.log`.
@@ -210,10 +214,16 @@ it with the verification commands after the first real reboot.
 
 ## Teardown / reset (manual root commands, not scripted)
 
-Stop the VMs first, then remove the profiles in shim→bridge order:
+Stop the VMs first, then remove the NAT unit and the profiles in
+shim→bridge order:
 
 ```bash
 virsh -c qemu:///system shutdown fw1   # and fw2; or destroy if stuck
+sudo systemctl disable --now pfsense-ha-lab-nat.service
+sudo rm /etc/systemd/system/pfsense-ha-lab-nat.service \
+  /etc/pfsense-ha-lab/cloud-nat.nft
+sudo systemctl daemon-reload
+sudo nft delete table inet labnat      # ExecStop did it; ignore if absent
 sudo nmcli connection delete lab-lan-shim lab-cloud-shim \
   lab-br-lan lab-br-sync lab-br-cloud
 sudo rm /etc/sysctl.d/99-pfsense-ha-lab.conf

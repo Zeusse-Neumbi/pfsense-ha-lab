@@ -1,9 +1,9 @@
 # Host NAT for the lab cloud segment (M2, issue #13).
 #
 # Installed to /etc/pfsense-ha-lab/cloud-nat.nft and loaded persistently by
-# the pfsense-ha-lab-nat.service oneshot unit (see cloud-nat.sh --apply), which
-# root-bootstrap.sh enables. Do not load with `nft -f` by hand only: the unit
-# is what makes it survive a reboot.
+# the pfsense-ha-lab-nat.service oneshot unit (see cloud-nat.sh --apply, which
+# requires LAB_CONFIRM=YES), enabled by root-bootstrap.sh. The unit is what
+# makes this survive a reboot.
 #
 # pfSense already NATs LAN -> WAN CARP VIP (10.10.10.254); this second,
 # host-level masquerade carries lab traffic out of the host's default route.
@@ -14,6 +14,13 @@
 # iptables-nft `filter` table or the Docker/libvirt chains, and the distro
 # nftables.service stays disabled (iptables-nft and Docker manage their own
 # tables).
+
+# Transactional, idempotent prelude: in this same nft transaction, recreate
+# only our table. A failed load aborts the whole batch and leaves the previous
+# table untouched; repeated loads replace it instead of duplicating rules.
+# (`add` first makes the `delete` succeed on a first run, when it is absent.)
+add table inet labnat
+delete table inet labnat
 
 table inet labnat {
     chain postrouting {

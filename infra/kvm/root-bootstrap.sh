@@ -210,7 +210,7 @@ main() {
   verify_network
 
   echo "==> Installing and applying persistent host NAT (pfsense-ha-lab-nat.service)"
-  "$(dirname "$0")/cloud-nat.sh" --apply
+  LAB_CONFIRM=YES "$(dirname "$0")/cloud-nat.sh" --apply
 
   echo "==> Capturing read-only firewall/network diagnostic snapshot"
   diagnose_firewall

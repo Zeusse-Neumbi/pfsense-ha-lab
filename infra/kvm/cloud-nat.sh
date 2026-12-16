@@ -16,12 +16,13 @@ SERVICE="pfsense-ha-lab-nat.service"
 
 usage() {
   cat <<'EOF'
-Usage: sudo cloud-nat.sh --apply
+Usage: LAB_CONFIRM=YES sudo cloud-nat.sh --apply
 
 --apply: install /etc/pfsense-ha-lab/cloud-nat.nft and the
   pfsense-ha-lab-nat.service oneshot unit, then daemon-reload, enable and
-  restart it so nftables table inet labnat is loaded now and after every
-  boot. Requires root (EUID 0); normally invoked by root-bootstrap.sh.
+  enable and reload-or-restart it so nftables table inet labnat is loaded
+  now and after every boot. Requires root (EUID 0) and LAB_CONFIRM=YES (host NAT changes);
+  normally invoked by root-bootstrap.sh.
 --help:  show this help.
 
 No other arguments are accepted.
@@ -33,6 +34,11 @@ main() {
 
   if [[ "$EUID" -ne 0 ]]; then
     echo "error: --apply requires root (EUID 0); run via root-bootstrap.sh" >&2
+    exit 1
+  fi
+  if [[ "${LAB_CONFIRM:-}" != "YES" ]]; then
+    echo "error: refusing to change host NAT without LAB_CONFIRM=YES" >&2
+    echo "  re-run as: LAB_CONFIRM=YES sudo $0 --apply" >&2
     exit 1
   fi
   for cmd in install systemctl nft; do
@@ -48,13 +54,23 @@ main() {
     fi
   done
 
+  # Validate the source before overwriting the installed copy or reloading
+  # the unit (root can run the check against the live netlink state).
+  if ! nft -c -f "$NFT_SRC"; then
+    echo "error: $NFT_SRC failed 'nft -c -f'; not installing or reloading" >&2
+    exit 1
+  fi
+
   install -d -m 0755 /etc/pfsense-ha-lab
   install -m 0644 "$NFT_SRC" "$NFT_DEST"
   install -m 0644 "$UNIT_SRC" "$UNIT_DEST"
 
   systemctl daemon-reload
   systemctl enable "$SERVICE"
-  systemctl restart "$SERVICE"
+  # reload-or-restart: once active this runs ExecReload (transactional nft
+  # load, old table kept on failure) instead of stop+start, which would run
+  # ExecStop (delete) before the new table is loaded.
+  systemctl reload-or-restart "$SERVICE"
 
   echo "==> nft list table inet labnat"
   nft list table inet labnat

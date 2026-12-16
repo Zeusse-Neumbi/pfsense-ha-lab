@@ -7,11 +7,11 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-# Idempotent (re)load of our own table only. The leading "-" makes the delete
-# non-fatal when the table is absent (first run, or already stopped).
-ExecStartPre=-/usr/sbin/nft delete table inet labnat
+# cloud-nat.nft starts with a transactional prelude (add + delete + recreate
+# table inet labnat), so this single load is idempotent and a bad file aborts
+# without dropping the working table. No delete-before-load here; prefer
+# `systemctl reload` over `restart` (restart also runs ExecStop).
 ExecStart=/usr/sbin/nft -f /etc/pfsense-ha-lab/cloud-nat.nft
-ExecReload=-/usr/sbin/nft delete table inet labnat
 ExecReload=/usr/sbin/nft -f /etc/pfsense-ha-lab/cloud-nat.nft
 ExecStop=-/usr/sbin/nft delete table inet labnat
 
