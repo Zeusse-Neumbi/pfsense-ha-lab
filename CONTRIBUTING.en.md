@@ -50,22 +50,25 @@ enforced by `make check` and by CI on every pull request.
   the PR. **Minor/architecture** findings are non-blocking: open a
   `review-debt` issue (`.github/ISSUE_TEMPLATE/review_debt.yml`), link
   it in thread replies, resolve the threads, and do not chase them in-PR.
-- Normal merge: CodeRabbit `APPROVED` on the current head, all required
-  checks green, all threads resolved.
-- Authorized human override only for: (a) CodeRabbit unavailable/outage/
-  rate-limit preventing review, (b) risk above `low` irreducible without
-  unreasonable scope change, (c) emergency repair/rollback, or (d) the
-  3-round limit reached with only minor/architecture findings left.
-  Procedure: maintainer PR comment naming the exact head SHA + reason +
-  `review-debt` links, required CI green (never bypass CI), threads
-  resolved, sign-off recorded in the PR (branch protection requires 0
+- Normal merge: CodeRabbit `APPROVED` on the exact current head,
+  required CI green, all threads resolved. CI is only the three
+  deterministic required checks `hygiene`, `python`, `pr-policy`
+  (always green, never bypassed); CodeRabbit is a review gate, not
+  required CI/branch protection.
+- Authorized human override only for: (a) CodeRabbit unavailable or its
+  check absent/queued/pending/failed (review cannot complete), (b) risk
+  above `low` irreducible without unreasonable scope change, (c)
+  emergency repair/rollback, or (d) the 3-round limit reached with only
+  minor/architecture findings left. Procedure: maintainer PR comment
+  naming the exact head SHA + reason + a `review-debt` issue for
+  unresolved findings, required CI (`hygiene`/`python`/`pr-policy`)
+  green (never bypass CI), threads resolved, sign-off recorded in the
+  PR (branch protection requires only the three CI checks and 0
   approvals; a solo maintainer cannot self-approve, so the comment/merge
-  is the sign-off); record the override in PR/issue. Sign-off covers
-  only that exact SHA — if head changes (amend/push) it is invalid and
-  must be renewed for the new head. For a CodeRabbit outage/absent/
-  queued/pending check, follow the temporary `CodeRabbit`-only
-  removal/restore procedure in `docs/en/07-coderabbit.md` (the other
-  required checks stay required and green; never bypass CI).
+  is the sign-off); record the override in PR/issue. This applies
+  without touching branch protection. Sign-off covers only that exact
+  SHA — if head changes (amend/push) it is invalid and must be renewed
+  for the new head. See `docs/en/07-coderabbit.md`.
 
 ## Protected `main`
 

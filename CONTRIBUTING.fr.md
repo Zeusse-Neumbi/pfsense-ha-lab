@@ -55,25 +55,27 @@ reproductibles et l'absence de secrets dans git. Elles sont appliquées par
   bloquent pas : ouvrez une issue `review-debt`
   (`.github/ISSUE_TEMPLATE/review_debt.yml`), liez-la dans les réponses
   aux fils, résolvez les fils et ne les poursuivez pas dans la PR.
-- Fusion normale : `APPROVED` CodeRabbit sur la tête courante, tous les
-  contrôles requis verts, tous les fils résolus.
+- Fusion normale : `APPROVED` CodeRabbit sur la tête courante exacte, CI
+  requise verte, tous les fils résolus. La CI ne comprend que les trois
+  contrôles requis déterministes `hygiene`, `python`, `pr-policy`
+  (toujours verts, jamais contournés) ; CodeRabbit est une porte de
+  revue, pas un contrôle CI/protection de branche requis.
 - Contournement humain autorisé uniquement pour : (a) CodeRabbit
-  indisponible/panne/limite de débit empêchant la revue, (b) risque
-  supérieur à `low` irréductible sans changement de portée déraisonnable,
-  (c) réparation d'urgence/rollback, ou (d) limite de 3 rounds atteinte
-  avec seulement des constats minor/architecture restants. Procédure :
-  commentaire du mainteneur sur la PR nommant le SHA exact de la tête +
-  la raison + liens `review-debt`, CI requise verte (ne jamais la
-  contourner), fils résolus, signature consignée sur la PR (protection
-  de branche : 0 approbation requise ; un mainteneur seul ne peut pas
-  s'auto-approuver, le commentaire/la fusion vaut signature) ; consignez
-  le contournement dans la PR/l'issue. La signature ne couvre que ce SHA
+  indisponible ou contrôle absent/en file/en attente/en échec (la revue
+  ne peut pas aboutir), (b) risque supérieur à `low` irréductible sans
+  changement de portée déraisonnable, (c) réparation d'urgence/rollback,
+  ou (d) limite de 3 rounds atteinte avec seulement des constats
+  minor/architecture restants. Procédure : commentaire du mainteneur sur
+  la PR nommant le SHA exact de la tête + la raison + une issue
+  `review-debt` pour les constats non résolus, CI requise
+  (`hygiene`/`python`/`pr-policy`) verte (ne jamais la contourner), fils
+  résolus, signature consignée sur la PR (protection de branche : seuls
+  les trois contrôles CI et 0 approbation requis ; un mainteneur seul ne
+  peut pas s'auto-approuver, le commentaire/la fusion vaut signature) ;
+  consignez le contournement dans la PR/l'issue. Ceci s'applique sans
+  modifier la protection de branche. La signature ne couvre que ce SHA
   exact — si la tête change (amend/push), elle est invalide et doit être
-  renouvelée pour la nouvelle tête. Pour un contrôle `CodeRabbit`
-  absent/en file/en attente (panne), suivez la procédure temporaire de
-  retrait/restauration de `CodeRabbit` uniquement dans
-  `docs/fr/07-coderabbit.md` (les autres contrôles requis restent requis
-  et verts ; ne jamais contourner la CI).
+  renouvelée pour la nouvelle tête. Voir `docs/fr/07-coderabbit.md`.
 
 ## `main` protégée
 
