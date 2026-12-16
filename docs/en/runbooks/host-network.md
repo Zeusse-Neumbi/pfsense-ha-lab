@@ -83,14 +83,21 @@ What the bootstrap does, in order:
    is missing. Packages include `qemu-system-x86`, `network-manager`,
    `iproute2`, `procps`, `util-linux` and `debconf`).
 2. Runs `host-bridges.sh --apply` with `LAB_CONFIRM=YES` (creates or
-   updates the five NetworkManager profiles and activates them).
+   updates the five NetworkManager profiles when they are missing or
+   inactive, then activates them; profiles already active are left
+   untouched).
 3. (Re)writes and applies the persistent IP-forwarding sysctl.
 4. Verifies the live state and prints a summary. Full output is logged
    to `/var/log/pfsense-ha-lab-bootstrap.log`.
 
-It is safe to re-run: existing profiles are updated with
-`nmcli connection modify` + `up` instead of being re-created (this may
-briefly reactivate a link; stop the VMs first if that matters).
+It is safe to re-run, including while `fw1`/`fw2` run: profiles that are
+already active are skipped (`[skip] … already active; leaving it
+untouched`) instead of being modified and reactivated, so libvirt vnet
+taps and macvlan shims stay attached. Inactive or missing profiles are
+still created/updated and activated. If an active profile has wrong
+settings, verification fails loudly rather than silently reconfiguring
+the link under the VMs; resolve it by shutting the VMs down and
+reapplying (or fixing the profile deliberately).
 Concurrent runs are refused via a non-blocking `flock` on
 `/run/lock/pfsense-ha-lab.lock` (also taken by a standalone
 `host-bridges.sh --apply`; bootstrap → host-bridges re-entry is

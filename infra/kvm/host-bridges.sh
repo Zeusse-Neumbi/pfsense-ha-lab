@@ -70,10 +70,31 @@ connection_exists() {
   nmcli connection show "$1" >/dev/null 2>&1
 }
 
+# Read-only probe: is the NetworkManager profile currently active?
+# LC_ALL=C keeps nmcli's state word untranslated ("activated"), and the
+# prefix match also accepts a decorated active state such as
+# "activated (externally)" while rejecting "activating"/"deactivating".
+connection_is_active() {
+  command -v nmcli >/dev/null 2>&1 || return 1
+  local state
+  state="$(LC_ALL=C nmcli -g GENERAL.STATE connection show "$1" 2>/dev/null || true)"
+  [[ "$state" == activated* ]]
+}
+
 ensure_bridge() {
   local name="$1"
   local ifname="$2"
   if connection_exists "$name"; then
+    # Never reapply an active profile: `nmcli connection modify` + `up`
+    # reactivates the bridge, detaches libvirt vnet taps and can leave the
+    # macvlan shims unavailable while fw1/fw2 run (#93). Leave active
+    # profiles untouched; verify_all still asserts their persistent and
+    # live properties, so a wrong setting fails loudly for the operator
+    # instead of being silently "fixed" under running VMs.
+    if connection_is_active "$name"; then
+      printf '[skip] %s is already active; leaving it untouched\n' "$name"
+      return 0
+    fi
     run nmcli connection modify "$name" \
       connection.autoconnect yes \
       connection.interface-name "$ifname" \
@@ -100,6 +121,13 @@ ensure_macvlan() {
   local parent="$3"
   local address="$4"
   if connection_exists "$name"; then
+    # Same rule as ensure_bridge: modifying + upping an active macvlan
+    # profile reattaches the shim and breaks connectivity for running VMs
+    # (#93). Skip it; verification catches any persistent-state mismatch.
+    if connection_is_active "$name"; then
+      printf '[skip] %s is already active; leaving it untouched\n' "$name"
+      return 0
+    fi
     run nmcli connection modify "$name" \
       connection.autoconnect yes \
       connection.interface-name "$ifname" \
