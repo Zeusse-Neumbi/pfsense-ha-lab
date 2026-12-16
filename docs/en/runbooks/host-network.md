@@ -83,14 +83,37 @@ What the bootstrap does, in order:
    is missing. Packages include `qemu-system-x86`, `network-manager`,
    `iproute2`, `procps`, `util-linux` and `debconf`).
 2. Runs `host-bridges.sh --apply` with `LAB_CONFIRM=YES` (creates or
-   updates the five NetworkManager profiles and activates them).
+   updates the five NetworkManager profiles when they are missing or
+   inactive, then activates them; profiles already active are left
+   untouched).
 3. (Re)writes and applies the persistent IP-forwarding sysctl.
 4. Verifies the live state and prints a summary. Full output is logged
    to `/var/log/pfsense-ha-lab-bootstrap.log`.
 
-It is safe to re-run: existing profiles are updated with
-`nmcli connection modify` + `up` instead of being re-created (this may
-briefly reactivate a link; stop the VMs first if that matters).
+It is safe to re-run, including while `fw1`/`fw2` run: profiles that are
+already active are skipped (`[skip] … already active; leaving it
+untouched`) instead of being modified and reactivated, so libvirt vnet
+taps and macvlan shims stay attached. Inactive or missing profiles are
+still created/updated and activated. If an active profile has wrong
+settings, verification fails loudly rather than silently reconfiguring
+the link under the VMs; resolve it by shutting the VMs down, deactivating
+the affected profile, and reapplying (or fixing the profile deliberately).
+If NetworkManager's active state cannot be read, the script aborts rather
+than risk reactivating a profile that may be active.
+
+Stopping the VMs is not enough to make a bridge profile inactive:
+NetworkManager keeps bridges active even without carrier
+(`device.ignore-carrier`), so the active-profile guard still skips them
+and verification keeps failing. With `fw1`/`fw2` shut down, deactivate
+the affected profile (or device) first, then re-run the bootstrap:
+
+```bash
+nmcli connection down lab-br-lan    # or: nmcli device disconnect br-lan
+sudo infra/kvm/root-bootstrap.sh
+```
+
+A deliberate manual repair is the same two steps the script uses:
+`nmcli connection modify <profile> …` then `nmcli connection up <profile>`.
 Concurrent runs are refused via a non-blocking `flock` on
 `/run/lock/pfsense-ha-lab.lock` (also taken by a standalone
 `host-bridges.sh --apply`; bootstrap → host-bridges re-entry is
