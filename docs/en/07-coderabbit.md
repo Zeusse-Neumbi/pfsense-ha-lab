@@ -31,18 +31,15 @@ activate it, and what its `pending` state on recent PRs actually means.
   `approve_on_skipped_review: false`, `allow_author_approval: false`, and
   `max_merge_risk: low` — it approves only low-risk PRs whose review
   passed. `reviews.fail_commit_status` is `true`, so a review error fails
-  the required check. A merge requires an `APPROVED` review from
-  `coderabbitai[bot]` on the current head, all checks green, and all
-  review threads resolved.
+  GitHub's required check. GitHub enforces required checks + 1 approving
+  review (any eligible reviewer) and cannot pin the bot's identity.
+  **Project policy:** merge only with `APPROVED` `coderabbitai[bot]` on
+  the current head, all checks green, and all review threads resolved.
 
 ## Observed status (2026-12-15, read-only inspection)
 
-- The app **is** installed: PRs #28–#31 each carry a `CodeRabbit` check run
-  from `coderabbitai`, and `coderabbitai[bot]` posted comments.
-- On #28–#31 the check sat in `queued` / "Review queued" (once
-  `cancelled`): that points to **review capacity** (per-developer rolling
-  allowance; several PRs/pushes within minutes, each push spends a review),
-  not to this repo's CI — see Troubleshooting.
+PRs #28–#31 carried `queued` `CodeRabbit` runs (review capacity, not CI
+failures) — see Troubleshooting.
 
 ## Configuration summary
 
@@ -96,16 +93,19 @@ lives outside the repo:
    PR and watch the `CodeRabbit` check. Comment `@coderabbitai configuration`
    on the PR to print the resolved configuration CodeRabbit actually used,
    and `@coderabbitai full review` to force a fresh review.
-3. **Required checks and merge rule:** `CodeRabbit` is a required status
-   check on `main`, alongside `hygiene`, `python`, and `pr-policy`; 1
-   approving review is required and stale approvals are dismissed on
-   push. A PR merges only with an `APPROVED` review from
-   `coderabbitai[bot]` on the current head commit, all checks green, and
-   all review threads resolved. Note the semantics: a skipped or
-   rate-limited review may still pass the check itself, but no approval
-   is granted (`approve_on_skipped_review: false`), so the merge rule
-   still blocks; review errors fail the check (`fail_commit_status:
-   true`).
+3. **GitHub-enforced vs project policy:** GitHub requires the
+   `hygiene`, `python`, `pr-policy`, and `CodeRabbit` checks plus 1
+   approving review (any eligible reviewer satisfies GitHub; stale
+   approvals are dismissed on push) — branch protection cannot pin
+   reviewer identity to the bot. **Project policy:** merge only with
+   `APPROVED` `coderabbitai[bot]` on the current head, all checks
+   green, and all threads resolved; a human approval must not bypass a
+   missing CodeRabbit approval (doing so is a policy violation).
+   **High risk:** if risk exceeds `low`, auto-approval is withheld and
+   retrying will not fix it — split or reduce scope to lower the risk.
+   There is no admin/human bypass: the PR stays blocked until the
+   policy conditions are met. (Skipped/rate-limited reviews may pass
+   the check but grant no approval; review errors fail it.)
 4. Spend allowance deliberately: batch commits into one push, keep WIP
    PRs as drafts, and use `@coderabbitai pause` / `resume` on long-lived
    branches (see [rate limits](https://docs.coderabbit.ai/management/rate-limits)

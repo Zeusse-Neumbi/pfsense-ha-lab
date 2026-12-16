@@ -32,8 +32,8 @@ enforced by `make check` and by CI on every pull request.
 - Reference the issue in the commit body too, e.g. `Refs #3 #4 #5`, so the
   history stays intelligible without opening the PR.
 - Keep each pull request to **one concern / one leaf issue**. Hard cap:
-  **500 changed lines** (additions + deletions, text files; binary
-  excluded), target **≤300** lines. If larger, split or stack the pull
+  **500 changed lines** (additions + deletions, all files including
+  binary), target **≤300** lines. If larger, split or stack the pull
   request. The `pr-policy` CI job enforces this cap
   (`tools/check_pr_size.py`); CodeRabbit may auto-approve low-risk pull
   requests that pass review.

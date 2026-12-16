@@ -93,12 +93,13 @@ class TestCheckPrSize(unittest.TestCase):
         self.assertIn("FAILED (1/0", output)
         self.assertIn("base.txt: 1", output)
 
-    def test_binary_file_not_counted(self):
-        (self.root / "blob.dat").write_bytes(b"\x00\x01\x02" * 10)
-        self._commit("binary")
-        code, output = self._run(self.base, 0)
-        self.assertEqual(code, 0, output)
-        self.assertIn("OK (0/0 changed lines across 0 files)", output)
+    def test_gitattributes_binary_cannot_hide_py_lines(self):
+        (self.root / ".gitattributes").write_text("*.py binary\n", encoding="utf-8")
+        self._write_lines("code.py", 6)
+        self._commit("attribute evasion")
+        code, output = self._run(self.base, 5)
+        self.assertEqual(code, 1, output)
+        self.assertIn("code.py: 6", output)
 
     def test_invalid_ref_fails_clearly(self):
         code, output = self._run("no-such-ref", 500)

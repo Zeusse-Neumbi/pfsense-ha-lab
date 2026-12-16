@@ -88,8 +88,8 @@ jobs:
         run: python3 tools/check_pr_metadata.py
 
       # Run the checker from the base SHA so a PR cannot weaken its own
-      # size gate; fall back to the checked-out head copy only during
-      # bootstrap, when the base branch predates the checker (this PR).
+      # size gate; never run the checked-out head copy. Bootstrap: if the
+      # base predates the checker (this initial PR), skip until merged.
       - name: Enforce PR changed-line limit (≤500)
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -99,6 +99,5 @@ jobs:
             echo "check-pr-size: using checker from base ${BASE_SHA}"
             python3 /tmp/check_pr_size.py --base "${BASE_SHA}" --head "${HEAD_SHA}" --max 500 --root "$PWD"
           else
-            echo "check-pr-size: bootstrap: base checker absent, using checked-out PR-head script"
-            python3 tools/check_pr_size.py --base "${BASE_SHA}" --head "${HEAD_SHA}" --max 500
+            echo "check-pr-size: bootstrap: base checker absent — skipping until merged"
           fi

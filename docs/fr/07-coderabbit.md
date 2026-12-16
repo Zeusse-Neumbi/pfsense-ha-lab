@@ -35,21 +35,17 @@ récentes.
   `approve_on_skipped_review: false`, `allow_author_approval: false` et
   `max_merge_risk: low` — il n'approuve que les PR à faible risque dont
   la revue est passée. `reviews.fail_commit_status` vaut `true`, de
-  sorte qu'une revue en erreur fait échouer le contrôle requis. Une
-  fusion exige une revue `APPROVED` de `coderabbitai[bot]` sur la tête
-  courante, tous les contrôles verts et toutes les conversations
-  résolues.
+  sorte qu'une revue en erreur fait échouer le contrôle requis GitHub.
+  GitHub impose les contrôles requis + 1 approbation (tout réviseur
+  éligible suffit) et ne peut pas épingler l'identité du robot.
+  **Politique du projet :** ne fusionner qu'avec `APPROVED`
+  `coderabbitai[bot]` sur la tête courante, contrôles verts et
+  conversations résolues.
 
 ## État observé (2026-12-15, inspection en lecture seule)
 
-- L'application **est** installée : les PR #28 à #31 portent chacune un
-  check run `CodeRabbit` de l'application `coderabbitai`, et
-  `coderabbitai[bot]` a publié des commentaires.
-- Sur #28 à #31, le contrôle restait en `queued` / « Review queued »
-  (une fois en `cancelled`) : cela désigne la **capacité de revue**
-  (quota glissant par développeur ; plusieurs PR/pushes en quelques
-  minutes, chaque push consomme une revue), et non la CI — voir
-  Dépannage.
+Les PR #28 à #31 ont connu des runs `CodeRabbit` en `queued` (capacité
+de revue, et non des échecs CI) — voir Dépannage.
 
 ## Résumé de la configuration
 
@@ -109,17 +105,22 @@ application est hors du dépôt :
    `@coderabbitai configuration` sur la PR pour afficher la configuration
    résolue réellement utilisée, et `@coderabbitai full review` pour
    forcer une revue fraîche.
-3. **Contrôles requis et règle de fusion :** `CodeRabbit` est un
-   contrôle requis sur `main`, aux côtés de `hygiene`, `python` et
-   `pr-policy` ; 1 approbation est requise et les approbations périmées
-   sont rejetées à chaque push. Une PR ne fusionne qu'avec une revue
-   `APPROVED` de `coderabbitai[bot]` sur le commit de tête courant, tous
-   les contrôles verts et toutes les conversations résolues. Noter la
-   sémantique : une revue ignorée ou limitée peut passer le contrôle
-   lui-même, mais aucune approbation n'est accordée
-   (`approve_on_skipped_review: false`), donc la règle de fusion bloque
-   toujours ; les erreurs de revue font échouer le contrôle
-   (`fail_commit_status: true`).
+3. **Imposé par GitHub vs politique du projet :** GitHub exige les
+   contrôles `hygiene`, `python`, `pr-policy` et `CodeRabbit`, plus 1
+   approbation (tout réviseur éligible satisfait GitHub ; les
+   approbations périmées sont rejetées à chaque push) — la protection
+   de branche ne peut pas épingler l'identité du réviseur sur le robot.
+   **Politique du projet :** ne fusionner qu'avec `APPROVED`
+   `coderabbitai[bot]` sur le commit de tête courant, tous les
+   contrôles verts et toutes les conversations résolues ; une
+   approbation humaine ne doit pas contourner une approbation
+   CodeRabbit manquante (le faire est une violation de la politique).
+   **Risque élevé :** si le risque dépasse `low`, l'auto-approbation
+   est refusée et réessayer n'y changera rien — diviser ou réduire la
+   portée pour baisser le risque. Aucun contournement admin/humain :
+   la PR reste bloquée tant que les conditions de la politique ne sont
+   pas remplies. (Une revue ignorée/limitée peut passer le contrôle
+   sans accorder d'approbation ; les erreurs le font échouer.)
 4. Dépenser le quota délibérément : regrouper les commits en un seul
    push, garder les PR en cours en brouillon, et utiliser
    `@coderabbitai pause` / `resume` sur les longues branches (voir les

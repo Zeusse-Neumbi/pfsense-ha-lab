@@ -5,10 +5,10 @@ Usage:
   python3 tools/check_pr_size.py --base REF [--head REF] [--max INT]
   BASE_SHA=REF python3 tools/check_pr_size.py [--head REF] [--max INT]
 
-Changed lines are additions + deletions reported by
-`git diff --numstat --find-renames <base>...<head>` (three-dot,
-merge-base semantics). Binary entries (numstat fields '-') are skipped;
-there are no exclusions or bypasses. Exit 1 when the total exceeds --max.
+Changed lines are additions + deletions from `git diff --numstat`
+`--text --no-renames --no-ext-diff --no-textconv <base>...<head>`
+(three-dot), with an empty attribute source so `.gitattributes`
+cannot hide lines. All files count, including binary. Exit 1 over --max.
 """
 import argparse
 import os
@@ -18,11 +18,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 TOP_N = 10
+EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"  # ignore .gitattributes
 
 
-def parse_numstat(output: str) -> list[tuple[int, str]]:
-    """Parse numstat output into (changed_lines, path), skipping binaries."""
-    entries: list[tuple[int, str]] = []
+def parse_numstat(output: str) -> list[tuple[int | None, str]]:
+    """Parse numstat output; binary content yields (None, path) to recount."""
+    entries: list[tuple[int | None, str]] = []
     for line in output.splitlines():
         if not line.strip():
             continue
@@ -30,14 +31,32 @@ def parse_numstat(output: str) -> list[tuple[int, str]]:
         if len(parts) < 3:
             continue
         adds, dels, path = parts
-        if adds == "-" or dels == "-":
-            continue
-        entries.append((int(adds) + int(dels), path))
+        if adds == "-":
+            entries.append((None, path))  # binary content: recount via patch
+        else:
+            entries.append((int(adds) + int(dels), path))
     return entries
+
+
+def _patch_changed_lines(root: Path, base: str, head: str, path: str) -> int:
+    """Count +/- patch lines for one path (binary content counted as text)."""
+    result = subprocess.run(
+        ["git", "-C", str(root), "diff", "--text", "--no-renames",
+         "--no-ext-diff", "--no-textconv", f"{base}...{head}", "--", path],
+        capture_output=True, check=False,
+    )
+    if result.returncode != 0:
+        raise RuntimeError(f"cannot diff '{base}...{head}' for {path!r}")
+    changed = 0
+    for line in result.stdout.splitlines():
+        if line[:1] in (b"+", b"-") and not line.startswith((b"+++", b"---")):
+            changed += 1
+    return changed
 
 
 def diff_entries(root: Path, base: str, head: str) -> list[tuple[int, str]]:
     """Return per-file changed lines for base...head, or raise RuntimeError."""
+    env = {**os.environ, "GIT_ATTR_SOURCE": EMPTY_TREE}
     result = subprocess.run(
         [
             "git",
@@ -45,17 +64,23 @@ def diff_entries(root: Path, base: str, head: str) -> list[tuple[int, str]]:
             str(root),
             "diff",
             "--numstat",
-            "--find-renames",
+            "--text", "--no-renames", "--no-ext-diff", "--no-textconv",
             f"{base}...{head}",
         ],
         capture_output=True,
         text=True,
         check=False,
+        env=env,
     )
     if result.returncode != 0:
         detail = result.stderr.strip() or "git diff failed"
         raise RuntimeError(f"cannot diff '{base}...{head}': {detail}")
-    return parse_numstat(result.stdout)
+    resolved: list[tuple[int, str]] = []
+    for count, path in parse_numstat(result.stdout):
+        if count is None:
+            count = _patch_changed_lines(root, base, head, path)
+        resolved.append((count, path))
+    return resolved
 
 
 def main(argv: list[str] | None = None) -> int:
