@@ -1,0 +1,56 @@
+=== reboot persistence evidence (captured 2026-12-16T13:35:11Z) ===
+host uptime since: 2026-12-16 14:23:52
+--- systemd unit ---
+enabled
+active
+ExecMainStartTimestamp=Wed 2026-12-16 14:24:05 WAT
+FragmentPath=/etc/systemd/system/pfsense-ha-lab-nat.service
+ActiveEnterTimestamp=Wed 2026-12-16 14:24:05 WAT
+--- journal (boot start + reloads) ---
+Dec 16 12:33:46 nkz-HP-ProBook systemd[1]: Starting pfsense-ha-lab-nat.service - pfSense HA lab host NAT (nftables table inet labnat + FORWARD accepts)...
+Dec 16 12:33:46 nkz-HP-ProBook cloud-nat-load.sh[950380]: iptables FORWARD rule inserted: -i cloud-shim ! -o br-cloud -j ACCEPT
+Dec 16 12:33:46 nkz-HP-ProBook cloud-nat-load.sh[950380]: iptables FORWARD rule inserted: -o cloud-shim -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+Dec 16 12:33:46 nkz-HP-ProBook systemd[1]: Finished pfsense-ha-lab-nat.service - pfSense HA lab host NAT (nftables table inet labnat + FORWARD accepts).
+Dec 16 12:37:23 nkz-HP-ProBook systemd[1]: Reloading pfsense-ha-lab-nat.service - pfSense HA lab host NAT (nftables table inet labnat + FORWARD accepts)...
+Dec 16 12:37:23 nkz-HP-ProBook cloud-nat-load.sh[953785]: iptables FORWARD rule already present: -i cloud-shim ! -o br-cloud -j ACCEPT
+Dec 16 12:37:23 nkz-HP-ProBook cloud-nat-load.sh[953785]: iptables FORWARD rule already present: -o cloud-shim -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+Dec 16 12:37:23 nkz-HP-ProBook systemd[1]: Reloaded pfsense-ha-lab-nat.service - pfSense HA lab host NAT (nftables table inet labnat + FORWARD accepts).
+Dec 16 14:21:56 nkz-HP-ProBook systemd[1]: Stopping pfsense-ha-lab-nat.service - pfSense HA lab host NAT (nftables table inet labnat + FORWARD accepts)...
+Dec 16 14:21:56 nkz-HP-ProBook systemd[1]: pfsense-ha-lab-nat.service: Deactivated successfully.
+Dec 16 14:21:56 nkz-HP-ProBook systemd[1]: Stopped pfsense-ha-lab-nat.service - pfSense HA lab host NAT (nftables table inet labnat + FORWARD accepts).
+-- Boot f0c9730801244b50b7ec542cc05eabdc --
+Dec 16 14:24:05 nkz-HP-ProBook systemd[1]: Starting pfsense-ha-lab-nat.service - pfSense HA lab host NAT (nftables table inet labnat + FORWARD accepts)...
+Dec 16 14:24:05 nkz-HP-ProBook cloud-nat-load.sh[5135]: iptables FORWARD rule inserted: -i cloud-shim ! -o br-cloud -j ACCEPT
+Dec 16 14:24:05 nkz-HP-ProBook cloud-nat-load.sh[5135]: iptables FORWARD rule inserted: -o cloud-shim -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+Dec 16 14:24:05 nkz-HP-ProBook systemd[1]: Finished pfsense-ha-lab-nat.service - pfSense HA lab host NAT (nftables table inet labnat + FORWARD accepts).
+Dec 16 14:31:32 nkz-HP-ProBook systemd[1]: Reloading pfsense-ha-lab-nat.service - pfSense HA lab host NAT (nftables table inet labnat + FORWARD accepts)...
+Dec 16 14:31:32 nkz-HP-ProBook cloud-nat-load.sh[34045]: iptables FORWARD rule already present: -i cloud-shim ! -o br-cloud -j ACCEPT
+Dec 16 14:31:32 nkz-HP-ProBook cloud-nat-load.sh[34045]: iptables FORWARD rule already present: -o cloud-shim -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+Dec 16 14:31:32 nkz-HP-ProBook systemd[1]: Reloaded pfsense-ha-lab-nat.service - pfSense HA lab host NAT (nftables table inet labnat + FORWARD accepts).
+Dec 16 14:32:01 nkz-HP-ProBook systemd[1]: Reloading pfsense-ha-lab-nat.service - pfSense HA lab host NAT (nftables table inet labnat + FORWARD accepts)...
+Dec 16 14:32:01 nkz-HP-ProBook cloud-nat-load.sh[35854]: iptables FORWARD rule already present: -i cloud-shim ! -o br-cloud -j ACCEPT
+Dec 16 14:32:01 nkz-HP-ProBook cloud-nat-load.sh[35854]: iptables FORWARD rule already present: -o cloud-shim -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+Dec 16 14:32:01 nkz-HP-ProBook systemd[1]: Reloaded pfsense-ha-lab-nat.service - pfSense HA lab host NAT (nftables table inet labnat + FORWARD accepts).
+Dec 16 14:34:14 nkz-HP-ProBook systemd[1]: Reloading pfsense-ha-lab-nat.service - pfSense HA lab host NAT (nftables table inet labnat + FORWARD accepts)...
+Dec 16 14:34:14 nkz-HP-ProBook cloud-nat-load.sh[38446]: iptables FORWARD rule already present: -i cloud-shim ! -o br-cloud -j ACCEPT
+Dec 16 14:34:14 nkz-HP-ProBook cloud-nat-load.sh[38446]: iptables FORWARD rule already present: -o cloud-shim -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+Dec 16 14:34:14 nkz-HP-ProBook systemd[1]: Reloaded pfsense-ha-lab-nat.service - pfSense HA lab host NAT (nftables table inet labnat + FORWARD accepts).
+--- NetworkManager active profiles ---
+lab-cloud-shim:cloud-shim:activated
+lab-lan-shim:lan-shim:activated
+lab-br-cloud:br-cloud:activated
+lab-br-lan:br-lan:activated
+lab-br-sync:br-sync:activated
+--- shim addresses ---
+lan-shim@br-lan  UP             10.10.20.2/24
+cloud-shim@br-cloud UP             10.10.10.1/24
+--- br-sync ipv4 (expect none) ---
+--- ip forwarding ---
+net.ipv4.ip_forward = 1
+net.ipv4.ip_forward=1
+--- root-bootstrap apt/host-bridges log excerpt showing [skip] active profiles after boot ---
+[skip] lab-br-lan is already active; leaving it untouched
+[skip] lab-br-sync is already active; leaving it untouched
+[skip] lab-br-cloud is already active; leaving it untouched
+Verification OK: bridges, shims, NM profiles and forwarding are as expected. (settled after 1 attempt(s))
+==> Verification OK: bridges/shims present, br-sync address-free, forwarding on.

@@ -1,0 +1,127 @@
+=== guest connectivity checks captured 2026-12-16T13:35:20Z ===
+
+=== 10.10.20.252 ===
+
+--- identity (rc=0) ---
+$ hostname; uname -sr; pkg info -e pfSense-pkg-sudo && pkg info pfSense-pkg-sudo | head -3; /usr/local/bin/sudo -V | head -1
+fw1.lab.local
+FreeBSD 14.0-CURRENT
+pfSense-pkg-sudo-0.3_8
+Name           : pfSense-pkg-sudo
+Version        : 0.3_8
+Sudo version 1.9.14p3
+
+--- icmp_wan_gw (rc=0) ---
+$ ping -c 2 -t 3 10.10.10.1
+PING 10.10.10.1 (10.10.10.1): 56 data bytes
+64 bytes from 10.10.10.1: icmp_seq=0 ttl=64 time=0.149 ms
+64 bytes from 10.10.10.1: icmp_seq=1 ttl=64 time=0.240 ms
+
+--- 10.10.10.1 ping statistics ---
+2 packets transmitted, 2 packets received, 0.0% packet loss
+round-trip min/avg/max/stddev = 0.149/0.194/0.240/0.046 ms
+
+--- icmp_1.1.1.1 (rc=2) ---
+$ ping -c 2 -t 4 1.1.1.1
+PING 1.1.1.1 (1.1.1.1): 56 data bytes
+92 bytes from 10.10.0.1: Dest Unreachable, Bad Code: 9
+Vr HL TOS  Len   ID Flg  off TTL Pro  cks      Src      Dst
+ 4  5  00 0054 e25f   0 0000  3e  01 8433 10.10.10.11  1.1.1.1
+
+
+--- 1.1.1.1 ping statistics ---
+2 packets transmitted, 0 packets received, 100.0% packet loss
+
+--- dns_udp53_1.1.1.1 (rc=0) ---
+$ nslookup -type=a one.one.one.one 1.1.1.1
+Server:		1.1.1.1
+Address:	1.1.1.1#53
+
+Non-authoritative answer:
+Name:	one.one.one.one
+Address: 1.0.0.1
+Name:	one.one.one.one
+Address: 1.1.1.1
+
+--- tcp443 (rc=0) ---
+$ nc -z -w 5 1.1.1.1 443; echo rc=$?
+rc=0
+Connection to 1.1.1.1 443 port [tcp/https] succeeded!
+
+--- https_tls_trace (rc=0) ---
+$ fetch -T 15 -o /tmp/m2trace https://one.one.one.one/cdn-cgi/trace 2>&1; echo rc=$?; grep -E "^(h|ip|ts|visit_scheme|colo)=" /tmp/m2trace 2>/dev/null; rm -f /tmp/m2trace
+/tmp/m2trace                                           222  B 1473 kBps    00s
+rc=0
+h=one.one.one.one
+ip=143.105.152.3
+ts=1797428126.000
+visit_scheme=https
+colo=LOS
+
+--- https_example (rc=0) ---
+$ fetch -T 15 -o /tmp/m2example https://example.com/ 2>&1; echo rc=$?; wc -c /tmp/m2example 2>/dev/null; rm -f /tmp/m2example
+fetch: https://example.com/: Connection reset by peer
+rc=1
+
+=== 10.10.20.253 ===
+
+--- identity (rc=0) ---
+$ hostname; uname -sr; pkg info -e pfSense-pkg-sudo && pkg info pfSense-pkg-sudo | head -3; /usr/local/bin/sudo -V | head -1
+fw2.lab.local
+FreeBSD 14.0-CURRENT
+pfSense-pkg-sudo-0.3_8
+Name           : pfSense-pkg-sudo
+Version        : 0.3_8
+Sudo version 1.9.14p3
+
+--- icmp_wan_gw (rc=0) ---
+$ ping -c 2 -t 3 10.10.10.1
+PING 10.10.10.1 (10.10.10.1): 56 data bytes
+64 bytes from 10.10.10.1: icmp_seq=0 ttl=64 time=0.222 ms
+64 bytes from 10.10.10.1: icmp_seq=1 ttl=64 time=0.289 ms
+
+--- 10.10.10.1 ping statistics ---
+2 packets transmitted, 2 packets received, 0.0% packet loss
+round-trip min/avg/max/stddev = 0.222/0.256/0.289/0.033 ms
+
+--- icmp_1.1.1.1 (rc=0) ---
+$ ping -c 2 -t 4 1.1.1.1
+PING 1.1.1.1 (1.1.1.1): 56 data bytes
+64 bytes from 1.1.1.1: icmp_seq=1 ttl=56 time=30.496 ms
+
+--- 1.1.1.1 ping statistics ---
+2 packets transmitted, 1 packets received, 50.0% packet loss
+round-trip min/avg/max/stddev = 30.496/30.496/30.496/0.000 ms
+
+--- dns_udp53_1.1.1.1 (rc=0) ---
+$ nslookup -type=a one.one.one.one 1.1.1.1
+Server:		1.1.1.1
+Address:	1.1.1.1#53
+
+Non-authoritative answer:
+Name:	one.one.one.one
+Address: 1.0.0.1
+Name:	one.one.one.one
+Address: 1.1.1.1
+
+--- tcp443 (rc=0) ---
+$ nc -z -w 5 1.1.1.1 443; echo rc=$?
+rc=0
+Connection to 1.1.1.1 443 port [tcp/https] succeeded!
+
+--- https_tls_trace (rc=0) ---
+$ fetch -T 15 -o /tmp/m2trace https://one.one.one.one/cdn-cgi/trace 2>&1; echo rc=$?; grep -E "^(h|ip|ts|visit_scheme|colo)=" /tmp/m2trace 2>/dev/null; rm -f /tmp/m2trace
+/tmp/m2trace                                           222  B  884 kBps    00s
+rc=0
+h=one.one.one.one
+ip=143.105.152.3
+ts=1797428132.000
+visit_scheme=https
+colo=LOS
+
+--- https_example (rc=0) ---
+$ fetch -T 15 -o /tmp/m2example https://example.com/ 2>&1; echo rc=$?; wc -c /tmp/m2example 2>/dev/null; rm -f /tmp/m2example
+fetch: https://example.com/: size of remote file is not known
+/tmp/m2example                                         577  B   97 kBps    00s
+rc=0
+     577 /tmp/m2example

@@ -1,0 +1,32 @@
+{
+  "run_id": "20261216T133414Z-m2-r01",
+  "experiment_id": "M2",
+  "hypothesis": "G6-cloud-path-verified",
+  "started_utc": "2026-12-16T13:34:14Z",
+  "operator": "nkz",
+  "git_commit": "3c2efcd",
+  "snapshot": "fw-clean (M1 golden snapshots; VMs cold-started with offline sudo side-load applied; no snapshot revert)",
+  "pfsense_version": "pfSense CE 2.7.2-RELEASE (FreeBSD 14.0-CURRENT)",
+  "config_sha256": {
+    "fw1": "118c5f4a06abbe358b1218120b7f7cc43c330354a212dee41f3584bfa830f0f0",
+    "fw2": "f90d05ab8460d27da861d0502e449473e81c9757726bd1dcf2e6e934c7a595e4"
+  },
+  "notes": "M2 infrastructure gate evidence: host NAT service active after reboot, FW1/FW2 DNS/TCP/HTTPS checks, host tcpdump/conntrack, reboot persistence; captured 2026-12-16T13:34Z.",
+  "artifacts": [
+    {
+      "path": "host-nat-diagnosis.txt",
+      "sha256": "9e8db6aa798e1eedbb640738bb03a075d869e6cdad001945b90bccd726262a7a",
+      "bytes": 4841
+    },
+    {
+      "path": "guest-connectivity.txt",
+      "sha256": "4e66cde170dd26743d8b5cc3aa003e4c9562b5080977a83ca99ea17dfa1ad0ed",
+      "bytes": 4047
+    },
+    {
+      "path": "reboot-persistence.txt",
+      "sha256": "c3e4557eb536e4ffd67b7773d5e9a6b14b2bea947a48876ab77aca160093524a",
+      "bytes": 5274
+    }
+  ]
+}
