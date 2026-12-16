@@ -70,7 +70,9 @@ removed and no partial run appears, so the run-id can be retried.
   `results/raw/` against the PR base (or the previous `main` commit on
   push): any deletion/modification/rename of a pre-existing path fails, and
   additions are allowed only inside a new run directory that includes a
-  schema-valid `metadata.json`.
+  schema-valid `metadata.json`. `.gitkeep` additions/updates are ignored;
+  CI runs `--strict` (`EVIDENCE_REQUIRE_BASE=1`): PRs use merge-base
+  (three-dot), pushes two-dot, and an unresolvable base fails closed.
 
 ## Artifact hashing and captures
 

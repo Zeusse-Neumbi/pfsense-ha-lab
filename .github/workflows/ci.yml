@@ -38,21 +38,24 @@ jobs:
       - name: Run offline repository checks (make check)
         run: make check
 
-      - name: Enforce append-only evidence against the base ref
+      - name: Enforce append-only evidence against the base ref (strict)
+        env:
+          EVIDENCE_REQUIRE_BASE: "1"
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             BASE_REF="${{ github.event.pull_request.base.sha }}"
+            EVIDENCE_REQUIRE_BASE=1 python3 tools/check_evidence_policy.py --strict --merge-base "$BASE_REF"
           else
             BASE_REF="${{ github.event.before }}"
+            case "$BASE_REF" in
+              ""|0000000000000000000000000000000000000000)
+                echo "check-evidence-policy: SKIP (no usable base ref)"
+                ;;
+              *)
+                EVIDENCE_REQUIRE_BASE=1 python3 tools/check_evidence_policy.py --strict "$BASE_REF"
+                ;;
+            esac
           fi
-          case "$BASE_REF" in
-            ""|0000000000000000000000000000000000000000)
-              echo "check-evidence-policy: SKIP (no usable base ref)"
-              ;;
-            *)
-              EVIDENCE_BASE_REF="$BASE_REF" python3 tools/check_evidence_policy.py "$BASE_REF"
-              ;;
-          esac
 
   python:
     name: python
