@@ -86,8 +86,16 @@ ensure_packages() {
   else
     echo "WARNING: debconf-set-selections not found; relying on DEBIAN_FRONTEND=noninteractive only." >&2
   fi
-  apt-get update
-  apt-get install -y "${missing[@]}"
+  # apt-get update can fail on unrelated/broken third-party sources even
+  # though the packages are still installable from the existing lists, so
+  # only warn; the install below fails loudly if it truly cannot proceed.
+  if ! apt-get update; then
+    echo "WARNING: apt-get update failed (possibly unrelated/broken apt sources); attempting install from existing package lists." >&2
+  fi
+  apt-get install -y "${missing[@]}" || {
+    echo "ERROR: apt-get install failed; fix the apt sources above and re-run." >&2
+    return 1
+  }
 }
 
 apply_forwarding() {
