@@ -19,7 +19,9 @@ pfsensible.core 0.8.0, sudo 1.9.14p3, pfSense-pkg-sudo 0.3_8.
 | `playbooks/check-ha.yml` | Lecture seule : assertions de configuration de base + prérequis sudo ; chaque tâche rapporte `changed=0` |
 | `playbooks/ha-sync.yml` | Applique la base HA (PR1) : pfsync sur SYNC (`opt1`) avec ID d'hôte et pair par nœud, plus les trois règles pass SYNC (pfsync, XMLRPC 443, ICMP echo) ; idempotent, sans cible XMLRPC ni CARP pour l'instant |
 | `playbooks/ha-xmlrpc.yml` | Configure la synchronisation de configuration XMLRPC sur le primaire uniquement (PR2 : cible `172.16.20.2`, `admin`, alias) et mesure une sonde de propagation d'alias (création, sync, assertion de latence, nettoyage systématique) ; la tâche hasync est idempotente |
-| `playbooks/verify-ha.yml` | Lecture seule : vérifie la base hasync/pfsync, le sens de la synchro XMLRPC (cible/identifiants sur fw1, fw2 passive), les règles SYNC chargées, l'interface/pair `pfsync0` et la joignabilité du pair |
+| `playbooks/ha-carp.yml` | Applique les VIP CARP (PR3) : LAN `10.10.20.254/24` vhid 1 et WAN `10.10.10.254/24` vhid 2 sur fw1 avec advskew 1, active la synchronisation des règles et des VIP, déclenche la synchro XMLRPC seulement si nécessaire et vérifie que fw2 a reçu les deux VIP avec advskew 101 (BACKUP) tandis que fw1 est MASTER |
+| `playbooks/tasks/verify-carp.yml` | Assertions CARP en lecture seule partagées par `ha-carp.yml` et `verify-ha.yml` : rôle (fw1 MASTER, fw2 BACKUP), advskew (1/101), vhid/adresse par interface, pas d'INIT, et `carp.allow`/`demotion`/`preempt` |
+| `playbooks/verify-ha.yml` | Lecture seule : vérifie la base hasync/pfsync, le sens de la synchro XMLRPC (cible/identifiants sur fw1, fw2 passive), les options de sync règles/VIP, les règles SYNC chargées, l'interface/pair `pfsync0`, la joignabilité du pair, la configuration des VIP CARP et l'état CARP à l'exécution |
 | `pfsense-packages.yml` | Base du miroir hors ligne et paquets sudo épinglés (noms de fichiers, versions, sha256) |
 
 ## Installation hors ligne de sudo
@@ -97,10 +99,35 @@ tâches de création/suppression/réécriture de la sonde changent à chaque
 exécution par conception. `--check` ne prévisualise que le diff hasync : la
 sonde est ignorée.
 
+## Appliquer et vérifier les VIP CARP (PR3)
+
+`ha-carp.yml` crée les deux VIP CARP sur le primaire : LAN
+`10.10.20.254/24` (vhid 1) et WAN `10.10.10.254/24` (vhid 2), avec
+`advbase 1` et `advskew 1`, via
+`vault_carp_password | default(ansible_password)`. Il active aussi la
+synchronisation des règles de pare-feu et des IP virtuelles, puis déclenche
+la synchro XMLRPC seulement si le primaire a changé ou s'il manque une VIP
+sur fw2 (une réexécution est `changed=0`). Il interroge la configuration de
+fw2 et vérifie que les deux VIP sont arrivées avec **advskew 101**
+(`rc.filter_synchronize` ajoute 100 sur le secondaire), puis vérifie l'état
+réel sur les deux nœuds :
+
+    ansible-playbook -i inventory.ini -e @vault.yml --ask-vault-pass playbooks/ha-carp.yml
+    ansible-playbook -i inventory.ini -e @vault.yml --ask-vault-pass playbooks/ha-carp.yml  # changed=0
+    ansible-playbook -i inventory.ini -e @vault.yml --ask-vault-pass playbooks/verify-ha.yml
+
+Vérifié sur la paire en production (2026-12-16) : fw1 est MASTER sur les
+deux VIP (vhid 1 sur LAN `vtnet1`, vhid 2 sur WAN `vtnet0`, advskew 1) et
+fw2 est BACKUP sur les deux avec advskew 101 ; pas d'INIT ni de double
+master, `carp.allow=1`, `carp.demotion=0`, `carp.preempt=1` sur les deux. Ne
+jamais exécuter le module VIP sur fw2 avec advskew 1 : il stocke 101 après
+la synchro, et le passer à 1 rendrait les deux nœuds MASTER. fw2 est
+uniquement lue et vérifiée.
+
 Les secrets restent uniquement dans `vault.yml` (ignoré par Git), jamais
 dans `inventory.ini` ni `inventory.example.ini`. Ne jamais lancer une
 sauvegarde d'interface et une application Ansible en parallèle sur des
 objets synchronisés ; faire un
 snapshot (`ha-working`) d'abord. Les modules pfsensible ne déclenchent
-**pas** seuls la synchronisation XMLRPC : le handler `pfsense_rewrite_config`
+**pas** seuls la synchronisation XMLRPC : une tâche `pfsense_rewrite_config`
 s'en charge.

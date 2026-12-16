@@ -1,8 +1,8 @@
 ---
-# Read-only verification of the HA baseline applied by ha-sync.yml.
-# This playbook never writes: commands report changed=0 and every check is
-# an assertion with an explicit failure message.
-- name: HA baseline - read-only verification
+# Read-only verification of the HA configuration applied by ha-sync.yml,
+# ha-xmlrpc.yml and ha-carp.yml. This playbook never writes: commands report
+# changed=0 and every check is an assertion with an explicit failure message.
+- name: HA configuration - read-only verification
   hosts: firewalls
   gather_facts: false
   become: true
@@ -20,6 +20,15 @@
     expected_sync_target: "{{ xmlrpc_peer_ip if inventory_hostname == 'fw1' else '' }}"
     expected_sync_user: "{{ 'admin' if inventory_hostname == 'fw1' else '' }}"
     expected_sync_aliases: "{{ 'on' if inventory_hostname == 'fw1' else '' }}"
+    expected_sync_rules: "{{ 'on' if inventory_hostname == 'fw1' else '' }}"
+    expected_sync_vips: "{{ 'on' if inventory_hostname == 'fw1' else '' }}"
+    # CARP: fw1 owns the VIPs (advskew 1); fw2 runs the synced copy with the
+    # 100 that rc.filter_synchronize adds, so it stays BACKUP.
+    carp_role: "{{ 'MASTER' if inventory_hostname == 'fw1' else 'BACKUP' }}"
+    carp_advskew: "{{ '1' if inventory_hostname == 'fw1' else '101' }}"
+    carp_vips:
+      - {address: 10.10.20.254, interface: lan, vhid: "1", if: vtnet1}
+      - {address: 10.10.10.254, interface: wan, vhid: "2", if: vtnet0}
   tasks:
     - name: Read the HA synchronization configuration
       pfsensible.core.pfsense_config_info:
@@ -32,6 +41,8 @@
           - hasync/username
           - hasync/password
           - hasync/synchronizealiases
+          - hasync/synchronizerules
+          - hasync/synchronizevirtualip
       register: ha_config
 
     - name: Assert the pfsync baseline and pf host ID
@@ -55,6 +66,8 @@
           - (ha_config.config['hasync/synchronizetoip'] | default('', true) | string) == expected_sync_target
           - (ha_config.config['hasync/username'] | default('', true) | string) == expected_sync_user
           - (ha_config.config['hasync/synchronizealiases'] | default('', true) | string) == expected_sync_aliases
+          - (ha_config.config['hasync/synchronizerules'] | default('', true) | string) == expected_sync_rules
+          - (ha_config.config['hasync/synchronizevirtualip'] | default('', true) | string) == expected_sync_vips
           # Never compare the password: check only that it is set on the
           # primary (returned as a placeholder) and unset on the secondary.
           - ((ha_config.config['hasync/password'] | default('', true) | string) != '') == (inventory_hostname == 'fw1')
@@ -64,7 +77,9 @@
           (expected {{ expected_sync_target }}),
           username set={{ (ha_config.config['hasync/username'] | default('', true)) != '' }},
           password set={{ (ha_config.config['hasync/password'] | default('', true)) != '' }},
-          synchronizealiases={{ ha_config.config['hasync/synchronizealiases'] | default('', true) }}.
+          synchronizealiases={{ ha_config.config['hasync/synchronizealiases'] | default('', true) }},
+          synchronizerules={{ ha_config.config['hasync/synchronizerules'] | default('', true) }},
+          synchronizevirtualip={{ ha_config.config['hasync/synchronizevirtualip'] | default('', true) }}.
 
     - name: Read the loaded pf rules
       ansible.builtin.command:
@@ -124,3 +139,36 @@
           ping to {{ ha_nodes[inventory_hostname].pfsync_peer }} failed on
           {{ inventory_hostname }} (rc={{ sync_ping.rc }}):
           {{ sync_ping.stdout }} {{ sync_ping.stderr }}
+
+    - name: Read the CARP virtual IPs
+      pfsensible.core.pfsense_config_info:
+        paths:
+          - virtualip/vip
+      register: vip_config
+
+    - name: Assert both CARP VIPs are configured with the expected skew
+      vars:
+        vips: "{{ vip_config.config['virtualip/vip'] | default([], true) }}"
+      ansible.builtin.assert:
+        that:
+          - vips | selectattr('mode', 'equalto', 'carp') | list | length == 2
+          - >-
+            vips | selectattr('vhid', 'equalto', item.vhid)
+            | selectattr('subnet', 'equalto', item.address)
+            | selectattr('subnet_bits', 'equalto', '24')
+            | selectattr('interface', 'equalto', item.interface)
+            | selectattr('advbase', 'equalto', '1')
+            | selectattr('advskew', 'equalto', carp_advskew)
+            | list | length == 1
+        fail_msg: >-
+          missing CARP VIP {{ item.address }}/24 vhid {{ item.vhid }} on
+          {{ item.interface }} with advskew {{ carp_advskew }} on
+          {{ inventory_hostname }}:
+          got {{ vips | map(attribute='vhid') | list }} vhid(s),
+          {{ vips | map(attribute='advskew') | list }} advskew(s).
+      loop: "{{ carp_vips }}"
+      loop_control:
+        label: "{{ item.address }} vhid {{ item.vhid }}"
+
+    - name: Verify the CARP runtime state
+      ansible.builtin.include_tasks: tasks/verify-carp.yml
