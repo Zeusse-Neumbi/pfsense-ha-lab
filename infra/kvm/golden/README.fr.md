@@ -48,7 +48,6 @@ de `config.xml` dans le dépôt Git.
 | `PFSENSE_USER` | Utilisateur GUI/SSH (défaut : `admin`) |
 | `PFSENSE_PASSWORD` | Mot de passe GUI/SSH. Requis pour `export-configs` ; `verify` n'exécute ses contrôles SSH que s'il est défini. Ne jamais le passer en argument CLI (historique shell / liste des processus), ne jamais le committer. Jusqu'à son changement, c'est le mot de passe par défaut de l'installateur. |
 | `PFSENSE_HA_ALLOW_BACKUP_IN_REPO=1` | Dérogation exceptionnelle autorisant `export-configs` à écrire dans un arbre de travail Git. Désactivée par défaut ; voir « Emplacement des sauvegardes » ci-dessous. |
-| `REQUESTS_CA_BUNDLE` / `CURL_CA_BUNDLE` | Fichier/répertoire de bundle CA vérifiant le TLS des GUI sans `--ca-file` (`--ca-file` prime ; un bundle invalide est une erreur, jamais ignoré silencieusement). Sans l'un ni l'autre, le TLS des GUI n'est pas vérifié et un avertissement bruyant est affiché. |
 
 ```bash
 export PFSENSE_PASSWORD='…'   # depuis votre coffre de secrets, pas depuis Git
@@ -73,7 +72,8 @@ Vérifie que `br-cloud`, `br-lan`, `br-sync`, `cloud-shim` et
 `virsh -c qemu:///system start` s'ils sont éteints (les VM déjà en
 marche sont laissées telles quelles), puis attend jusqu'à
 `--timeout` secondes (défaut 180) que `https://10.10.20.252/` et
-`https://10.10.20.253/` répondent HTTP 200 (TLS vérifié seulement avec `--ca-file` ou un `REQUESTS_CA_BUNDLE`/`CURL_CA_BUNDLE` valide — les GUI du lab utilisent des certificats auto-signés ; sinon non vérifié, avec avertissement bruyant). C'est la seule
+`https://10.10.20.253/` répondent HTTP 200 (TLS non vérifié — les
+GUI du lab utilisent des certificats auto-signés). C'est la seule
 sous-commande qui change l'état d'alimentation des VM, hors l'arrêt
 dans `snapshot`.
 
@@ -88,7 +88,7 @@ contrôle échoue :
   `br-cloud`, `br-lan`, `br-sync` dans cet ordre (WAN/LAN/SYNC) ;
 - les deux GUI répondent HTTP 200 ;
 - `ping` atteint 10.10.20.252 et 10.10.20.253 ;
-- si `PFSENSE_PASSWORD` est défini : SSH (paramiko ; clés hôtes vérifiées contre `~/.ssh/known_hosts` par défaut — l'amorcer avec `ssh-keyscan`/une connexion OpenSSH, ou passer `verify --auto-add-host-key` pour un TOFU explicite au premier contact) vers les deux nœuds, avec
+- si `PFSENSE_PASSWORD` est défini : SSH (paramiko ; clés vérifiées contre `~/.ssh/known_hosts` par défaut — l'amorcer avec `ssh-keyscan`, ou `verify --auto-add-host-key` pour un TOFU explicite) vers les deux nœuds, avec
   vérification de `vtnet0` = 10.10.10.11/.12, `vtnet1` =
   10.10.20.252/.253, `vtnet2` = 172.16.20.1/.2 et du hostname
   `fw1`/`fw2` (un FQDN de type `fw1.lab.local` est accepté). Sans
@@ -203,7 +203,6 @@ HA (CARP, pfsync, synchronisation XMLRPC) — jalons ultérieurs.
 | `verify` FAIL sur les ponts NIC | L'ordre/sources NIC du domaine a dérivé des `domain-fw*.xml` ; corriger la définition du domaine — l'ordre est contractuel pour la synchronisation XMLRPC ultérieure. |
 | Contrôles SSH `[SKIP]` | `PFSENSE_PASSWORD` non défini dans ce shell ; l'exporter pour les activer. |
 | Échec d'authentification SSH | Mauvais `PFSENSE_USER`/`PFSENSE_PASSWORD`, ou SSH non activé dans la configuration de base de l'invité. |
-| Échec de vérification de la clé hôte SSH | Clé hôte absente de `~/.ssh/known_hosts` (RejectPolicy par défaut) ; l'amorcer (`ssh-keyscan <IP LAN>`) ou utiliser `verify --auto-add-host-key` pour un TOFU explicite. |
-| Erreur de bundle CA / avertissement TLS | `--ca-file`/`REQUESTS_CA_BUNDLE` pointe vers un bundle absent/illisible (corriger ou dédéfinir), ou aucun des deux n'est défini et le TLS des GUI n'est pas vérifié (avertissement bruyant). |
+| Échec de vérification de la clé hôte SSH | Clé absente de `~/.ssh/known_hosts` (RejectPolicy par défaut) ; l'amorcer (`ssh-keyscan <IP LAN>`) ou utiliser `verify --auto-add-host-key`. |
 | `paramiko`/`requests` absent | Installer selon les Prérequis ; `start`/`status` (et `verify` sans mot de passe) fonctionnent sans eux. |
 | « refusing to write … inside a git working tree » | Le répertoire de sauvegarde est dans le dépôt ; utiliser l'emplacement par défaut ou un chemin hors dépôt (voir la dérogation ci-dessus). |

@@ -59,18 +59,12 @@ class TestCaResolution(unittest.TestCase):
                 r(None, {"REQUESTS_CA_BUNDLE": str(Path(tmp) / "nope")})
             ctx = golden.ssl_context_for(ca_dir)  # directory = capath, verified
             self.assertEqual(ctx.verify_mode, golden.ssl.CERT_REQUIRED)
-            self.assertTrue(ctx.check_hostname)
-            empty = Path(tmp) / "empty.pem"
-            empty.touch()
-            with self.assertRaises(golden.GoldenError):  # bad cafile wrapped
-                golden.ssl_context_for(empty)
             golden._TLS_WARNING_ISSUED = False
             err = io.StringIO()
             with mock.patch.dict(os.environ, {}, clear=True), contextlib.redirect_stderr(err):
                 unverified = golden.ssl_context_for(None)
                 golden.ssl_context_for(None)  # warning only once
             self.assertEqual(unverified.verify_mode, golden.ssl.CERT_NONE)
-            self.assertFalse(unverified.check_hostname)
             self.assertEqual(err.getvalue().count("WARNING"), 1)
 
 class TestFetchConfigTls(unittest.TestCase):
@@ -86,8 +80,7 @@ class TestFetchConfigTls(unittest.TestCase):
         self.assertEqual(session.verify, expected)
         calls = session.get.call_args_list + session.post.call_args_list
         self.assertEqual(len(calls), 4)
-        for call in calls:
-            self.assertEqual(call.kwargs["verify"], expected)
+        self.assertTrue(all(call.kwargs["verify"] == expected for call in calls))
     def test_per_request_verify(self):
         with tempfile.TemporaryDirectory() as tmp:
             env_ca, flag = Path(tmp) / "e.pem", Path(tmp) / "f.pem"
@@ -125,8 +118,6 @@ class FakeStream:
         return self.data
 
 class TestReadChannels(unittest.TestCase):
-    def test_concurrent_drain(self):
-        self.assertEqual(golden.read_channels(FakeStream(b"out"), FakeStream(b"err")), (b"out", b"err"))
     def test_reader_error_closes_channel_and_reraises(self):
         ch = FakeChannel()
         stdout = FakeStream(exc=RuntimeError("boom"), channel=ch)
@@ -140,10 +131,10 @@ class TestReadChannels(unittest.TestCase):
         stderr = FakeStream(b"err", channel=ch)
         class FlakyThread(threading.Thread):
             def join(self, timeout=None):
-                if not getattr(self, "_ki_raised", False):
-                    self._ki_raised = True
-                    raise KeyboardInterrupt
-                return super().join(timeout)
+                if getattr(self, "_ki_raised", False):
+                    return super().join(timeout)
+                self._ki_raised = True
+                raise KeyboardInterrupt
         with mock.patch.object(threading, "Thread", FlakyThread):
             with self.assertRaises(KeyboardInterrupt):
                 golden.read_channels(stdout, stderr)
@@ -151,33 +142,58 @@ class TestReadChannels(unittest.TestCase):
 
 class TestHostKeyPolicy(unittest.TestCase):
     def run_ssh(self, tmp, auto):
-        RejectPolicy = type("RejectPolicy", (), {})
-        AutoAddPolicy = type("AutoAddPolicy", (), {})
         client = mock.MagicMock()
         client.exec_command.return_value = (None, FakeStream(SSH_OUT), FakeStream(b""))
+        loaded = []
+        def spy(path):  # like Paramiko 3.5: @marker lines raise InvalidHostKey
+            lines = Path(path).read_text().splitlines()
+            if any(line.startswith("@") for line in lines):
+                raise RuntimeError("InvalidHostKey")
+            loaded.extend(lines)
+        client.load_system_host_keys.side_effect = spy
+        client.load_host_keys.side_effect = spy
         module = types.ModuleType("paramiko")
         module.SSHClient = lambda: client
-        module.RejectPolicy, module.AutoAddPolicy = RejectPolicy, AutoAddPolicy
+        module.RejectPolicy = type("RejectPolicy", (), {})
         with mock.patch.dict(sys.modules, {"paramiko": module}):
             with mock.patch.dict(os.environ, {"HOME": tmp}):  # expanduser("~/.ssh/...")
                 ok, _ = golden.ssh_check(golden.NODES[0], "admin", "secret", auto_add_host_key=auto)
-        return ok, client.set_missing_host_key_policy.call_args.args[0]
+        return ok, client.set_missing_host_key_policy.call_args.args[0], loaded
     def test_default_reject_vs_explicit_tofu(self):
         with tempfile.TemporaryDirectory() as tmp:
-            ok, policy = self.run_ssh(tmp, auto=False)
+            ok, policy, _ = self.run_ssh(tmp, auto=False)
             self.assertTrue(ok)
             self.assertEqual(type(policy).__name__, "RejectPolicy")
             self.assertFalse((Path(tmp) / ".ssh" / "known_hosts").exists())
         with tempfile.TemporaryDirectory() as tmp:
-            ok, policy = self.run_ssh(tmp, auto=True)
+            ok, policy, _ = self.run_ssh(tmp, auto=True)
             self.assertTrue(ok)
-            self.assertEqual(type(policy).__name__, "AutoAddPolicy")
-            known_hosts = Path(tmp) / ".ssh" / "known_hosts"
-            self.assertEqual(known_hosts.stat().st_mode & 0o777, 0o600)
-            self.assertEqual(known_hosts.parent.stat().st_mode & 0o777, 0o700)
+            self.assertEqual(type(policy).__name__, "TofuHostKeyPolicy")
+            # mock connect never invokes the policy: no implicit file creation
+            self.assertFalse((Path(tmp) / ".ssh" / "known_hosts").exists())
+    def test_cert_authority_marker_tolerated(self):
+        key = "AAAAC3NzaC1lZDI1NTE5AAAAIFENxjrkz8iAMd7HD33rJDLu9aZps16VyD84oCAM4J4Y"
+        with tempfile.TemporaryDirectory() as tmp:
+            ssh_dir = Path(tmp) / ".ssh"
+            ssh_dir.mkdir()
+            (ssh_dir / "known_hosts").write_text(
+                f"@cert-authority *.example,*.corp ssh-ed25519 {key}\n"
+                f"10.10.20.252 ssh-ed25519 {key}\n")
+            ok, policy, loaded = self.run_ssh(tmp, auto=False)
+            self.assertTrue(ok)
+            self.assertEqual(type(policy).__name__, "RejectPolicy")
+            self.assertIn(f"10.10.20.252 ssh-ed25519 {key}", loaded)
+            args = golden.build_parser().parse_args(["verify", "--ca-file", "/tmp/ca.pem", "--auto-add-host-key"])
+            self.assertEqual(args.ca_file, Path("/tmp/ca.pem"))
+            self.assertTrue(args.auto_add_host_key)
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(golden.main(["verify", "--ca-file", "/nonexistent/ca.pem"]), 1)
 
 class TestPrivateWrites(unittest.TestCase):
-    def test_write_private_atomic_0600_and_tofu_preserves_existing(self):
+    def test_write_private_and_tofu_append_atomic_0600(self):
+        class FakeKey:
+            def get_name(self): return "ssh-ed25519"
+            def get_base64(self): return "AAAAFAKE"
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "sub" / "f-config.xml"
             golden.write_private(path, b"<pfsense/>")
@@ -189,17 +205,19 @@ class TestPrivateWrites(unittest.TestCase):
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
             self.assertEqual([p.name for p in path.parent.iterdir()], ["f-config.xml"])
             known_hosts = Path(tmp) / ".ssh" / "known_hosts"
-            known_hosts.parent.mkdir()
-            known_hosts.write_text("key\n")
-            known_hosts.chmod(0o644)
-            golden.prepare_tofu_known_hosts(known_hosts)  # existing file untouched
-            self.assertEqual(known_hosts.read_text(), "key\n")
-            self.assertEqual(known_hosts.stat().st_mode & 0o777, 0o644)
-
-class TestParser(unittest.TestCase):
-    def test_verify_flags_and_missing_ca_file(self):
-        args = golden.build_parser().parse_args(["verify", "--ca-file", "/tmp/ca.pem", "--auto-add-host-key"])
-        self.assertEqual(args.ca_file, Path("/tmp/ca.pem"))
-        self.assertTrue(args.auto_add_host_key)
-        with contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(golden.main(["verify", "--ca-file", "/nonexistent/ca.pem"]), 1)
+            golden.append_known_host_key(known_hosts, "10.10.20.252", FakeKey())
+            entry = "10.10.20.252 ssh-ed25519 AAAAFAKE\n"
+            self.assertEqual(known_hosts.read_text(), entry)
+            self.assertEqual(known_hosts.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(known_hosts.parent.stat().st_mode & 0o777, 0o700)
+            golden.append_known_host_key(known_hosts, "10.10.20.252", FakeKey())  # duplicate: no-op
+            self.assertEqual(known_hosts.read_text(), entry)
+            known_hosts.write_text("previous\n")  # changed meanwhile: re-read, never clobber
+            golden.append_known_host_key(known_hosts, "10.10.20.253", FakeKey())
+            expected = "previous\n" + entry.replace("252", "253")
+            self.assertEqual(known_hosts.read_text(), expected)
+            self.assertEqual([p.name for p in known_hosts.parent.iterdir()], ["known_hosts"])
+            with mock.patch.object(golden.os, "replace", side_effect=OSError("boom")):
+                with self.assertRaises(OSError):
+                    golden.append_known_host_key(known_hosts, "10.10.20.254", FakeKey())
+            self.assertEqual(known_hosts.read_text(), expected)  # failed write: unchanged

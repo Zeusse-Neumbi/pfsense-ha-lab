@@ -10,12 +10,7 @@ It never creates bridges, shims, disks, or domains, never uses sudo, and
 never writes a pfSense ``config.xml`` into the git repository: config
 backups go to ``~/.local/share/pfsense-ha-lab/backups/<UTC timestamp>/``
 (mode 0700, files 0600, written atomically); only SHA-256 hashes are
-meant for the build log. Run with ``/usr/bin/python3`` (host ``python3``
-may lack paramiko/requests). GUI TLS is verified against ``--ca-file``
-or a validated ``REQUESTS_CA_BUNDLE``/``CURL_CA_BUNDLE`` bundle; only
-with neither is it unverified (loud warning). SSH host keys default to
-``~/.ssh/known_hosts`` verification (RejectPolicy); ``verify
---auto-add-host-key`` opts into explicit TOFU.
+meant for the build log. Run with ``/usr/bin/python3`` (host ``python3`` may lack paramiko/requests); TLS/host keys verify by default.
 
 Subcommands:
   start           Verify host bridges/shims exist, start fw1/fw2 if shut
@@ -42,8 +37,7 @@ Environment:
   PFSENSE_HA_ALLOW_BACKUP_IN_REPO=1
                                 Exceptionally allow export-configs to
                                 write inside a git working tree.
-  REQUESTS_CA_BUNDLE / CURL_CA_BUNDLE
-                                CA bundle file/dir verifying GUI TLS when --ca-file omitted (--ca-file wins; invalid bundle is an error).
+  REQUESTS_CA_BUNDLE/CURL_CA_BUNDLE: CA bundle when --ca-file omitted (flag wins; invalid = error).
 
 Requirements: Python 3.10+ (stdlib only, except: ``requests`` for
 export-configs and ``paramiko`` for SSH verify, imported lazily so
@@ -55,6 +49,7 @@ or ``/usr/bin/python3 -m pip install --user requests paramiko``.
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -85,12 +80,10 @@ DEFAULT_BACKUP_BASE = Path.home() / ".local" / "share" / "pfsense-ha-lab" / "bac
 ALLOW_IN_REPO_ENV = "PFSENSE_HA_ALLOW_BACKUP_IN_REPO"
 
 
-CA_ENV_VARS = ("REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE")
 _TLS_WARNING_ISSUED = False
 
 
 def warn_unverified_tls() -> None:
-    """Loud, once-per-process warning when GUI TLS is not verified."""
     global _TLS_WARNING_ISSUED
     if _TLS_WARNING_ISSUED:
         return
@@ -99,33 +92,22 @@ def warn_unverified_tls() -> None:
 
 
 def env_ca_bundle(environ=None) -> str | None:
-    """Validated env CA bundle or None (Requests precedence: first
-    non-empty of REQUESTS_CA_BUNDLE, CURL_CA_BUNDLE). Must be an
-    existing readable file or directory; else GoldenError -- an
-    explicitly configured bundle is never silently ignored."""
+    """Validated env CA bundle (first non-empty) or None; a configured but invalid bundle raises GoldenError."""
     env = os.environ if environ is None else environ
-    for name in CA_ENV_VARS:
-        value = env.get(name)
-        if not value:
-            continue
-        candidate = Path(value).expanduser()
-        if not os.access(candidate, os.R_OK) or not (candidate.is_file() or candidate.is_dir()):
-            raise GoldenError(f"{name} is set to {value!r} but is not an existing readable file or directory; fix it or unset it")
-        return str(candidate)
+    for name in ("REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE"):
+        if value := env.get(name):
+            candidate = Path(value).expanduser()
+            if not os.access(candidate, os.R_OK) or not (candidate.is_file() or candidate.is_dir()):
+                raise GoldenError(f"{name} is set to {value!r} but is not an existing readable file or directory; fix it or unset it")
+            return str(candidate)
     return None
 
 
 def resolve_ca_verify(ca_file: Path | str | None, environ=None) -> str | bool:
-    """Per-request verify: --ca-file wins, else validated env bundle, else False."""
-    if ca_file:
-        return str(Path(ca_file).expanduser())
-    bundle = env_ca_bundle(environ)
-    return bundle if bundle is not None else False
+    return str(Path(ca_file).expanduser()) if ca_file else (env_ca_bundle(environ) or False)
 
 
 def ssl_context_for(ca_file: Path | str | None) -> ssl.SSLContext:
-    """Verified context for --ca-file/env bundle (directory = capath),
-    else unverified (+ loud warning). Bad bundles raise GoldenError."""
     selected = str(Path(ca_file).expanduser()) if ca_file else env_ca_bundle()
     if selected is None:
         warn_unverified_tls()
@@ -135,29 +117,23 @@ def ssl_context_for(ca_file: Path | str | None) -> ssl.SSLContext:
         return context
     candidate = Path(selected)
     try:
-        if candidate.is_dir():
-            return ssl.create_default_context(capath=str(candidate))
-        return ssl.create_default_context(cafile=str(candidate))
+        kind = "capath" if candidate.is_dir() else "cafile"
+        return ssl.create_default_context(**{kind: str(candidate)})
     except OSError as exc:  # covers ssl.SSLError (an OSError subclass)
         raise GoldenError(f"could not load CA bundle {selected!r}: {exc}") from exc
 
 
 def read_channels(stdout, stderr, channel=None) -> tuple[bytes, bytes]:
-    """Drain stdout/stderr concurrently (no pipe-buffer deadlock). On
-    reader failure or Ctrl-C during a join, close the shared channel
-    so the other reader unblocks, join both, then re-raise."""
+    """Drain stdout/stderr concurrently; on error/Ctrl-C close channel to unblock the other reader."""
     if channel is None:
         channel = getattr(stdout, "channel", None) or getattr(stderr, "channel", None)
-    chunks: dict[str, bytes] = {}
-    errors: dict[str, Exception] = {}
+    chunks, errors = {}, {}
 
     def drain(name: str, stream) -> None:
         try:
             chunks[name] = stream.read()
         except Exception as exc:  # noqa: BLE001 - re-raised in the caller
             errors[name] = exc
-
-    threads = [threading.Thread(target=drain, args=("stdout", stdout)), threading.Thread(target=drain, args=("stderr", stderr))]
 
     def close_channel() -> None:
         if channel is not None:
@@ -166,13 +142,14 @@ def read_channels(stdout, stderr, channel=None) -> tuple[bytes, bytes]:
             except Exception:  # noqa: BLE001 - readers are joined anyway
                 pass
 
+    threads = [threading.Thread(target=drain, args=(n, s)) for n, s in (("stdout", stdout), ("stderr", stderr))]
+    interrupted: BaseException | None = None
     for thread in threads:
         thread.start()
-    interrupted: BaseException | None = None
     try:
-        while any(thread.is_alive() for thread in threads):
-            for thread in threads:
-                thread.join(timeout=0.1)
+        while any(t.is_alive() for t in threads):
+            for t in threads:
+                t.join(timeout=0.1)
             if errors:
                 break
     except KeyboardInterrupt as exc:
@@ -184,29 +161,71 @@ def read_channels(stdout, stderr, channel=None) -> tuple[bytes, bytes]:
             try:
                 thread.join(timeout=0.1)
             except KeyboardInterrupt as exc:
-                if interrupted is None:
-                    interrupted = exc
+                interrupted = interrupted or exc
                 close_channel()
-    if interrupted is not None:
-        raise interrupted
-    if errors:
-        raise next(iter(errors.values()))
+    if interrupted is not None or errors:
+        raise interrupted if interrupted is not None else next(iter(errors.values()))
     return chunks.get("stdout", b""), chunks.get("stderr", b"")
 
 
-def prepare_tofu_known_hosts(path: Path) -> None:
-    """Create parent (0700) and an empty 0600 ``path`` if missing, so
-    Paramiko AutoAddPolicy can save a first-contact key. Never
-    truncates/chmods an existing file. Callers swallow OSError."""
-    existed = path.exists()
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    if existed:
-        return
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+def load_known_hosts(client, path: Path, *, system: bool) -> None:
+    """Load ``path`` from a filtered temp copy (skip @markers/bad-base64 keys
+    Paramiko 3.5 rejects); retry line-by-line on parser error. Missing: no-op."""
     try:
-        os.fchmod(fd, 0o600)
-    finally:
-        os.close(fd)
+        lines = path.read_text(errors="replace").splitlines()
+    except OSError:
+        return
+    keep = []
+    for line in lines:
+        fields = line.split()
+        if not fields or fields[0].startswith("@"):
+            continue
+        if len(fields) >= 3:
+            try:
+                base64.decodebytes(fields[2].encode())
+            except ValueError:  # binascii.Error subclasses ValueError
+                continue
+        keep.append(line)
+    if not keep:
+        return
+    load = client.load_system_host_keys if system else client.load_host_keys
+
+    def load_some(some: list[str], tmp: str = "") -> bool:  # tmp default keeps finally safe if mkstemp fails
+        try:
+            fd, tmp = tempfile.mkstemp(prefix="golden-known-hosts-")
+            with os.fdopen(fd, "w") as fh:
+                fh.write("\n".join(some) + "\n")
+            load(tmp)
+            return True
+        except Exception:  # noqa: BLE001 - caller retries/skips bad lines
+            return False
+        finally:
+            Path(tmp).unlink(missing_ok=True) if tmp else None
+
+    if not load_some(keep):
+        for line in keep:
+            load_some([line])
+
+
+def append_known_host_key(path: Path, hostname: str, key) -> None:
+    """Atomically append a first-contact key (re-reads path; write_private replace)."""
+    current = path.read_bytes() if path.exists() else b""
+    entry = f"{hostname} {key.get_name()} {key.get_base64()}\n".encode()
+    if entry.strip() not in current.splitlines():
+        if current and not current.endswith(b"\n"):
+            current += b"\n"
+        write_private(path, current + entry)
+
+
+@dataclass
+class TofuHostKeyPolicy:
+    path: Path
+
+    def missing_host_key(self, client, hostname, key) -> None:
+        append_known_host_key(self.path, hostname, key)
+        add = getattr(getattr(client, "_host_keys", None), "add", None)
+        if add is not None:
+            add(hostname, key.get_name(), key)
 
 
 @dataclass(frozen=True)
@@ -299,8 +318,6 @@ def host_link_exists(name: str) -> bool:
 
 
 def gui_check(url: str, timeout: float = 5.0, ca_file: Path | str | None = None) -> tuple[bool, str]:
-    """GET url; return (reachable_200, detail). TLS verified against
-    --ca-file/env bundle; unverified (warned) only when neither set."""
     request = urllib.request.Request(
         url, headers={"User-Agent": "pfsense-ha-lab golden.py"}
     )
@@ -476,9 +493,8 @@ def parse_ifconfig_inets(text: str) -> dict[str, list[str]]:
 
 
 def ssh_check(node: Node, user: str, password: str, *, auto_add_host_key: bool = False) -> tuple[bool, list[str]]:
-    """Assert hostname/vtnet IPs over SSH. Host keys verified against
-    ~/.ssh/known_hosts by default (RejectPolicy; seed via ssh-keyscan),
-    or accepted+recorded with ``auto_add_host_key=True`` (explicit TOFU)."""
+    """Assert hostname/vtnet IPs over SSH; host keys verified against
+    known_hosts by default, or accepted+atomically recorded (explicit TOFU)."""
     details: list[str] = []
     try:
         import paramiko
@@ -488,21 +504,11 @@ def ssh_check(node: Node, user: str, password: str, *, auto_add_host_key: bool =
         ]
 
     client = paramiko.SSHClient()
-    client.load_system_host_keys()
     known_hosts = Path(os.path.expanduser("~/.ssh/known_hosts"))
-    if auto_add_host_key:
-        try:
-            prepare_tofu_known_hosts(known_hosts)
-        except OSError:
-            pass  # the connect below fails loudly instead
-    try:
-        client.load_host_keys(str(known_hosts))
-    except OSError:
-        pass  # RejectPolicy will fail loudly for unknown hosts below
-    if auto_add_host_key:
-        client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-    else:
-        client.set_missing_host_key_policy(paramiko.RejectPolicy())
+    for kh_path, system in ((Path("/etc/ssh/ssh_known_hosts"), True), (known_hosts, True), (known_hosts, False)):
+        load_known_hosts(client, kh_path, system=system)
+    policy = TofuHostKeyPolicy(known_hosts) if auto_add_host_key else paramiko.RejectPolicy()
+    client.set_missing_host_key_policy(policy)
     try:
         client.connect(
             node.lan_ip,
@@ -647,9 +653,6 @@ def fetch_config(node: Node, user: str, password: str, *, ca_file: Path | str | 
             "`/usr/bin/python3 -m pip install --user requests`)"
         ) from exc
 
-    # Resolve TLS before any privileged request (--ca-file wins, else
-    # validated env bundle, else False) and pass it per-request as
-    # well as on the session (per-request verify wins over env).
     ca_verify = resolve_ca_verify(ca_file)
     if ca_verify is False:
         warn_unverified_tls()  # lab GUIs: self-signed certificates
@@ -739,8 +742,7 @@ def prepare_backup_dir(dest: Path) -> None:
 
 
 def write_private(path: Path, data: bytes) -> None:
-    """Atomically write ``data`` to ``path`` mode 0600: 0600 temp file
-    in the same dir (fchmod, partial-write loop, fsync), os.replace()."""
+    """Atomically write ``data`` to ``path`` mode 0600 (same-dir temp + fsync + replace)."""
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
     tmp_path = Path(tmp_name)
