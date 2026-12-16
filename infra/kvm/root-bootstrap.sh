@@ -19,7 +19,7 @@ LOG_FILE="/var/log/pfsense-ha-lab-bootstrap.log"
 SYSCTL_FILE="/etc/sysctl.d/99-pfsense-ha-lab.conf"
 
 PACKAGES=(
-  qemu-kvm
+  qemu-system-x86
   qemu-utils
   libvirt-daemon-system
   libvirt-clients
@@ -40,6 +40,11 @@ PACKAGES=(
   tcpdump
   tshark
   iperf3
+  network-manager
+  iproute2
+  procps
+  util-linux
+  debconf
 )
 
 usage() {
@@ -71,13 +76,13 @@ ensure_packages() {
   export DEBIAN_FRONTEND=noninteractive
   # Preseed so iptables-persistent (and its netfilter-persistent helper)
   # never prompts during the non-interactive install.
-  if command -v debconf-set-selection >/dev/null 2>&1; then
+  if command -v debconf-set-selections >/dev/null 2>&1; then
     printf '%s\n' \
       "iptables-persistent iptables-persistent/autosave_v4 boolean true" \
       "iptables-persistent iptables-persistent/autosave_v6 boolean true" \
-      | debconf-set-selection
+      | debconf-set-selections
   else
-    echo "WARNING: debconf-set-selection not found; relying on DEBIAN_FRONTEND=noninteractive only." >&2
+    echo "WARNING: debconf-set-selections not found; relying on DEBIAN_FRONTEND=noninteractive only." >&2
   fi
   apt-get update
   apt-get install -y "${missing[@]}"
@@ -173,6 +178,22 @@ if [[ "$EUID" -ne 0 ]]; then
   echo "  sudo \"$0\"" >&2
   exit 1
 fi
+
+# Serialize concurrent runs: apt/NetworkManager races are avoided by
+# holding an exclusive non-blocking flock for the whole bootstrap.
+# host-bridges.sh --apply (called below) sees PFSENSE_HA_LAB_LOCK_HELD=1
+# and therefore does not try to re-acquire the same lock (re-entry safe),
+# while a standalone host-bridges.sh --apply acquires it itself.
+if ! command -v flock >/dev/null 2>&1; then
+  echo "error: flock not found (package util-linux); refusing to run unlocked" >&2
+  exit 1
+fi
+exec 9>"/run/lock/pfsense-ha-lab.lock"
+if ! flock -n 9; then
+  echo "error: another pfsense-ha-lab bootstrap/host-bridges run holds /run/lock/pfsense-ha-lab.lock; refusing to run concurrently" >&2
+  exit 1
+fi
+export PFSENSE_HA_LAB_LOCK_HELD=1
 
 main | tee -a "$LOG_FILE"
 exit "${PIPESTATUS[0]}"

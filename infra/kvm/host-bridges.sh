@@ -43,7 +43,10 @@ nothing (no root required).
     lab-lan-shim  macvlan lan-shim on br-lan, mode bridge, 10.10.20.2/24
     lab-cloud-shim macvlan cloud-shim on br-cloud, mode bridge, 10.10.10.1/24
   Also persists net.ipv4.ip_forward=1 in /etc/sysctl.d/99-pfsense-ha-lab.conf
-  and verifies the live state afterwards (non-zero exit on mismatch).
+  and verifies afterwards, polling up to ~15s for NetworkManager to settle
+  and asserting persistent profile properties (bridge.stp/multicast-snooping
+  no, macvlan parent/mode/tap, ipv4 addresses/methods, autoconnect yes)
+  as well as live state (non-zero exit on mismatch).
 EOF
 }
 
@@ -132,13 +135,54 @@ write_forwarding() {
   run sysctl -w net.ipv4.ip_forward=1
 }
 
+VERIFY_MESSAGES=()
+
 fail_verify() {
-  printf 'FAIL: %s\n' "$1" >&2
+  VERIFY_MESSAGES+=("$1")
   VERIFY_FAILURES=$((VERIFY_FAILURES + 1))
 }
 
-verify_all() {
+# Persistent-profile assertion helpers (not only live device state).
+profile_value() {
+  nmcli -g "$1" connection show "$2" 2>/dev/null || true
+}
+
+check_profile_value() {
+  local profile="$1" field="$2" expected="$3" value
+  value="$(profile_value "$field" "$profile")"
+  if [[ "$value" != "$expected" ]]; then
+    fail_verify "profile $profile $field is not '$expected' (got: ${value:-missing})"
+  fi
+}
+
+# Like check_profile_value, but accept any of the remaining arguments.
+# Needed for macvlan.mode: `nmcli -g` prints the parsable enum (2 for
+# bridge on NetworkManager 1.46), while other spellings of the same
+# mode print the word "bridge". Both spellings mean bridge mode; any
+# other value is still rejected.
+check_profile_value_any() {
+  local profile="$1" field="$2" expected value
+  shift 2
+  value="$(profile_value "$field" "$profile")"
+  for expected in "$@"; do
+    if [[ "$value" == "$expected" ]]; then
+      return 0
+    fi
+  done
+  fail_verify "profile $profile $field is not '$*' (got: ${value:-missing})"
+}
+
+check_profile_contains() {
+  local profile="$1" field="$2" needle="$3" value
+  value="$(profile_value "$field" "$profile")"
+  if ! printf '%s\n' "$value" | grep -Fq -- "$needle"; then
+    fail_verify "profile $profile $field does not contain '$needle' (got: ${value:-missing})"
+  fi
+}
+
+verify_once() {
   VERIFY_FAILURES=0
+  VERIFY_MESSAGES=()
   local dev value name entry
   local -a profiles=("lab-br-lan:br-lan" "lab-br-sync:br-sync" "lab-br-cloud:br-cloud" "lab-lan-shim:lan-shim" "lab-cloud-shim:cloud-shim")
 
@@ -170,14 +214,33 @@ verify_all() {
   for entry in "${profiles[@]}"; do
     name="${entry%%:*}"
     dev="${entry##*:}"
-    value="$(nmcli -g connection.autoconnect connection show "$name" 2>/dev/null || true)"
-    if [[ "$value" != "yes" ]]; then
-      fail_verify "profile $name autoconnect is not yes (got: ${value:-missing})"
-    fi
+    check_profile_value "$name" connection.autoconnect yes
+    check_profile_value "$name" connection.interface-name "$dev"
     if ! nmcli -t -f NAME,DEVICE connection show --active 2>/dev/null | grep -Fxq "${name}:${dev}"; then
       fail_verify "profile $name is not active on device $dev"
     fi
   done
+
+  # Persistent profile properties (survive reboot even when a live
+  # device is briefly down / has no carrier while the VMs are off).
+  for name in lab-br-lan lab-br-sync lab-br-cloud; do
+    check_profile_value "$name" bridge.stp no
+    check_profile_value "$name" bridge.multicast-snooping no
+    check_profile_value "$name" ipv4.method disabled
+    check_profile_value "$name" ipv6.method disabled
+  done
+  check_profile_value lab-lan-shim macvlan.parent br-lan
+  check_profile_value_any lab-lan-shim macvlan.mode 2 bridge
+  check_profile_value lab-lan-shim macvlan.tap no
+  check_profile_value lab-lan-shim ipv4.method manual
+  check_profile_contains lab-lan-shim ipv4.addresses 10.10.20.2/24
+  check_profile_value lab-lan-shim ipv6.method disabled
+  check_profile_value lab-cloud-shim macvlan.parent br-cloud
+  check_profile_value_any lab-cloud-shim macvlan.mode 2 bridge
+  check_profile_value lab-cloud-shim macvlan.tap no
+  check_profile_value lab-cloud-shim ipv4.method manual
+  check_profile_contains lab-cloud-shim ipv4.addresses 10.10.10.1/24
+  check_profile_value lab-cloud-shim ipv6.method disabled
 
   value="$(sysctl -n net.ipv4.ip_forward 2>/dev/null || true)"
   value="${value//[[:space:]]/}"
@@ -188,11 +251,32 @@ verify_all() {
     fail_verify "persisted forwarding line missing in $SYSCTL_FILE"
   fi
 
-  if [[ "$VERIFY_FAILURES" -ne 0 ]]; then
-    printf 'Verification FAILED (%s check(s))\n' "$VERIFY_FAILURES" >&2
-    return 1
+  if [[ "$VERIFY_FAILURES" -eq 0 ]]; then
+    return 0
   fi
-  echo "Verification OK: bridges, shims, NM profiles and forwarding are as expected."
+  return 1
+}
+
+# Poll up to ~15 s for NetworkManager to settle (devices/addresses may
+# lag `nmcli connection up` by a few seconds) instead of failing on an
+# immediate check. Only the final attempt's failures are reported.
+verify_all() {
+  local deadline=$((SECONDS + 15)) attempt=0 msg
+  while :; do
+    attempt=$((attempt + 1))
+    if verify_once; then
+      echo "Verification OK: bridges, shims, NM profiles and forwarding are as expected. (settled after ${attempt} attempt(s))"
+      return 0
+    fi
+    if [[ "$SECONDS" -ge "$deadline" ]]; then
+      for msg in "${VERIFY_MESSAGES[@]}"; do
+        printf 'FAIL: %s\n' "$msg" >&2
+      done
+      printf 'Verification FAILED (%s check(s))\n' "$VERIFY_FAILURES" >&2
+      return 1
+    fi
+    sleep 1
+  done
 }
 
 # --- Argument handling -------------------------------------------------------
@@ -227,12 +311,24 @@ if [[ "$APPLY" == "1" ]]; then
     echo "Refusing to apply without LAB_CONFIRM=YES" >&2
     exit 1
   fi
-  for cmd in nmcli ip sysctl; do
+  for cmd in nmcli ip sysctl flock sleep; do
     if ! command -v "$cmd" >/dev/null 2>&1; then
       echo "Refusing to apply: required command not found: $cmd" >&2
       exit 1
     fi
   done
+  # Serialize against root-bootstrap.sh / a concurrent --apply (apt/NM
+  # race). Re-entry safe: root-bootstrap.sh exports
+  # PFSENSE_HA_LAB_LOCK_HELD=1 after acquiring the lock itself, so the
+  # nested call from it does not try to flock again.
+  if [[ "${PFSENSE_HA_LAB_LOCK_HELD:-}" != "1" ]]; then
+    exec 9>"/run/lock/pfsense-ha-lab.lock"
+    if ! flock -n 9; then
+      echo "Refusing to apply: another run holds /run/lock/pfsense-ha-lab.lock" >&2
+      exit 1
+    fi
+    export PFSENSE_HA_LAB_LOCK_HELD=1
+  fi
 fi
 
 # --- Bridges (no physical uplink; cloud egress goes through host NAT) ---
