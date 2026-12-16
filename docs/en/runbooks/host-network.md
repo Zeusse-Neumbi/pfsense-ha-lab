@@ -97,7 +97,9 @@ taps and macvlan shims stay attached. Inactive or missing profiles are
 still created/updated and activated. If an active profile has wrong
 settings, verification fails loudly rather than silently reconfiguring
 the link under the VMs; resolve it by shutting the VMs down and
-reapplying (or fixing the profile deliberately).
+reapplying (or fixing the profile deliberately). If NetworkManager's
+active state cannot be read, the script aborts rather than risk
+reactivating a profile that may be active.
 Concurrent runs are refused via a non-blocking `flock` on
 `/run/lock/pfsense-ha-lab.lock` (also taken by a standalone
 `host-bridges.sh --apply`; bootstrap → host-bridges re-entry is

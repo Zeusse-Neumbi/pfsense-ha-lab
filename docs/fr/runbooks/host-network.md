@@ -107,7 +107,9 @@ profils inactifs ou absents sont toujours créés/mis à jour puis
 activés. Si un profil actif a de mauvais réglages, la vérification
 échoue explicitement au lieu de reconfigurer silencieusement le lien
 sous les VM ; il faut alors arrêter les VM et réappliquer (ou corriger
-le profil sciemment).
+le profil sciemment). Si l’état actif de NetworkManager ne peut pas
+être lu, le script s’arrête au lieu de risquer de réactiver un profil
+qui pourrait être actif.
 Les exécutions concurrentes sont refusées par un `flock` non bloquant
 sur `/run/lock/pfsense-ha-lab.lock` (aussi pris par un
 `host-bridges.sh --apply` autonome ; la réentrée bootstrap →
