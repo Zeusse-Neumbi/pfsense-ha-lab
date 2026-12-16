@@ -1,0 +1,63 @@
+=== M2 host NAT diagnosis evidence (from root-bootstrap diagnostic snapshot) ===
+Captured during active traffic from FW1/FW2 WAN (10.10.10.11/.12) to 1.1.1.1 (ICMP, TCP/443, DNS/53).
+
+=== nft table inet labnat ===
+table inet labnat {
+	chain postrouting {
+		type nat hook postrouting priority srcnat; policy accept;
+		iifname "cloud-shim" ip saddr 10.10.10.0/24 oifname != "br-cloud" masquerade
+	}
+
+	chain forward {
+		type filter hook forward priority filter; policy accept;
+		iifname "cloud-shim" oifname != "br-cloud" accept
+		ct state established,related accept
+	}
+}
+
+=== iptables FORWARD cloud-shim rules ===
+-A FORWARD -o cloud-shim -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+-A FORWARD -i cloud-shim ! -o br-cloud -j ACCEPT
+
+=== conntrack entries for lab WAN (10.10.10.11/12) ===
+tcp      6 6 CLOSE src=10.10.10.11 dst=1.1.1.1 sport=29895 dport=443 src=1.1.1.1 dst=10.10.10.11 sport=443 dport=29895 [ASSURED] mark=0 use=1
+tcp      6 114 TIME_WAIT src=10.10.10.11 dst=1.1.1.1 sport=49331 dport=443 src=1.1.1.1 dst=10.10.10.11 sport=443 dport=49331 [ASSURED] mark=0 use=1
+udp      17 3 src=10.10.10.11 dst=1.1.1.1 sport=50922 dport=53 src=1.1.1.1 dst=10.10.10.11 sport=53 dport=50922 mark=0 use=1
+tcp      6 117 TIME_WAIT src=10.10.10.12 dst=1.1.1.1 sport=65169 dport=443 src=1.1.1.1 dst=10.10.10.12 sport=443 dport=65169 [ASSURED] mark=0 use=1
+
+=== packet snapshot (3s, max 20 packets per interface; simultaneous cloud-shim + wlp0s20f3) ===
+tcpdump: verbose output suppressed, use -v[v]... for full protocol decode
+listening on cloud-shim, link-type EN10MB (Ethernet), snapshot length 262144 bytes
+tcpdump: verbose output suppressed, use -v[v]... for full protocol decode
+listening on wlp0s20f3, link-type EN10MB (Ethernet), snapshot length 262144 bytes
+14:34:14.372013 IP 1.1.1.1.53 > 10.10.10.11.32764: 63158 2/13/0 A 1.1.1.1, A 1.0.0.1 (276)
+14:34:14.392825 IP 10.10.10.11 > 1.1.1.1: ICMP echo request, id 21744, seq 0, length 64
+14:34:14.392843 IP 10.10.10.11 > 1.1.1.1: ICMP echo request, id 21744, seq 0, length 64
+14:34:14.396258 IP 10.10.0.65.55298 > 10.10.0.1.53: 24518+ A? api.github.com. (32)
+14:34:14.421380 ARP, Request who-has 10.10.3.228 tell 10.10.0.1, length 46
+14:34:14.421390 ARP, Request who-has 10.10.0.50 tell 10.10.0.1, length 46
+14:34:14.591996 IP 10.10.0.65.41678 > 185.199.110.153.443: Flags [P.], seq 334071056:334071087, ack 2450016413, win 457, options [nop,nop,TS val 3030506361 ecr 3821189919], length 31
+14:34:14.596278 IP 185.199.110.153.443 > 10.10.0.65.41678: Flags [P.], seq 1:444, ack 31, win 283, options [nop,nop,TS val 3821190197 ecr 3030506070], length 443
+14:34:14.596279 IP 185.199.110.153.443 > 10.10.0.65.41678: Flags [P.], seq 444:3332, ack 31, win 283, options [nop,nop,TS val 3821190197 ecr 3030506070], length 2888
+14:34:14.596280 IP 185.199.110.153.443 > 10.10.0.65.41678: Flags [P.], seq 3332:5505, ack 31, win 283, options [nop,nop,TS val 3821190197 ecr 3030506070], length 2173
+14:34:14.596345 IP 10.10.0.65.41678 > 185.199.110.153.443: Flags [.], ack 5505, win 414, options [nop,nop,TS val 3030506365 ecr 3821190197], length 0
+14:34:14.602912 IP 10.10.0.1.53 > 10.10.0.65.55298: 24518 1/13/0 A 20.87.245.6 (259)
+14:34:14.603752 IP 10.10.0.65.43398 > 10.10.0.1.53: 42997+ AAAA? api.github.com. (32)
+14:34:14.675674 IP 185.199.110.153.443 > 10.10.0.65.41678: Flags [.], ack 31, win 283, options [nop,nop,TS val 3821190299 ecr 3030506361,nop,nop,sack 1 {0:31}], length 0
+14:34:14.758661 IP 10.10.0.1.53 > 10.10.0.65.43398: 42997 0/13/0 (243)
+14:34:14.924943 ARP, Request who-has 10.10.0.73 tell 10.10.0.1, length 46
+14:34:15.027673 ARP, Request who-has 10.10.1.155 tell 10.10.0.1, length 46
+14:34:15.230464 ARP, Request who-has 10.10.1.155 tell 10.10.0.1, length 46
+14:34:15.436959 IP 20.87.245.0.443 > 10.10.0.65.34348: Flags [P.], seq 239844245:239844284, ack 314401388, win 76, options [nop,nop,TS val 3779160923 ecr 137907230], length 39
+14:34:15.437125 IP 10.10.0.65.34348 > 20.87.245.0.443: Flags [P.], seq 1:40, ack 39, win 414, options [nop,nop,TS val 137937232 ecr 3779160923], length 39
+14:34:15.437231 IP 10.10.0.65.34348 > 20.87.245.0.443: Flags [FP.], seq 40:64, ack 39, win 414, options [nop,nop,TS val 137937232 ecr 3779160923], length 24
+14:34:15.745297 IP 20.87.245.0.443 > 10.10.0.65.34348: Flags [.], ack 65, win 76, options [nop,nop,TS val 3779161284 ecr 137937232], length 0
+20 packets captured
+22 packets received by filter
+0 packets dropped by kernel
+14:34:16.566653 IP 10.10.10.12.18363 > 1.1.1.1.443: Flags [S], seq 479955719, win 65228, options [mss 1460,nop,wscale 7,sackOK,TS val 4253458227 ecr 0], length 0
+14:34:16.906732 IP 10.10.10.11.37945 > 1.1.1.1.443: Flags [S], seq 1876907943, win 65228, options [mss 1460,nop,wscale 7,sackOK,TS val 1278932158 ecr 0], length 0
+
+4 packets captured
+4 packets received by filter
+0 packets dropped by kernel
