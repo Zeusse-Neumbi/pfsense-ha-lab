@@ -21,8 +21,8 @@ début en UTC, l'expérience (`e01`…`e08`, en minuscules dans le run-id,
 sur deux chiffres. Exemple : `20261212T120000Z-e03-r01`. Le nom du
 répertoire doit égaler le `run_id` de son `metadata.json`, et
 `experiment_id` doit correspondre à l'expérience encodée dans le run-id.
-`harness/collect_evidence.sh <E0X> <run-id>` crée le squelette et refuse
-d'écraser un run existant.
+`harness/collect_evidence.sh <E0X> <run-id> <artifact> [artifact...]`
+publie un run *nouveau* (voir ci-dessous) et refuse tout run existant.
 
 ## Contrat de métadonnées
 
@@ -50,6 +50,18 @@ prochaine révision du schéma).
 `python3 tools/check_evidence.py` est un validateur autonome, limité à la
 bibliothèque standard, pour ce schéma ; il s'exécute dans `make check`. Un
 magasin vide (seul `results/raw/.gitkeep`) est accepté.
+
+Le collecteur exige `HYPOTHESIS`, `OPERATOR`, `PFSENSE_VERSION`,
+`CONFIG_SHA256_FW1`/`FW2` et `SNAPSHOT` dans l'environnement (`NOTES`
+optionnel, `GIT_COMMIT` sinon `HEAD`), déduit `started_utc` du run-id et
+hache les artefacts fournis par nom de base. Il les copie dans un répertoire
+de staging privé (`0700`, fichiers `0600`) sur le même système de fichiers,
+valide les métadonnées stagées en mode require-present — chaque artefact
+présent avec SHA-256 et taille concordants, captures incluses — puis publie
+par renommage atomique vers `results/raw/<run-id>`. Une destination existante
+(fichier, répertoire ou lien symbolique) est refusée avant et lors de la
+publication ; en cas d'échec, le staging est supprimé sans run partiel, et le
+run-id peut être réessayé.
 
 ## Règle append-only
 
