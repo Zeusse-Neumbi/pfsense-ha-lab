@@ -96,10 +96,24 @@ untouched`) instead of being modified and reactivated, so libvirt vnet
 taps and macvlan shims stay attached. Inactive or missing profiles are
 still created/updated and activated. If an active profile has wrong
 settings, verification fails loudly rather than silently reconfiguring
-the link under the VMs; resolve it by shutting the VMs down and
-reapplying (or fixing the profile deliberately). If NetworkManager's
-active state cannot be read, the script aborts rather than risk
-reactivating a profile that may be active.
+the link under the VMs; resolve it by shutting the VMs down, deactivating
+the affected profile, and reapplying (or fixing the profile deliberately).
+If NetworkManager's active state cannot be read, the script aborts rather
+than risk reactivating a profile that may be active.
+
+Stopping the VMs is not enough to make a bridge profile inactive:
+NetworkManager keeps bridges active even without carrier
+(`device.ignore-carrier`), so the active-profile guard still skips them
+and verification keeps failing. With `fw1`/`fw2` shut down, deactivate
+the affected profile (or device) first, then re-run the bootstrap:
+
+```bash
+nmcli connection down lab-br-lan    # or: nmcli device disconnect br-lan
+sudo infra/kvm/root-bootstrap.sh
+```
+
+A deliberate manual repair is the same two steps the script uses:
+`nmcli connection modify <profile> …` then `nmcli connection up <profile>`.
 Concurrent runs are refused via a non-blocking `flock` on
 `/run/lock/pfsense-ha-lab.lock` (also taken by a standalone
 `host-bridges.sh --apply`; bootstrap → host-bridges re-entry is

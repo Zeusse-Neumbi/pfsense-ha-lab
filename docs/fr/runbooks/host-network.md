@@ -106,10 +106,25 @@ qui garde attachés les taps vnet de libvirt et les shims macvlan. Les
 profils inactifs ou absents sont toujours créés/mis à jour puis
 activés. Si un profil actif a de mauvais réglages, la vérification
 échoue explicitement au lieu de reconfigurer silencieusement le lien
-sous les VM ; il faut alors arrêter les VM et réappliquer (ou corriger
-le profil sciemment). Si l’état actif de NetworkManager ne peut pas
-être lu, le script s’arrête au lieu de risquer de réactiver un profil
-qui pourrait être actif.
+sous les VM ; il faut alors arrêter les VM, désactiver le profil concerné
+et réappliquer (ou corriger le profil sciemment). Si l’état actif de
+NetworkManager ne peut pas être lu, le script s’arrête au lieu de
+risquer de réactiver un profil qui pourrait être actif.
+
+Arrêter les VM ne suffit pas à rendre un profil de pont inactif :
+NetworkManager garde les ponts actifs même sans porteuse
+(`device.ignore-carrier`), donc la garde des profils actifs les ignore
+toujours et la vérification continue d’échouer. Une fois `fw1`/`fw2`
+arrêtées, désactivez d’abord le profil (ou le périphérique) concerné,
+puis relancez le bootstrap :
+
+```bash
+nmcli connection down lab-br-lan    # ou : nmcli device disconnect br-lan
+sudo infra/kvm/root-bootstrap.sh
+```
+
+Une réparation manuelle délibérée reprend les deux étapes du script :
+`nmcli connection modify <profil> …` puis `nmcli connection up <profil>`.
 Les exécutions concurrentes sont refusées par un `flock` non bloquant
 sur `/run/lock/pfsense-ha-lab.lock` (aussi pris par un
 `host-bridges.sh --apply` autonome ; la réentrée bootstrap →
