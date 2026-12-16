@@ -339,7 +339,7 @@ class TestCheckHygiene(unittest.TestCase):
             "tools/check_hygiene.py",
             "results/raw/.gitkeep",
             "results/metadata.schema.json",
-            "infra/ansible/inventory.ini",
+            "infra/ansible/inventory.example.ini",
             "docs/en/06-evidence-policy.md",
         ]
         for path in allowed:

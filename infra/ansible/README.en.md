@@ -13,8 +13,8 @@ pfsensible.core 0.8.0, sudo 1.9.14p3, pfSense-pkg-sudo 0.3_8.
 | File | Purpose |
 |---|---|
 | `requirements.yml` | Declares `pfsensible.core`, pinned to the verified `0.8.0` (`ansible-galaxy collection install -r requirements.yml`) |
-| `ansible.cfg` | Default `inventory.ini`, local + user collection paths, lab host-key checking |
-| `inventory.ini` | Tracked, **non-secret**: fw1/fw2 (`10.10.20.252/.253`), SSH as `admin`, interpreter, expected WAN/LAN/SYNC IPs and subnets |
+| `ansible.cfg` | Default `inventory.ini`, local + user collection paths, strict host-key checking (`known_hosts` must be pre-seeded) |
+| `inventory.example.ini` | Example, **non-secret**: copy to git-ignored `inventory.ini`; fw1/fw2 (`10.10.20.252/.253`), SSH as `admin`, interpreter, expected WAN/LAN/SYNC IPs and subnets |
 | `playbooks/check-ha.yml` | Read-only: baseline config assertions + sudo prerequisite checks; every task reports `changed=0` |
 | `pfsense-packages.yml` | Offline mirror base and pinned sudo packages (file names, versions, sha256) |
 
@@ -28,19 +28,36 @@ packages, so both were downloaded from
 (exact files and sha256 in `pfsense-packages.yml`), checked with
 `sha256sum`, copied to `/tmp` on each node and installed on both:
 
-    env ASSUME_ALWAYS_YES=yes pkg add -f sudo-1.9.14p3.pkg
-    env ASSUME_ALWAYS_YES=yes pkg add -f pfSense-pkg-sudo-0.3_8.pkg
+    env ASSUME_ALWAYS_YES=yes pkg add -f /tmp/sudo-1.9.14p3.pkg
+    env ASSUME_ALWAYS_YES=yes pkg add -f /tmp/pfSense-pkg-sudo-0.3_8.pkg
 
 ## Run the read-only checks
 
     cd infra/ansible
-    install -m 600 /dev/null vault.yml   # git-ignored
-    vi vault.yml                        # ansible_password, ansible_become_password
-    ansible-playbook -i inventory.ini -e @vault.yml playbooks/check-ha.yml
+    cp inventory.example.ini inventory.ini   # git-ignored
+    [ -e vault.yml ] || ansible-vault create vault.yml
+    ansible-playbook -i inventory.ini -e @vault.yml --ask-vault-pass playbooks/check-ha.yml
+
+`vault.yml` is a genuine Ansible Vault file (mode 600) holding
+`ansible_password` and `ansible_become_password`. The first command creates
+it only when absent; later runs never overwrite it. Edit it with
+`ansible-vault edit vault.yml`, or pass `--vault-password-file` pointing to
+a file outside the repository instead of `--ask-vault-pass`.
+
+Host keys must be pre-seeded in `known_hosts` because `ansible.cfg` sets
+`host_key_checking = True`. Verify the lab entries before running:
+
+    ssh-keygen -F 10.10.20.252
+    ssh-keygen -F 10.10.20.253
+
+Both must print a key. If one is missing, connect once manually (or use
+`ssh-keyscan`) and compare the fingerprint out of band; never disable the
+check to work around a mismatch.
 
 Expected: `PLAY RECAP` with `changed=0` and `failed=0` for fw1 and fw2.
 
-Keep secrets in the git-ignored `vault.yml` only, never in `inventory.ini`.
+Keep secrets in the git-ignored `vault.yml` only, never in `inventory.ini`
+or `inventory.example.ini`.
 Never run a GUI save and an Ansible apply concurrently on synced objects;
 snapshot (`ha-working`) first. The pfsensible modules do not trigger XMLRPC
 sync by themselves: the `pfsense_rewrite_config` handler does.
