@@ -7,9 +7,10 @@
 | `domain-fw1.xml` / `domain-fw2.xml` | Libvirt domain templates: machine `q35`, 1 vCPU, 2 GB RAM, unattended pfSense CE 2.7.2 ISO on SATA CD-ROM, virtio disk + 3 virtio NICs pinned to legacy bus-0 PCI slots 7 (disk) and 4/5/6 (WAN/LAN/SYNC), boot `hd` then `cdrom`, `<cpu mode='host-passthrough'>`, serial + console (pty), VNC graphics |
 | `build-unattended-iso.sh` | Remasters a pfSense CE 2.7.2 ISO for unattended install: patches `rc.local`/`auto`, swaps in the FreeBSD 14.1 `scriptedpart`, and adds loader.conf serial console (`comconsole,vidconsole`) plus virtio/e1000 module loads (`virtio_load`, `virtio_pci_load`, `virtio_blk_load`, `if_vtnet_load`, `if_em_load`). Requires `xorriso`, `growisofs`, `curl`, `xz`; downloads the FreeBSD 14.1 boot-only ISO from the archive mirror unless `FREEBSD_ISO` is set |
 | `host-bridges.sh` | Persistent host network via NetworkManager. **Check-only by default** (prints planned commands, changes nothing; `--help` prints usage). `--apply` requires root + `LAB_CONFIRM=YES`, serializes with `flock` (`/run/lock/pfsense-ha-lab.lock`); creates/updates `lab-br-lan`/`lab-br-sync`/`lab-br-cloud` + `lab-lan-shim`/`lab-cloud-shim` (autoconnect, STP/multicast-snooping off, `br-sync` address-free), persists `ip_forward`, then polls up to ~15s and verifies live state plus persistent profile properties (`macvlan.mode` accepts parsable `2` or `bridge`) |
-| `root-bootstrap.sh` | Single reviewed root entrypoint (no arguments accepted): installs missing host packages (incl. `qemu-system-x86`, `network-manager`, `iproute2`, `procps`, `util-linux`, `debconf`; preseeded via `debconf-set-selections` when present), serializes with `flock`, runs `host-bridges.sh --apply`, persists forwarding, verifies; logs to `/var/log/pfsense-ha-lab-bootstrap.log`. The only passwordless-sudo path (scoped sudoers, no args) — see the host-network runbook |
-| `cloud-nat.nft` | nftables masquerade for the cloud segment (host NAT via `cloud-shim`) |
-| `provision/` | Reconstructed provisioning helpers (image staging, unattended serial install, GUI config download/restore/base-config generation, SSH runner); see `provision/README.en.md` |
+| `root-bootstrap.sh` | Single reviewed root entrypoint (no arguments accepted): installs missing host packages (incl. `qemu-system-x86`, `network-manager`, `iproute2`, `procps`, `util-linux`, `debconf`; preseeded via `debconf-set-selections` when present), serializes with `flock`, runs `host-bridges.sh --apply`, persists forwarding, verifies; logs to `/var/log/pfsense-ha-lab-bootstrap.log`. The only passwordless-sudo path (scoped sudoers `/etc/sudoers.d/90-pfsense-ha-lab`, exact script path only, no args) — **executed successfully in M1 (#12)**; rerun is idempotent. See the host-network runbook |
+| `cloud-nat.nft` | nftables masquerade for the cloud segment (host NAT via `cloud-shim`); still M2 (#13), not yet applied as the proven Internet path |
+| `provision/` | Reconstructed provisioning helpers committed in M1 (#11): image staging, unattended serial install, GUI config download/restore/base-config generation, SSH runner; see `provision/README.en.md` |
+| `golden/` | M1 golden-state driver (`golden.py`): `start` → `verify` → `export-configs` → `snapshot` for FW1/FW2; see `golden/README.en.md` |
 
 ## Non-negotiable template choices (see research protocol)
 
@@ -31,16 +32,29 @@
 
 - FW1/FW2 are installed with base configs (restored via the GUI; both GUIs
   answered HTTP 200 on the LAN). Details: `docs/en/03-build-log.md`.
-- No snapshots have been taken yet, and the host network (bridges/shims/
-  nft/iptables) was ephemeral and lost on the 2026-12-15 reboot — the libvirt
-  domains persisted but were shut off. Recovery is tracked in issues #9–#12
-  and #13/#14.
-- Host-network persistence is now scripted (M1 #9/#12): NetworkManager
-  profiles (autoconnect) + sysctl forwarding via `host-bridges.sh` /
+- **M1 is complete/live-verified (2026-12-15; #9–#12 closed).** Historical
+  note: the pre-M1 host network was ephemeral and lost in the 2026-12-15
+  reboot (domains persisted, shut off); recovery (#9–#12) is now delivered.
+  Golden run: `golden.py` `verify` 10 PASS / 0 FAIL / 0 SKIP (GUIs 200, NIC
+  order WAN/LAN/SYNC, SSH hostname + interface IPs); config backups outside
+  the repo at
+  `/home/nkz/.local/share/pfsense-ha-lab/backups/20261215T102415Z`
+  (0700/0600, `SHA256SUMS` verified); golden snapshots `fw1-clean` (fw1),
+  `fw2-clean` (fw2) and `fw-clean` (both domains) exist. VMs left shut off;
+  no experiments or `results/raw/` evidence runs exist yet.
+- Host-network persistence is applied (M1 #9/#12): NetworkManager profiles
+  `lab-br-lan`/`lab-br-sync`/`lab-br-cloud` + `lab-lan-shim` (macvlan on
+  `br-lan`, `10.10.20.2/24`) / `lab-cloud-shim` (`10.10.10.1/24`), all
+  autoconnect with STP/multicast snooping off, plus `/etc/sysctl.d/
+  99-pfsense-ha-lab.conf` (`ip_forward=1`), via `host-bridges.sh` /
   `root-bootstrap.sh` — see
-  [host-network runbook](../../docs/en/runbooks/host-network.md). Run the
-  one-time `sudo ".../infra/kvm/root-bootstrap.sh"` (no arguments) to
-  apply it on the host; NAT/firewall rules remain M2 (#13).
+  [host-network runbook](../../docs/en/runbooks/host-network.md). The
+  scoped no-argument `sudo ".../infra/kvm/root-bootstrap.sh"` was executed
+  successfully (exact-path sudoers only; rerun idempotent). With the VMs
+  off the bridges are `DOWN`/`NO-CARRIER` and the shims `LOWERLAYERDOWN`
+  until a VM provides carrier, then they reconnect automatically. A live
+  host-reboot persistence test is still pending (profiles/sysctl persisted;
+  no full G1 reboot proof yet). NAT/firewall rules remain M2 (#13/#14 next).
 
 Define a domain from a template (already used for the FW1/FW2 installs):
 `virsh define domain-fw1.xml`.
