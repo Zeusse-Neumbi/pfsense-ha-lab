@@ -1,6 +1,6 @@
 # E04 — Stateful failover: pfsync ablation
 
-Status: **de-scoped** (2026-12-17, maintainer decision; user-directed). No runs were executed and no E04 evidence is claimed; the report records the de-scope.
+Status: **de-scoped / skipped** (2026-12-17, maintainer decision; user-directed). No runs were executed and no E04 evidence is claimed; the report records the de-scope.
 
 ## Question
 Does pfsync actually preserve established sessions across failover — and

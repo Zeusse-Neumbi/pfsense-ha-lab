@@ -12,8 +12,8 @@ Points de contrôle canoniques (snapshots libvirt/qcow2) :
 | `ha-working` | HA M3 #15 vérifiée (2.7.2) : pfsync/XMLRPC/CARP actifs, FW1 MASTER / FW2 BACKUP. Point de paire pris **disk-only, les deux VM arrêtées gracieusement**, le 2026-12-16 ; **point de retour pré-CE-2.9.2** |
 | `services-ready` | M3 #16 vérifié sur **CE 2.9.2 / FreeBSD 16** (2026-12-17) : Kea DHCPv4 HA, pool LAN, DNS via VIP, NAT sortant vers la VIP WAN ; conteneurs vérifiés. Point de paire pris **disk-only, les deux VM arrêtées gracieusement**, le 2026-12-17 ; **référence des expériences M4** |
 | `services-ready-pfsync-off` | Dérivé de `services-ready`, pfsync désactivé (ablation E04) |
-| `services-ready-e07` | Dérivé de `services-ready` avec `e07-port-forward.yml` (port-forward VIP WAN vers web ; runs principaux E07). Vérifié au démarrage ; créé le 2026-12-17 |
-| `services-ready-e07-phys` | Dérivé de `services-ready` pour le contrôle négatif E07 (forward lié à l'IP WAN physique de FW1 10.10.10.11). Vérifié au démarrage ; créé le 2026-12-17 |
+| `services-ready-e07` | Dérivé de `services-ready` avec `e07-port-forward.yml` (port-forward VIP WAN vers web ; runs principaux E07 ; aussi restauré par le contrôle négatif r07, qui relie la règle à chaud à l'IP WAN physique). Vérifié au démarrage ; créé le 2026-12-17 |
+| `services-ready-e07-phys` | Dérivé de `services-ready` pour le contrôle négatif E07 (forward lié à l'IP WAN physique de FW1 10.10.10.11 ; utilisé par r06, remplacé par r07). Vérifié au démarrage ; créé le 2026-12-17 |
 | `services-ready-timingA` | Dérivé de `services-ready` pour le profil E08 A (advbase 1, skew FW1 1 / FW2 101). Vérifié au démarrage ; créé le 2026-12-17 |
 | `services-ready-timingB` | Dérivé de `services-ready` pour le profil E08 B (advbase 2, skew 1/101). Vérifié au démarrage ; créé le 2026-12-17 |
 | `services-ready-timingC` | Dérivé de `services-ready` pour le profil E08 C (advbase 1, skew FW1 100 / FW2 200). Vérifié au démarrage ; créé le 2026-12-17 |
@@ -30,7 +30,10 @@ Points de contrôle canoniques (snapshots libvirt/qcow2) :
 > ne jamais les recréer sur place. Chacun a été vérifié au démarrage : porte
 > d'état stable PASS et `pfsync syncok: 1` sur les deux nœuds (l'application à
 > chaud d'un profil E08 a laissé fw2 `syncok: 0` transitoirement, jusqu'à
-> l'arrêt/snapshot et au redémarrage de la paire).
+> l'arrêt/snapshot et au redémarrage de la paire). Le contrôle négatif E07 r07
+> restaure `services-ready-e07` et relie la règle à chaud à l'IP WAN physique ;
+> `services-ready-e07-phys` (utilisé par r06 remplacé) est conservé mais n'est
+> pas utilisé par r07.
 
 ## Créer un point de contrôle
 

@@ -12,8 +12,8 @@ Canonical checkpoints (libvirt internal/qcow2 snapshots):
 | `ha-working` | M3 #15 HA verified (2.7.2): pfsync/XMLRPC/CARP up, FW1 MASTER / FW2 BACKUP. Pair checkpoint taken **disk-only with both VMs gracefully shut off** on 2026-12-16; **pre-CE-2.9.2 rollback checkpoint** |
 | `services-ready` | M3 #16 verified on **CE 2.9.2 / FreeBSD 16** (2026-12-17): Kea DHCPv4 HA, LAN pool, DNS via VIP, outbound NAT to WAN VIP; containers verified. Pair checkpoint taken **disk-only with both VMs gracefully shut off** on 2026-12-17; **reference for M4 experiments** |
 | `services-ready-pfsync-off` | Derived from `services-ready`, pfsync disabled (E04 ablation) |
-| `services-ready-e07` | Derived from `services-ready` with `e07-port-forward.yml` (WAN VIP port-forward to web; E07 main runs). Boot-verified; created 2026-12-17 |
-| `services-ready-e07-phys` | Derived from `services-ready` for the E07 negative control (forward bound to FW1's physical WAN 10.10.10.11). Boot-verified; created 2026-12-17 |
+| `services-ready-e07` | Derived from `services-ready` with `e07-port-forward.yml` (WAN VIP port-forward to web; E07 main runs; also restored by negative-control r07, which rebinds the rule live to the physical WAN IP). Boot-verified; created 2026-12-17 |
+| `services-ready-e07-phys` | Derived from `services-ready` for the E07 negative control (forward bound to FW1's physical WAN 10.10.10.11; used by r06, superseded by r07). Boot-verified; created 2026-12-17 |
 | `services-ready-timingA` | Derived from `services-ready` for E08 profile A (advbase 1, FW1 skew 1 / FW2 101). Boot-verified; created 2026-12-17 |
 | `services-ready-timingB` | Derived from `services-ready` for E08 profile B (advbase 2, skew 1/101). Boot-verified; created 2026-12-17 |
 | `services-ready-timingC` | Derived from `services-ready` for E08 profile C (advbase 1, FW1 skew 100 / FW2 200). Boot-verified; created 2026-12-17 |
@@ -30,7 +30,9 @@ Canonical checkpoints (libvirt internal/qcow2 snapshots):
 > never recreate them in place. Each was boot-verified: steady-state gate
 > PASS and `pfsync syncok: 1` on both nodes (applying an E08 profile live
 > transiently left fw2 `syncok: 0` until the pair was shut down/snapshotted
-> and rebooted).
+> and rebooted). E07 negative control r07 restores `services-ready-e07` and
+> rebinds the rule live to the physical WAN IP; `services-ready-e07-phys`
+> (used by the superseded r06) is retained but not used by r07.
 
 ## Creating a checkpoint
 

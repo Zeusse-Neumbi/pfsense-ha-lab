@@ -1,6 +1,6 @@
 # E08 — CARP timing sensitivity (advbase / advskew)
 
-Status: **in progress** (runs started 2026-12-17; derived snapshots `services-ready-timingA/B/C` boot-verified). Optional extension after E02/E03.
+Status: **verified 2026-12-17** (25/25 runs valid, `passed=True`; A n=10, B n=10, C n=5) from boot-verified `services-ready-timingA/B/C` (steady-state gate PASS, pfsync syncok 1). Evidence: A `results/raw/20261217T174409Z-e08-r01` … `20261217T175725Z-e08-r10`, B `results/raw/20261217T180140Z-e08-r01` … `20261217T181545Z-e08-r10`, C `results/raw/20261217T181954Z-e08-r01` … `20261217T182536Z-e08-r05`. Failover outage median A 2.817 s / B 5.207 s / C 3.336 s (takeover 3.103 / 5.541 / 3.400 s); idle heartbeat 0.967 / 0.500 / 0.717 CARP/s (58 / 30 / 43 packets per 60 s, vhid1), 0 role flaps. H8: A→B scaling supported (outage ×1.85, heartbeat ×0.517); C slows advert spacing to 1.399 s but changes takeover only ~+0.30 s and outage ~+0.52 s vs A, so "not materially" holds only within that margin.
 
 ## Question
 How do CARP advertising parameters trade off detection speed against

@@ -1,7 +1,6 @@
 # E08 — Sensibilité temporelle CARP (advbase / advskew)
 
-Statut : **en cours** (runs démarrés le 2026-12-17 ; snapshots dérivés `services-ready-timingA/B/C` vérifiés au démarrage). Extension optionnelle après
-E02/E03.
+Statut : **vérifiée le 2026-12-17** (25/25 runs valides, `passed=True` ; A n=10, B n=10, C n=5) depuis `services-ready-timingA/B/C` vérifiés au démarrage (porte d'état stable PASS, pfsync syncok 1). Preuves : A `results/raw/20261217T174409Z-e08-r01` … `20261217T175725Z-e08-r10`, B `results/raw/20261217T180140Z-e08-r01` … `20261217T181545Z-e08-r10`, C `results/raw/20261217T181954Z-e08-r01` … `20261217T182536Z-e08-r05`. Interruption de basculement médiane A 2,817 s / B 5,207 s / C 3,336 s (prise en charge 3,103 / 5,541 / 3,400 s) ; battements au repos 0,967 / 0,500 / 0,717 CARP/s (58 / 30 / 43 paquets par 60 s, vhid1), 0 flap de rôle. H8 : échelle A→B soutenue (interruption ×1,85, battements ×0,517) ; C ralentit l'espacement d'annonce à 1,399 s mais ne change la prise en charge que de ~+0,30 s et l'interruption que de ~+0,52 s vs A, donc « pas matériellement » ne tient que dans cette marge.
 
 ## Question
 Comment les paramètres d'annonce CARP arbitrent-ils entre vitesse de

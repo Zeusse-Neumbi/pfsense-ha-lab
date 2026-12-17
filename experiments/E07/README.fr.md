@@ -1,6 +1,6 @@
 # E07 — Continuité de service via la VIP WAN (port-forward)
 
-Statut : **vérifiée le 2026-12-17** (6 runs, tout passe : 5 principaux + 1 contrôle négatif). Runs principaux (règle liée à la VIP CARP WAN 10.10.10.254:8080) : page marqueur vérifiée, FW2 MASTER ~3 s, coupure 3,078–3,227 s (médiane 3,155 s), 21 requêtes réussies pendant l'arrêt de FW1, queue propre 20 s après retour. Contrôle négatif (lié à l'IP WAN physique de FW1 10.10.10.11) : fonctionnait avant la panne (marqueur) et a échoué pendant l'arrêt de FW1 (0 succès, 5 échecs). Preuves : principal `results/raw/20261217T171511Z-e07-r01` … `20261217T172330Z-e07-r05`, négatif `20261217T173216Z-e07-r06`.
+Statut : **vérifiée le 2026-12-17** (5 runs principaux + contrôle négatif r07, tout passe ; r07 remplace r06). Runs principaux (règle liée à la VIP CARP WAN 10.10.10.254:8080) : page marqueur vérifiée, FW2 MASTER ~3 s, coupure 3,078–3,227 s (médiane 3,155 s), 21 requêtes réussies pendant l'arrêt de FW1, queue propre 20 s après retour. Contrôle négatif r07 (relié à chaud à l'IP WAN physique de FW1 10.10.10.11 depuis `services-ready-e07`) : URL physique 4 succès de base à intervalle 1,0 s, 21 échantillons hors fenêtre tous en échec, queue propre, URL VIP base 0, rôles finaux valides ; remplace r06 `20261217T173216Z-e07-r06` (0 succès, 5 échecs). Preuves : principal `results/raw/20261217T171511Z-e07-r01` … `20261217T172330Z-e07-r05`, négatif r07 `results/raw/20261217T182812Z-e07-r07` (r06 conservé inchangé).
 
 ## Question
 Un service entrant publié sur la VIP CARP WAN (port-forward vers le
@@ -32,13 +32,13 @@ suivent le nouveau MASTER.
 2. `virsh destroy fw1` en pleine boucle ; continuer le curl pendant le
    basculement + 20 s.
 3. `virsh start fw1` ; continuer jusqu'à 20 s propres après le retour.
-4. Contrôle négatif (1 run, clairement étiqueté) : même test avec le
-   forward lié à l'IP WAN physique de FW1 — rupture attendue (contraste
-   pour H3/H7).
+4. Contrôle négatif (clairement étiqueté ; r07 remplace r06) : même test
+   avec le forward lié à l'IP WAN physique de FW1 — rupture attendue
+   (contraste pour H3/H7).
 
 ## Répétitions / critères de réussite
-n=5 (+1 contrôle négatif). Réussite : la cellule principale ne perd que la
-transition CARP ; le contrôle négatif casse comme prévu.
+n=5 (+ contrôle négatif ; r07 remplace r06). Réussite : la cellule principale
+ne perd que la transition CARP ; le contrôle négatif casse comme prévu.
 
 ## Artefacts
 metadata.json, journal curl horodaté, export de la règle NAT, chronologie
