@@ -21,6 +21,7 @@ pfsensible.core 0.8.0, sudo 1.9.14p3, pfSense-pkg-sudo 0.3_8.
 | `playbooks/ha-carp.yml` | Applies the CARP VIPs (PR3): LAN `10.10.20.254/24` vhid 1 and WAN `10.10.10.254/24` vhid 2 on fw1 with advskew 1, enables rule and VIP synchronization, triggers the XMLRPC sync only when needed and asserts fw2 received both VIPs with advskew 101 (BACKUP) while fw1 is MASTER |
 | `playbooks/tasks/verify-carp.yml` | Read-only CARP runtime assertions shared by `ha-carp.yml` and `verify-ha.yml`: role (fw1 MASTER, fw2 BACKUP), advskew (1/101), vhid/address per interface, no INIT, and `carp.allow`/`demotion`/`preempt` |
 | `playbooks/verify-ha.yml` | Read-only: checks the hasync/pfsync baseline, the XMLRPC sync direction (target/credentials on fw1, passive fw2), the rule/VIP sync flags, the loaded SYNC rules, `pfsync0` interface/peer, peer reachability, the CARP VIP configuration and the CARP runtime state |
+| `playbooks/wan-vip-icmp.yml` | Applies the narrowly scoped WAN pass rule `Connectivity cloud-tester to WAN VIP` (ICMP echo-request `10.10.10.100` → `10.10.10.254`) on fw1, syncs it to fw2 by XMLRPC only when needed, then asserts from `pfctl -sr` on both nodes that the exact labelled rule is loaded |
 | `pfsense-packages.yml` | Offline mirror base and pinned sudo packages (file names, versions, sha256) |
 
 ## Offline sudo side-load
@@ -116,6 +117,23 @@ BACKUP on both with advskew 101; no INIT and no double master,
 VIP module on fw2 with advskew 1: it stores 101 after the sync, and
 lowering it to 1 would make both nodes MASTER. fw2 is only read and
 asserted.
+
+## Apply and verify the WAN VIP ICMP rule (#17)
+
+`wan-vip-icmp.yml` ensures one WAN pass rule on fw1, scoped to the cloud
+tester: ICMP echo-request from `10.10.10.100` to the WAN CARP VIP
+`10.10.10.254`. It does not open WAN in general. fw2 receives the rule through
+the XMLRPC configuration sync; `pfsense_rewrite_config` runs only when the
+rule changed or fw2 lacks it, so a rerun reports `changed=0`. The playbook
+polls fw2's configuration for the synced rule and then asserts on both nodes,
+from `pfctl -sr`, that the loaded rule is the expected
+`USER_RULE: Connectivity cloud-tester to WAN VIP` pass rule.
+
+    ansible-playbook -i inventory.ini -e @vault.yml --ask-vault-pass --check --diff playbooks/wan-vip-icmp.yml
+    ansible-playbook -i inventory.ini -e @vault.yml --ask-vault-pass playbooks/wan-vip-icmp.yml
+    ansible-playbook -i inventory.ini -e @vault.yml --ask-vault-pass playbooks/wan-vip-icmp.yml  # changed=0
+
+No live result is claimed here: run it against the lab pair to apply and verify.
 
 Keep secrets in the git-ignored `vault.yml` only, never in `inventory.ini`
 or `inventory.example.ini`.

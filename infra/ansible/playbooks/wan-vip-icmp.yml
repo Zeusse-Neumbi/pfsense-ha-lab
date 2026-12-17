@@ -1,0 +1,141 @@
+---
+# M3 #17: narrowly scoped WAN pass rule so the cloud-side tester can ping the
+# WAN CARP VIP (10.10.10.254, vhid 2, owned by fw1), then XMLRPC sync.
+#
+# WAN has no allow rule by default, so 10.10.10.100 -> 10.10.10.254 ICMP is
+# blocked. This playbook only opens echo-request between those two addresses:
+#   source 10.10.10.100 (lab-cloud-tester, br-cloud) -> destination WAN VIP.
+#
+# fw1 owns the rule and pushes it to fw2 with pfsense_rewrite_config (write_config
+# starts the XMLRPC sync). Idempotence: the rule task reports changed=0 and fw2
+# already has the rule, so the rewrite task is skipped on a rerun. pfSense then
+# generates the pf rule with the label "USER_RULE: <descr>".
+- name: WAN VIP ICMP rule on the primary
+  hosts: fw1
+  gather_facts: false
+  become: true
+  vars:
+    wan_vip_rule_name: Connectivity cloud-tester to WAN VIP
+    wan_vip_rule_source: 10.10.10.100
+    wan_vip_rule_destination: 10.10.10.254
+  tasks:
+    - name: Ensure the cloud-tester to WAN VIP ICMP rule
+      pfsensible.core.pfsense_rule:
+        name: "{{ wan_vip_rule_name }}"
+        interface: wan
+        action: pass
+        ipprotocol: inet
+        protocol: icmp
+        icmptype: echoreq
+        source: "{{ wan_vip_rule_source }}"
+        destination: "{{ wan_vip_rule_destination }}"
+        state: present
+      register: wan_vip_rule
+      when: inventory_hostname == 'fw1'
+
+    - name: Read the filter rules already present on the secondary
+      pfsensible.core.pfsense_config_info:
+        paths:
+          - filter/rule
+      delegate_to: fw2
+      register: fw2_rules_before
+      when: inventory_hostname == 'fw1'
+
+    - name: Decide whether a configuration sync is needed
+      ansible.builtin.set_fact:
+        # Sync when fw1 changed or fw2 has no rule with this descr yet.
+        wan_vip_sync_needed: >-
+          {{ (wan_vip_rule is changed) or
+             ((fw2_rules_before.config | default({}))['filter/rule'] | default([], true)
+              | selectattr('descr', 'defined')
+              | selectattr('descr', 'equalto', wan_vip_rule_name) | list | length == 0) }}
+      when: inventory_hostname == 'fw1'
+
+    # write_config starts the XMLRPC sync on fw1; nothing is written in check mode.
+    - name: Trigger the XMLRPC configuration sync
+      pfsensible.core.pfsense_rewrite_config:
+      when:
+        - inventory_hostname == 'fw1'
+        - wan_vip_sync_needed | bool
+
+    - name: Poll the synchronized WAN VIP ICMP rule on the secondary
+      pfsensible.core.pfsense_config_info:
+        paths:
+          - filter/rule
+      delegate_to: fw2
+      register: fw2_rules
+      until: >-
+        (fw2_rules.config | default({}))['filter/rule'] | default([], true)
+        | selectattr('descr', 'defined')
+        | selectattr('descr', 'equalto', wan_vip_rule_name) | list | length == 1
+      retries: 15
+      delay: 2
+      changed_when: false
+      failed_when: false
+      when:
+        - inventory_hostname == 'fw1'
+        - not ansible_check_mode
+
+    - name: Assert the secondary received the WAN VIP ICMP rule
+      ansible.builtin.assert:
+        that:
+          - >-
+            (fw2_rules.config | default({}))['filter/rule'] | default([], true)
+            | selectattr('descr', 'defined')
+            | selectattr('descr', 'equalto', wan_vip_rule_name) | list | length == 1
+        fail_msg: >-
+          fw2 has no single rule "{{ wan_vip_rule_name }}" after the XMLRPC sync
+          ({{ (fw2_rules.config | default({}))['filter/rule'] | default([], true) | length }} rule(s) read).
+      when:
+        - inventory_hostname == 'fw1'
+        - not ansible_check_mode
+
+# Runtime assertion on both nodes: the pf rule generated from the config entry
+# must be loaded, not just stored in config.xml.
+- name: Loaded WAN VIP ICMP rule on both nodes
+  hosts: firewalls
+  gather_facts: false
+  become: true
+  vars:
+    wan_vip_rule_name: Connectivity cloud-tester to WAN VIP
+    wan_vip_rule_source: 10.10.10.100
+    wan_vip_rule_destination: 10.10.10.254
+    wan_rule_label: "USER_RULE: {{ wan_vip_rule_name }}"
+  tasks:
+    - name: Read the loaded filter rules until the WAN VIP rule appears
+      ansible.builtin.command:
+        cmd: pfctl -sr
+      register: pfctl_rules
+      until: >-
+        pfctl_rules.stdout_lines | default([])
+        | select('search', 'label "' ~ wan_rule_label ~ '"') | list | length > 0
+      retries: 10
+      delay: 1
+      changed_when: false
+      failed_when: false
+      # Runtime state is only asserted after a real apply, like ha-carp.yml.
+      when: not ansible_check_mode
+
+    - name: Assert the exact WAN VIP ICMP pass rule is loaded
+      vars:
+        wan_rule_lines: >-
+          {{ pfctl_rules.stdout_lines | default([])
+             | select('search', 'label "' ~ (wan_rule_label | regex_escape) ~ '"') | list }}
+        wan_rule_line: "{{ wan_rule_lines[0] if wan_rule_lines | length > 0 else '' }}"
+      ansible.builtin.assert:
+        that:
+          - pfctl_rules.rc == 0
+          - wan_rule_lines | length == 1
+          - wan_rule_line is search('^pass in ')
+          # Tolerate either the device or the pfSense interface name.
+          - wan_rule_line is search(' on (vtnet0|wan) ')
+          - wan_rule_line is search(' inet proto icmp ')
+          - wan_rule_line is search(' from ' ~ (wan_vip_rule_source | regex_escape) ~ ' ')
+          - wan_rule_line is search(' to ' ~ (wan_vip_rule_destination | regex_escape) ~ ' ')
+          - wan_rule_line is search(' icmp-type echoreq ')
+          - wan_rule_line is search('label "' ~ (wan_rule_label | regex_escape) ~ '"')
+        fail_msg: >-
+          {{ inventory_hostname }} has no single loaded pass rule for
+          {{ wan_vip_rule_source }} -> {{ wan_vip_rule_destination }} ICMP echo
+          labelled "{{ wan_rule_label }}": {{ wan_rule_lines | default([]) | join(' | ') }}
+      when: not ansible_check_mode

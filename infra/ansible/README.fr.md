@@ -22,6 +22,7 @@ pfsensible.core 0.8.0, sudo 1.9.14p3, pfSense-pkg-sudo 0.3_8.
 | `playbooks/ha-carp.yml` | Applique les VIP CARP (PR3) : LAN `10.10.20.254/24` vhid 1 et WAN `10.10.10.254/24` vhid 2 sur fw1 avec advskew 1, active la synchronisation des règles et des VIP, déclenche la synchro XMLRPC seulement si nécessaire et vérifie que fw2 a reçu les deux VIP avec advskew 101 (BACKUP) tandis que fw1 est MASTER |
 | `playbooks/tasks/verify-carp.yml` | Assertions CARP en lecture seule partagées par `ha-carp.yml` et `verify-ha.yml` : rôle (fw1 MASTER, fw2 BACKUP), advskew (1/101), vhid/adresse par interface, pas d'INIT, et `carp.allow`/`demotion`/`preempt` |
 | `playbooks/verify-ha.yml` | Lecture seule : vérifie la base hasync/pfsync, le sens de la synchro XMLRPC (cible/identifiants sur fw1, fw2 passive), les options de sync règles/VIP, les règles SYNC chargées, l'interface/pair `pfsync0`, la joignabilité du pair, la configuration des VIP CARP et l'état CARP à l'exécution |
+| `playbooks/wan-vip-icmp.yml` | Applique la règle WAN strictement limitée `Connectivity cloud-tester to WAN VIP` (ICMP echo-request `10.10.10.100` → `10.10.10.254`) sur fw1, la synchronise vers fw2 par XMLRPC seulement si nécessaire, puis vérifie via `pfctl -sr` sur les deux nœuds que la règle étiquetée exacte est chargée |
 | `pfsense-packages.yml` | Base du miroir hors ligne et paquets sudo épinglés (noms de fichiers, versions, sha256) |
 
 ## Installation hors ligne de sudo
@@ -123,6 +124,25 @@ master, `carp.allow=1`, `carp.demotion=0`, `carp.preempt=1` sur les deux. Ne
 jamais exécuter le module VIP sur fw2 avec advskew 1 : il stocke 101 après
 la synchro, et le passer à 1 rendrait les deux nœuds MASTER. fw2 est
 uniquement lue et vérifiée.
+
+## Appliquer et vérifier la règle ICMP vers la VIP WAN (#17)
+
+`wan-vip-icmp.yml` garantit une seule règle pass WAN sur fw1, limitée au
+testeur cloud : ICMP echo-request de `10.10.10.100` vers la VIP CARP WAN
+`10.10.10.254`. Elle n'ouvre pas le WAN en général. fw2 reçoit la règle par la
+synchronisation de configuration XMLRPC ; `pfsense_rewrite_config` ne
+s'exécute que si la règle a changé ou si elle manque sur fw2, donc une
+réexécution rapporte `changed=0`. Le playbook interroge la configuration de
+fw2 jusqu'à la règle synchronisée, puis vérifie sur les deux nœuds, via
+`pfctl -sr`, que la règle chargée est bien la règle pass attendue
+`USER_RULE: Connectivity cloud-tester to WAN VIP`.
+
+    ansible-playbook -i inventory.ini -e @vault.yml --ask-vault-pass --check --diff playbooks/wan-vip-icmp.yml
+    ansible-playbook -i inventory.ini -e @vault.yml --ask-vault-pass playbooks/wan-vip-icmp.yml
+    ansible-playbook -i inventory.ini -e @vault.yml --ask-vault-pass playbooks/wan-vip-icmp.yml  # changed=0
+
+Aucun résultat réel n'est revendiqué ici : l'exécuter contre la paire du lab
+pour appliquer et vérifier.
 
 Les secrets restent uniquement dans `vault.yml` (ignoré par Git), jamais
 dans `inventory.ini` ni `inventory.example.ini`. Ne jamais lancer une
