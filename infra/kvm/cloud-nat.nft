@@ -11,11 +11,14 @@
 # where CARP MASTER (virtual MAC) answers ARP via the Linux bridge.
 #
 # Matching is scoped by source subnet (10.10.10.0/24, the RFC1918 range this
-# lab controls) and br-cloud egress exclusion, not by ingress interface:
-# VM-originated packets can reach the nat hook through a bridge/vnet
-# netfilter path whose iifname is neither cloud-shim nor br-cloud, while
-# Docker/macvlan traffic arrives on cloud-shim (issue #108). br-cloud egress
-# is excluded so intra-lab traffic is not masqueraded.
+# lab controls) and non-lab destination, not by interface: the egress
+# interface is deliberately not matched because VM-originated packets reach
+# the inet postrouting NAT hook through a bridge/vnet netfilter path where
+# oifname did not evaluate to br-cloud (or was unset), so an oifname-based
+# exclusion silently skipped the VM masquerade while Docker/macvlan traffic
+# on cloud-shim kept working (issue #108). Intra-lab traffic (destination in
+# 10.10.10.0/24) and link-local multicast (224.0.0.0/4) are excluded from
+# masquerade; everything else sourced from the lab subnet is translated.
 #
 # This file only defines our own table: it never flushes or edits the
 # iptables-nft `filter` table or the Docker/libvirt chains, and the distro
@@ -36,11 +39,15 @@ delete table inet labnat
 table inet labnat {
     chain postrouting {
         type nat hook postrouting priority srcnat; policy accept;
-        ip saddr 10.10.10.0/24 oifname != "br-cloud" counter masquerade
+        ip saddr 10.10.10.0/24 ip daddr != 10.10.10.0/24 ip daddr != 224.0.0.0/4 counter masquerade
     }
     chain forward {
         type filter hook forward priority filter; policy accept;
-        ip saddr 10.10.10.0/24 oifname != "br-cloud" counter accept
+        # Outbound from the lab subnet to a non-lab destination. The virtual
+        # IP 10.10.10.254 is inside /24, so its return traffic is matched by
+        # the established rule below; outbound from the VIP to the Internet
+        # has daddr outside /24 and matches here.
+        ip saddr 10.10.10.0/24 ip daddr != 10.10.10.0/24 counter accept
         ct state established,related counter accept
     }
 }
