@@ -1,0 +1,38 @@
+{
+  "run_id": "20261217T134714Z-e05-r05",
+  "experiment_id": "E05",
+  "hypothesis": "H4",
+  "started_utc": "2026-12-17T13:47:14Z",
+  "operator": "nkz",
+  "git_commit": "645fb4dab03701d541ed4f4682c730cd327bc5f6",
+  "snapshot": "services-ready",
+  "pfsense_version": "pfSense CE 2.9.2-RELEASE",
+  "config_sha256": {
+    "fw1": "f986c2f263dc44645c90f1a6ee3a77945503cefaa7e01462447ad9b3d31777e7",
+    "fw2": "a042890cbddaba687ffe291b9343d44b9b3f2e7c261d6b89337723d1e32094f1"
+  },
+  "notes": "E05 fault cell=wan-down repetition 5/5; 30s link down via inject_fault; fw2_master_both=False, fw1_master_during=False, fw1_demotion_max=0; LAN down/recover outage_s=0.000/0.000, WAN down/recover outage_s=2.921/0.000; hypothesis_pattern=False; final_valid=True; passed=False.",
+  "artifacts": [
+    {
+      "path": "ping-lan.txt",
+      "sha256": "22e0955553f2f4004268e08b4b1f74403d6ed78f10ca88db6274f410ad4a4989",
+      "bytes": 3137
+    },
+    {
+      "path": "ping-wan.txt",
+      "sha256": "c233493dcda5dfb040ceb1a2efa108867be1c2c7d7a882e544695fd28e4dd2cb",
+      "bytes": 2963
+    },
+    {
+      "path": "timeline.txt",
+      "sha256": "e57fe5e77d0e812b69f97b9747168e01853a0a64079b4294a24f5b1bc9b8c172",
+      "bytes": 4610
+    },
+    {
+      "path": "run-summary.txt",
+      "sha256": "5473061518d5549bbf3691b5020a9f41b47ad39f8ee112545a5d8fa5160c70f6",
+      "bytes": 446
+    }
+  ],
+  "fault": "wan-down"
+}

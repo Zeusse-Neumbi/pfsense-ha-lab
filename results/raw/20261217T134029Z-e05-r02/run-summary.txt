@@ -1,0 +1,10 @@
+run_id=20261217T134029Z-e05-r02 cell=wan-down
+steady_state=PASS checks_pass=17 checks_fail=0 status=steady-state: OK (all checks passed) duration_s=19.8
+fw2_master_both_during=False fw1_master_during=False fw1_demotion_max=0
+lan_down_outage_s=0.000 lost=0
+wan_down_outage_s=2.504 lost=12
+lan_recover_outage_s=0.000 lost=0
+wan_recover_outage_s=0.000 lost=0
+alias_obs=n/a
+resync_obs=n/a
+final_roles_valid=True hypothesis_pattern=False passed=False
