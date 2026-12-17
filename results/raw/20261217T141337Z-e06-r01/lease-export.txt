@@ -1,0 +1,8 @@
+# E06 control lease visibility on both nodes
+offered_ip=10.10.20.150
+fw1_row=10.10.20.150,02:00:00:00:06:06,01:02:00:00:00:06:06,7200,1797524048,1,0,0,,0,,0
+fw2_row=10.10.20.150,02:00:00:00:06:06,01:02:00:00:00:06:06,7200,1797524048,1,0,0,,0,{ "ISC": { "binding-variables": { "domain-name": "lab.local" } } },0
+present_fw1=True present_fw2=True
+same_lease=True same_expire=True
+fw1_stats=rows=5 unique_addr=2 active=2 active_unique_addr=1 active_unique_mac=1 dup_addr=0 dup_mac=0
+fw2_stats=rows=2 unique_addr=2 active=2 active_unique_addr=2 active_unique_mac=2 dup_addr=0 dup_mac=0

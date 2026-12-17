@@ -1,0 +1,7 @@
+run_id=20261217T141647Z-e06-r03 cell=control-fw1-up
+steady_state=PASS checks_pass=17 checks_fail=0 status=steady-state: OK (all checks passed) duration_s=20.0
+kea_peers_online_before=True roles_before=vhid2=MASTER(b1/s1) vhid1=MASTER(b1/s1) / vhid2=BACKUP(b1/s101) vhid1=BACKUP(b1/s101)
+probe_success=True offered_ip=10.10.20.150 pool=True router=10.10.20.254 dns=10.10.20.254 options_vip=True serverid=10.10.20.252
+time_to_lease_s=0.602 lease_seconds=7200
+lease_present_fw1=True lease_present_fw2=True same_lease=True no_duplicates=True
+roles_after=vhid2=MASTER(b1/s1) vhid1=MASTER(b1/s1) / vhid2=BACKUP(b1/s101) vhid1=BACKUP(b1/s101) passed=True

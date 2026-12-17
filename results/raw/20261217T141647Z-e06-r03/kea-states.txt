@@ -1,0 +1,8 @@
+# E06 control Kea HA states before/after probe (read-only snapshot)
+== before ==
+fw1: host=10.10.20.252 hostname=fw1.lab.local kea_dhcp4=active ha_this_server=fw1 ha_peer_primary=http://172.16.20.1:8765/ ha_peer_standby=http://172.16.20.2:8765/ ha_heartbeat_delay=10000 ha_max_response_delay=60000 ha_max_unacked_clients=0 ha_listener=172.16.20.1:8765 ha_peer_session=172.16.20.1:5720->172.16.20.2:8765 lease_file=/var/db/kea/dhcp4.leases lease_rows=3 lease_addresses=2 lease_active=0
+fw2: host=10.10.20.253 hostname=fw2.lab.local kea_dhcp4=active ha_this_server=fw2 ha_peer_primary=http://172.16.20.1:8765/ ha_peer_standby=http://172.16.20.2:8765/ ha_heartbeat_delay=10000 ha_max_response_delay=60000 ha_max_unacked_clients=0 ha_listener=172.16.20.2:8765 ha_peer_session=172.16.20.2:14819->172.16.20.1:8765 lease_file=/var/db/kea/dhcp4.leases lease_rows=3 lease_addresses=2 lease_active=0
+== after ==
+fw1: host=10.10.20.252 hostname=fw1.lab.local kea_dhcp4=active ha_this_server=fw1 ha_peer_primary=http://172.16.20.1:8765/ ha_peer_standby=http://172.16.20.2:8765/ ha_heartbeat_delay=10000 ha_max_response_delay=60000 ha_max_unacked_clients=0 ha_listener=172.16.20.1:8765 ha_peer_session=172.16.20.1:5720->172.16.20.2:8765 lease_file=/var/db/kea/dhcp4.leases lease_rows=5 lease_addresses=2 lease_active=2
+fw2: host=10.10.20.253 hostname=fw2.lab.local kea_dhcp4=active ha_this_server=fw2 ha_peer_primary=http://172.16.20.1:8765/ ha_peer_standby=http://172.16.20.2:8765/ ha_heartbeat_delay=10000 ha_max_response_delay=60000 ha_max_unacked_clients=0 ha_listener=172.16.20.2:8765 ha_peer_session=172.16.20.2:14819->172.16.20.1:8765 lease_file=/var/db/kea/dhcp4.leases lease_rows=4 lease_addresses=2 lease_active=1
+peers_online_before=True peers_wait_s=0.3
