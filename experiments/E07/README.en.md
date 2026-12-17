@@ -1,6 +1,6 @@
 # E07 — WAN VIP service continuity (port forward)
 
-Status: **protocolised, not yet run**.
+Status: **verified 2026-12-17** (6 runs, all pass: 5 main + 1 negative control). Main runs (rule bound to the WAN CARP VIP 10.10.10.254:8080): marker page verified, FW2 MASTER ~3 s, outage 3.078–3.227 s (median 3.155 s), 21 successful requests while FW1 was off, clean tail 20 s after failback. Negative control (bound to physical FW1 WAN 10.10.10.11): worked before the fault (marker) and failed while FW1 was off (0 successes, 5 failures). Evidence: main `results/raw/20261217T171511Z-e07-r01` … `20261217T172330Z-e07-r05`, negative `20261217T173216Z-e07-r06`.
 
 ## Question
 Does an inbound service published on the WAN CARP VIP (port-forward to the

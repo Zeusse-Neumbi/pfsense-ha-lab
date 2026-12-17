@@ -1,6 +1,6 @@
 # E06 — Basculement DHCP/Kea
 
-Statut : **protocolisée, pas encore exécutée**.
+Statut : **vérifiée le 2026-12-17** (10 runs, tout passe : 5 témoins + 5 en panne). Témoin : offre 10.10.20.150, passerelle/DNS VIP 10.10.20.254, server-id 10.10.20.252, délai jusqu'au bail médian 0,575 s (0,571–1,177), bail actif sur les deux nœuds avec la même expiration, aucun doublon d'adresse/MAC actif. Panne (FW1 détruit ; sondes à essai unique répétées jusqu'à ce que FW2 serve un bail) : délai depuis l'extinction médian 62,253 s (IQR 1,231, 61,058–63,092 ; cohérent avec le max-response-delay 60 s de Kea), 21–24 essais, server-id 10.10.20.253, offre .150 avec passerelle/DNS VIP, bail visible sur FW2 pendant la panne et convergé vers les deux nœuds après redémarrage de FW1, pairs Kea HA en ligne avant/après. Preuves : témoin `20261217T141337Z-e06-r01` … `20261217T141958Z-e06-r05`, panne `20261217T142134Z-e06-r01` … `20261217T143626Z-e06-r05`.
 
 ## Question
 Les clients LAN peuvent-ils obtenir/renouveler des baux depuis FW2 pendant

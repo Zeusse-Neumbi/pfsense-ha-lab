@@ -1,6 +1,6 @@
 # E01 — Baseline state and configuration synchronisation
 
-Status: **protocolised, not yet run** (Phase 10 harness).
+Status: **verified 2026-12-17** (n=5, all pass). Alias create latency median 1.609 s (IQR 0.010, 1.592–1.740), remove 1.509 s (IQR 0.113, 1.439–1.611); CARP unchanged and pfsync Host IDs 1+2 throughout. Evidence: `results/raw/20261217T123100Z-e01-r01` … `20261217T123735Z-e01-r05` (statistics from `tools/analyze_results.py`).
 
 ## Question
 Does the cluster reach and hold a verifiable steady state, and how fast does

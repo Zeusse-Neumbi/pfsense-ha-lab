@@ -1,6 +1,6 @@
 # E03 — Basculement non planifié (perte de courant)
 
-Statut : **protocolisée, pas encore exécutée**.
+Statut : **vérifiée le 2026-12-17** (n=10, tout passe). Coupure de bascule LAN médiane 2,920 s (IQR 0,364, 2,505–3,336), WAN 3,025 s (IQR 0,364, 2,503–3,336), retour 0,000 s dans les deux sens ; prise en charge FW2 3,066 s (IQR 0,475, 2,722–3,449), démarrage FW1 jusqu'à MASTER 41,452 s (IQR 1,977, 40,379–47,863) ; rétrogradation 0, aucun double-MASTER. Preuves : `results/raw/20261217T130754Z-e03-r01` … `20261217T132159Z-e03-r10`.
 
 ## Question
 Quelle est la durée d'interruption lorsque FW1 perd le courant sans

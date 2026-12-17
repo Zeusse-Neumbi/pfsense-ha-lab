@@ -1,6 +1,6 @@
 # E01 — État de base et synchronisation de configuration
 
-Statut : **protocolisée, pas encore exécutée** (harnais Phase 10).
+Statut : **vérifiée le 2026-12-17** (n=5, tout passe). Latence médiane de création d'alias 1,609 s (IQR 0,010, 1,592–1,740), suppression 1,509 s (IQR 0,113, 1,439–1,611) ; CARP inchangé et Host IDs pfsync 1+2 pendant toute la campagne. Preuves : `results/raw/20261217T123100Z-e01-r01` … `20261217T123735Z-e01-r05` (statistiques issues de `tools/analyze_results.py`).
 
 ## Question
 Le cluster atteint-il et maintient-il un état stable vérifiable, et en

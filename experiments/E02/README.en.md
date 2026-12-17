@@ -1,6 +1,6 @@
 # E02 — Planned failover (maintenance mode)
 
-Status: **protocolised, not yet run**.
+Status: **verified 2026-12-17** (n=10, all pass). Failover/failback ping outage median 0.000 s; FW2 takeover median 1.093 s (IQR 0.412, 0.421–1.601), FW1 reclaim 1.389 s (IQR 1.335, 0.532–2.034); zero web/VIP-TCP probe failures. Evidence: `results/raw/20261217T125547Z-e02-r01` … `20261217T130314Z-e02-r10`.
 
 ## Question
 How long is the service interruption when FW1 voluntarily demotes itself
