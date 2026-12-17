@@ -1,0 +1,37 @@
+{
+  "run_id": "20261217T142514Z-e06-r02",
+  "experiment_id": "E06",
+  "hypothesis": "H6",
+  "started_utc": "2026-12-17T14:25:14Z",
+  "operator": "nkz",
+  "git_commit": "6b3ed7676ab14c87e9cb8736119958dfd8770257",
+  "snapshot": "services-ready",
+  "pfsense_version": "pfSense CE 2.9.2-RELEASE",
+  "config_sha256": {
+    "fw1": "f986c2f263dc44645c90f1a6ee3a77945503cefaa7e01462447ad9b3d31777e7",
+    "fw2": "a042890cbddaba687ffe291b9343d44b9b3f2e7c261d6b89337723d1e32094f1"
+  },
+  "notes": "E06 fault cell repetition 2/5; FW1 destroyed; repeated single-attempt DHCP probes from temporary macvlan until lease (attempts=24); time_to_lease_from_poweroff_s=63.092; offer=10.10.20.150 router=10.10.20.254 dns=10.10.20.254 serverid=10.10.20.253; lease_on_fw2_during_fault=True; lease_converged_after_restart=True; Kea peers before=True after=True; final roles valid=True; passed=True.",
+  "artifacts": [
+    {
+      "path": "dhcp-probe.txt",
+      "sha256": "104caefd7c97a8393604070b11308622521796eab84470dd8bd556dbaf1068f1",
+      "bytes": 3104
+    },
+    {
+      "path": "kea-states.txt",
+      "sha256": "acc7ac78e51774abbde018e29eae03c8970a6dcacb4e4d5ff1d56e26276188a8",
+      "bytes": 2243
+    },
+    {
+      "path": "lease-export.txt",
+      "sha256": "108b16dd3731702ccce0566183d7b859732d20cefa8309503c34f95d99529f6c",
+      "bytes": 830
+    },
+    {
+      "path": "run-summary.txt",
+      "sha256": "72758768355bcb78fb75abed64d53555a114b77e3c9947370872139284a0da00",
+      "bytes": 698
+    }
+  ]
+}

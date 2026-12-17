@@ -1,0 +1,9 @@
+# E06 fault lease visibility on both nodes during fault and after FW1 restart
+offered_ip=10.10.20.150
+during_fault_fw2_row=10.10.20.150,02:00:00:00:06:06,01:02:00:00:00:06:06,7200,1797525030,1,0,0,,0,,0
+during_fault_fw2_present=True
+after_restart_fw1_row=10.10.20.150,02:00:00:00:06:06,01:02:00:00:00:06:06,7200,1797525030,1,0,0,,0,{ "ISC": { "binding-variables": { "domain-name": "lab.local" } } },0
+after_restart_fw2_row=10.10.20.150,02:00:00:00:06:06,01:02:00:00:00:06:06,7200,1797525030,1,0,0,,0,,0
+after_restart_present_fw1=True after_restart_present_fw2=True same_lease=True same_expire=True
+after_restart_fw1_stats=rows=2 unique_addr=1 active=1 active_unique_addr=1 active_unique_mac=1 dup_addr=0 dup_mac=0
+after_restart_fw2_stats=rows=7 unique_addr=2 active=3 active_unique_addr=2 active_unique_mac=2 dup_addr=0 dup_mac=0
