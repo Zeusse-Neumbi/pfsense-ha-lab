@@ -1,0 +1,9 @@
+run_id=20261217T143241Z-e06-r04 cell=fault-fw1-off
+steady_state=PASS checks_pass=17 checks_fail=0 status=steady-state: OK (all checks passed) duration_s=19.8
+kea_peers_online_before=True roles_before=vhid2=MASTER(b1/s1) vhid1=MASTER(b1/s1) / vhid2=BACKUP(b1/s101) vhid1=BACKUP(b1/s101)
+fw2_master_after_poweroff_s=3.053
+probe_attempts=22 probe_success=True offer=10.10.20.150 router=10.10.20.254 dns=10.10.20.254 options_vip=True serverid=10.10.20.253
+time_to_lease_from_poweroff_s=62.253 lease_seconds=7200
+lease_on_fw2_during_fault=True lease_converged_after_restart=True
+fw1_boot_to_master_s=44.500 peers_online_after=True peers_after_wait_s=12.7 demotion=0/0
+final_roles_valid=True passed=True
