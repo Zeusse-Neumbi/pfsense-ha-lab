@@ -1,0 +1,17 @@
+# E06 control probe: FW1 up; temporary macvlan udhcpc probe (lease not applied)
+probe_mac=02:00:00:00:06:06 wall_elapsed_s=0.571 rc=0
+timestamp_utc=2026-12-17T14:18:54Z
+mode=probe
+container=lab-client
+interface=dhcp0
+mac=02:00:00:00:06:06
+event=bound
+offered_ip=10.10.20.150
+subnet=255.255.255.0
+router=10.10.20.254
+dns=10.10.20.254
+serverid=10.10.20.252
+lease_seconds=7200
+elapsed_seconds=0
+udhcpc_exit=0
+exit_status=0

@@ -1,0 +1,37 @@
+{
+  "run_id": "20261217T141958Z-e06-r05",
+  "experiment_id": "E06",
+  "hypothesis": "H6",
+  "started_utc": "2026-12-17T14:19:58Z",
+  "operator": "nkz",
+  "git_commit": "27eb22d9f66ccedb5e435778fd37e3439b419bb8",
+  "snapshot": "services-ready",
+  "pfsense_version": "pfSense CE 2.9.2-RELEASE",
+  "config_sha256": {
+    "fw1": "f986c2f263dc44645c90f1a6ee3a77945503cefaa7e01462447ad9b3d31777e7",
+    "fw2": "a042890cbddaba687ffe291b9343d44b9b3f2e7c261d6b89337723d1e32094f1"
+  },
+  "notes": "E06 control cell repetition 5/5; FW1 up; probe 02:00:00:00:06:06 via temporary macvlan; offer=10.10.20.150 router=10.10.20.254 dns=10.10.20.254 serverid=10.10.20.252; lease visible on both nodes same=True; no duplicates=True; time_to_lease_s=0.573; Kea peers online=True; passed=True.",
+  "artifacts": [
+    {
+      "path": "dhcp-probe.txt",
+      "sha256": "cabf507d06a737e16a2e680254ad1f6330f9a5ff93b03f45d5a3a3edbe26f779",
+      "bytes": 420
+    },
+    {
+      "path": "kea-states.txt",
+      "sha256": "f80bfd0437adea8728b1fc2c15bc1fff17e6ce5969c8346b317a6d4368977bbd",
+      "bytes": 1755
+    },
+    {
+      "path": "lease-export.txt",
+      "sha256": "82d41b16dfa10585aeebc9bd587f5fd044cd0eacbba2729965892cc003e0fdfd",
+      "bytes": 582
+    },
+    {
+      "path": "run-summary.txt",
+      "sha256": "da70c73b45a330019d16d9da5ebbb9998e81cd3751bb28e6533170753626bd83",
+      "bytes": 648
+    }
+  ]
+}
