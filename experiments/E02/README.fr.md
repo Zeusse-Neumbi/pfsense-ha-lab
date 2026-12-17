@@ -1,6 +1,6 @@
 # E02 — Basculement planifié (mode maintenance)
 
-Statut : **protocolisée, pas encore exécutée**.
+Statut : **vérifiée le 2026-12-17** (n=10, tout passe). Coupure ping de bascule/retour médiane 0,000 s ; prise en charge FW2 médiane 1,093 s (IQR 0,412, 0,421–1,601), reprise FW1 1,389 s (IQR 1,335, 0,532–2,034) ; aucune défaillance des sondes web/TCP VIP. Preuves : `results/raw/20261217T125547Z-e02-r01` … `20261217T130314Z-e02-r10`.
 
 ## Question
 Quelle est la durée d'interruption lorsque FW1 se rétrograde volontairement

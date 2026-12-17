@@ -1,6 +1,6 @@
 # E08 — CARP timing sensitivity (advbase / advskew)
 
-Status: **protocolised, not yet run**. Optional extension after E02/E03.
+Status: **in progress** (runs started 2026-12-17; derived snapshots `services-ready-timingA/B/C` boot-verified). Optional extension after E02/E03.
 
 ## Question
 How do CARP advertising parameters trade off detection speed against

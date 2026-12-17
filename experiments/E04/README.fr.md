@@ -1,6 +1,6 @@
 # E04 — Basculement avec état : ablation de pfsync
 
-Statut : **protocolisée, pas encore exécutée**.
+Statut : **dé-scopée** (2026-12-17, décision du mainteneur ; pilotée par l'utilisateur). Aucun run exécuté et aucune preuve E04 revendiquée ; le rapport consigne le dé-scopage.
 
 ## Question
 pfsync préserve-t-il réellement les sessions établies lors du basculement —

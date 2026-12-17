@@ -1,6 +1,6 @@
 # E07 — Continuité de service via la VIP WAN (port-forward)
 
-Statut : **protocolisée, pas encore exécutée**.
+Statut : **vérifiée le 2026-12-17** (6 runs, tout passe : 5 principaux + 1 contrôle négatif). Runs principaux (règle liée à la VIP CARP WAN 10.10.10.254:8080) : page marqueur vérifiée, FW2 MASTER ~3 s, coupure 3,078–3,227 s (médiane 3,155 s), 21 requêtes réussies pendant l'arrêt de FW1, queue propre 20 s après retour. Contrôle négatif (lié à l'IP WAN physique de FW1 10.10.10.11) : fonctionnait avant la panne (marqueur) et a échoué pendant l'arrêt de FW1 (0 succès, 5 échecs). Preuves : principal `results/raw/20261217T171511Z-e07-r01` … `20261217T172330Z-e07-r05`, négatif `20261217T173216Z-e07-r06`.
 
 ## Question
 Un service entrant publié sur la VIP CARP WAN (port-forward vers le
@@ -14,10 +14,13 @@ l'arrêt de FW1 après la transition CARP, parce que la VIP et l'état du NAT
 suivent le nouveau MASTER.
 
 ## Variables
-- Indépendante : FW1 démarré vs arrêt électrique (panne comme en E03),
-  durée 60 s.
+- Indépendante : FW1 démarré vs arrêt électrique (panne comme en E03), FW1
+  maintenu éteint pendant la bascule + 20 s de la Procédure (plus 20 s propre
+  après retour).
 - Contrôlées : snapshot `services-ready` + règle de port-forward E07 ajoutée
-  et snapshotée en `services-ready-e07` avant les runs.
+  et snapshotée en `services-ready-e07` avant les runs ; le contrôle négatif
+  part de `services-ready-e07` et relie la règle à l'IP WAN physique de FW1
+  avant la panne.
 - Dépendantes : taux de succès HTTP @1 req/s depuis cloud-tester, fenêtre
   d'interruption, identité de la réponse (page marqueur du web-root)
   prouvant le même backend.

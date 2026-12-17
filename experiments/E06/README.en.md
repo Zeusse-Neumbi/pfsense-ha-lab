@@ -1,6 +1,6 @@
 # E06 — DHCP/Kea failover
 
-Status: **protocolised, not yet run**.
+Status: **verified 2026-12-17** (10 runs, all pass: 5 control + 5 fault). Control: offered 10.10.20.150, gateway/DNS VIP 10.10.20.254, server-id 10.10.20.252, time-to-lease median 0.575 s (0.571–1.177), lease active on both nodes with the same expiry, no duplicate active address/MAC. Fault (FW1 destroyed; single-attempt probes repeated until FW2 served a lease): time from power-off median 62.253 s (IQR 1.231, 61.058–63.092; matches Kea max-response-delay 60 s), 21–24 attempts, server-id 10.10.20.253, offer .150 with VIP gateway/DNS, lease visible on FW2 during the fault and converged to both nodes after FW1 restart, Kea HA peers online before/after. Evidence: control `20261217T141337Z-e06-r01` … `20261217T141958Z-e06-r05`, fault `20261217T142134Z-e06-r01` … `20261217T143626Z-e06-r05`.
 
 ## Question
 Can LAN clients obtain/renew leases from FW2 while FW1 is down, given Kea
