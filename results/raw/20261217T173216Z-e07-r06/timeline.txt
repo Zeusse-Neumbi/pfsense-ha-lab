@@ -1,0 +1,5 @@
+# E07 negative-control timeline run=20261217T173216Z-e07-r06
+fault_trigger=2026-12-17T17:32:52.854Z fw2_master_utc=2026-12-17T17:32:55.528Z fw1_start=2026-12-17T17:33:15.536Z fw1_master_utc=2026-12-17T17:34:00.738Z
+final_roles fw1=vhid2=MASTER(b1/s1) vhid1=MASTER(b1/s1) fw2=vhid2=BACKUP(b1/s101) vhid1=BACKUP(b1/s101) valid=True
+physical_analysis={"baseline_ok":true,"baseline_samples":3,"outage_failover_s":56.919,"failures_during_fw1_off":5,"successes_during_fw1_off":0,"failure_runs":[{"start":1797528774.43,"end":1797528824.938,"count":13,"duration_s":50.508}],"post_restart_samples":21,"tail_clean":false,"marker_hashes":["ba7faf1a2c401cac"],"marker_ok":true}
+vip_analysis={"baseline_ok":false,"baseline_samples":0,"outage_failover_s":null,"failures_during_fw1_off":5,"successes_during_fw1_off":0,"failure_runs":[{"start":1797528767.956,"end":1797528859.746,"count":29,"duration_s":91.79}],"post_restart_samples":21,"tail_clean":false,"marker_hashes":[],"marker_ok":false}

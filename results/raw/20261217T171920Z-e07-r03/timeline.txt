@@ -1,0 +1,7 @@
+# E07 main timeline run=20261217T171920Z-e07-r03
+fault_trigger=2026-12-17T17:19:44.549Z poweroff_done=2026-12-17T17:19:44.882Z
+fw2_master_utc=2026-12-17T17:19:47.214Z after_trigger_s=2.665
+fw1_start_trigger=2026-12-17T17:20:07.241Z
+fw1_master_utc=2026-12-17T17:21:16.091Z after_start_s=68.850
+final_roles fw1=vhid2=MASTER(b1/s1) vhid1=MASTER(b1/s1) fw2=vhid2=BACKUP(b1/s101) vhid1=BACKUP(b1/s101) valid=True
+analysis={"baseline_ok":true,"baseline_samples":4,"outage_failover_s":3.155,"failures_during_fw1_off":1,"successes_during_fw1_off":21,"failure_runs":[{"start":1797527985.047,"end":1797527985.047,"count":1,"duration_s":0.0}],"post_restart_samples":89,"tail_clean":true,"marker_hashes":["ba7faf1a2c401cac"],"marker_ok":true}

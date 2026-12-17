@@ -1,0 +1,8 @@
+run_id=20261217T182812Z-e07-r07 mode=negative-control snapshot=services-ready-e07 rule_destination=10.10.10.11
+supersedes=20261217T173216Z-e07-r06
+steady_state=PASS checks_pass=17 checks_fail=0 status=steady-state: OK (all checks passed) duration_s=20.0
+physical_baseline_successes=4 baseline_interval_median_s=1.0 baseline_interval_max_s=1.0
+physical_off_successes=0 physical_off_failures=21 physical_off_samples=21
+physical_post_tail_clean=True physical_marker_hashes=["ba7faf1a2c401cac"]
+vip_baseline_successes=0 vip_off_successes=0
+final_roles_valid=True passed=True

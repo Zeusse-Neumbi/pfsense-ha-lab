@@ -1,0 +1,37 @@
+{
+  "run_id": "20261217T172330Z-e07-r05",
+  "experiment_id": "E07",
+  "hypothesis": "H7",
+  "started_utc": "2026-12-17T17:23:30Z",
+  "operator": "nkz",
+  "git_commit": "47db96c40db4e291a7e09c4939c92b709876448a",
+  "snapshot": "services-ready-e07",
+  "pfsense_version": "pfSense CE 2.9.2-RELEASE",
+  "config_sha256": {
+    "fw1": "c498bb8dd3fd41437a4cb84236caadf22ef0e98ebcffcff2e13ca4889f2ad4ce",
+    "fw2": "e457a947df84bf11879d921719aabea9123bea36cb62000cb147a3e0fff21c16"
+  },
+  "notes": "E07 main cell repetition 5/5; rule bound to WAN CARP VIP 10.10.10.254:8080 -> web; curl http://10.10.10.254:8080/ @~1/s from cloud-tester; FW1 poweroff, FW2 MASTER after 3.067s, FW1 off 20s then restart; outage_failover_s=3.227; failures_off=1, successes_off=21; tail_clean=True, marker_hash_count=1; passed=True.",
+  "artifacts": [
+    {
+      "path": "curl-samples.txt",
+      "sha256": "ca24c0ce3e7b3e28485018d9e9fb09da5ffa2b8b4af281fd576504f979d9b71d",
+      "bytes": 3340
+    },
+    {
+      "path": "nat-rule.txt",
+      "sha256": "26efbc3060199ce1d119482a187c147373ba448ee3149f49b0744a44f5783b80",
+      "bytes": 595
+    },
+    {
+      "path": "timeline.txt",
+      "sha256": "0a7d453c9a9f76e6ad14e13e698764945559697dded871d7d4c06946adbf6eb1",
+      "bytes": 731
+    },
+    {
+      "path": "run-summary.txt",
+      "sha256": "bf73dca10be314dd7c4c4c15b5cda864b466d332f99f73e53f6227d8376f2ce9",
+      "bytes": 453
+    }
+  ]
+}
