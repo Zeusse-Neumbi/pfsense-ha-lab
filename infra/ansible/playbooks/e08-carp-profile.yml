@@ -1,0 +1,196 @@
+---
+# E08 (CARP timing profiles): apply one advbase/advskew profile to the CARP
+# VIPs on fw1, propagate it with the XMLRPC configuration sync and assert the
+# stored values on both nodes. Only fw1 is written (VIPs, sync flags, XMLRPC
+# rewrite); every fw2 task is read-only.
+#
+#   A (default): advbase=1 advskew=1   -> fw2 advskew 101
+#   B:           advbase=2 advskew=1   -> fw2 advskew 101
+#   C:           advbase=1 advskew=100 -> fw2 advskew 200
+#
+# rc.filter_synchronize adds 100 to the primary advskew on the secondary
+# (capped at 254), so fw2 stays BACKUP while fw1 is MASTER. fw2 is only read:
+# never run the VIP module there with a lower skew (double master).
+#
+# The profile changes CARP timing at runtime: the VIP may briefly reconfigure.
+# Run it on a restored profile snapshot (services-ready-timingA/B/C), never
+# against the live pair.
+#
+# Usage:
+#   ansible-playbook playbooks/e08-carp-profile.yml \
+#     -e e08_profile=C -e e08_advbase=1 -e e08_advskew_primary=100
+#
+# Idempotence: a rerun reports changed=0. pfsense_rewrite_config always reports
+# a change, so it only runs when the primary changed or fw2 is out of profile.
+- name: E08 - apply the CARP timing profile on the primary
+  hosts: fw1
+  gather_facts: false
+  become: true
+  vars:
+    e08_advbase: 1
+    e08_advskew_primary: 1
+    e08_profile: ""
+    # Keep in sync with ha-carp.yml and the address plan (same descr: the
+    # module only changes the fields it is given, and these are the stable ones).
+    e08_vip_defs:
+      - {address: 10.10.20.254/24, interface: lan, vhid: 1, descr: "LAN CARP VIP"}
+      - {address: 10.10.10.254/24, interface: wan, vhid: 2, descr: "WAN CARP VIP"}
+    # rc.filter_synchronize adds 100 to the primary advskew, capped at 254.
+    e08_advskew_secondary: "{{ [254, (e08_advskew_primary | int) + 100] | min }}"
+  tasks:
+    - name: Show the profile being applied
+      ansible.builtin.debug:
+        msg: >-
+          E08 profile {{ e08_profile | default('-', true) }}:
+          advbase={{ e08_advbase }} advskew(fw1)={{ e08_advskew_primary }}
+          advskew(fw2)={{ e08_advskew_secondary }}
+
+    # Same guard as ha-carp.yml: the sync of virtual IPs must be enabled.
+    - name: Enable firewall rule and virtual IP synchronization
+      pfsensible.core.pfsense_hasync:
+        synchronizerules: true
+        synchronizevirtualip: true
+      register: e08_hasync
+
+    - name: Read the virtual IPs already present on the secondary
+      pfsensible.core.pfsense_config_info:
+        paths:
+          - virtualip/vip
+      delegate_to: fw2
+      register: e08_fw2_vips_before
+
+    - name: Apply the CARP timing profile to both VIPs
+      pfsensible.core.pfsense_virtual_ip_carp:
+        address: "{{ item.address }}"
+        interface: "{{ item.interface }}"
+        vhid: "{{ item.vhid }}"
+        advbase: "{{ e08_advbase }}"
+        advskew: "{{ e08_advskew_primary }}"
+        # The password is a no_log argument and is stripped from the diff.
+        password: "{{ vault_carp_password | default(ansible_password) }}"
+        descr: "{{ item.descr }}"
+        state: present
+      loop: "{{ e08_vip_defs }}"
+      loop_control:
+        label: "{{ item.address }} vhid {{ item.vhid }}"
+      register: e08_vips_result
+
+    - name: Read back the virtual IPs on the primary
+      pfsensible.core.pfsense_config_info:
+        paths:
+          - virtualip/vip
+      register: e08_fw1_vips
+
+    - name: Assert the profile is stored on the primary
+      vars:
+        primary_vips: "{{ e08_fw1_vips.config['virtualip/vip'] | default([], true) }}"
+      ansible.builtin.assert:
+        that:
+          - primary_vips | selectattr('mode', 'equalto', 'carp') | list | length == 2
+          - >-
+            primary_vips | selectattr('vhid', 'equalto', item.vhid | string)
+            | selectattr('subnet', 'equalto', item.address.split('/')[0])
+            | selectattr('interface', 'equalto', item.interface)
+            | selectattr('advbase', 'equalto', e08_advbase | string)
+            | selectattr('advskew', 'equalto', e08_advskew_primary | string)
+            | list | length == 1
+        fail_msg: >-
+          fw1 is missing {{ item.address }} vhid {{ item.vhid }} on
+          {{ item.interface }} with advbase {{ e08_advbase }} advskew
+          {{ e08_advskew_primary }}:
+          got {{ primary_vips | map(attribute='vhid') | list }} vhid(s),
+          {{ primary_vips | map(attribute='advbase') | list }} advbase(s),
+          {{ primary_vips | map(attribute='advskew') | list }} advskew(s).
+      loop: "{{ e08_vip_defs }}"
+      loop_control:
+        label: "{{ item.address }} vhid {{ item.vhid }}"
+      when: not ansible_check_mode
+
+    - name: Decide whether a configuration sync is needed
+      ansible.builtin.set_fact:
+        e08_sync_needed: >-
+          {{ (e08_hasync is changed) or (e08_vips_result is changed) or
+             ((e08_fw2_vips_before.config['virtualip/vip'] | default([], true)
+               | selectattr('vhid', 'in', e08_vip_defs | map(attribute='vhid') | map('string') | list)
+               | selectattr('advbase', 'equalto', e08_advbase | string)
+               | selectattr('advskew', 'equalto', e08_advskew_secondary | string)
+               | list | length) != (e08_vip_defs | length)) }}
+
+    # write_config starts the XMLRPC sync on fw1: no write happens in check mode.
+    - name: Trigger the XMLRPC configuration sync
+      pfsensible.core.pfsense_rewrite_config:
+      when: e08_sync_needed | bool
+
+- name: E08 - verify the synchronized profile on the secondary
+  hosts: fw2
+  gather_facts: false
+  become: true
+  vars:
+    # Keep in sync with the first play.
+    e08_advbase: 1
+    e08_advskew_primary: 1
+    e08_advskew_secondary: "{{ [254, (e08_advskew_primary | int) + 100] | min }}"
+    e08_expected_vips:
+      - {address: 10.10.20.254, interface: lan, vhid: "1"}
+      - {address: 10.10.10.254, interface: wan, vhid: "2"}
+  tasks:
+    - name: Poll the synchronized virtual IPs
+      pfsensible.core.pfsense_config_info:
+        paths:
+          - virtualip/vip
+      register: e08_fw2_vips
+      until: >-
+        (e08_fw2_vips.config['virtualip/vip'] | default([], true)
+         | selectattr('vhid', 'in', e08_expected_vips | map(attribute='vhid') | list)
+         | selectattr('advbase', 'equalto', e08_advbase | string)
+         | selectattr('advskew', 'equalto', e08_advskew_secondary | string)
+         | list | length) == (e08_expected_vips | length)
+      retries: 15
+      delay: 2
+      changed_when: false
+      failed_when: false
+      when: not ansible_check_mode
+
+    - name: Assert the secondary received the profile with the +100 skew
+      vars:
+        secondary_vips: "{{ e08_fw2_vips.config['virtualip/vip'] | default([], true) }}"
+      ansible.builtin.assert:
+        that:
+          - secondary_vips | selectattr('mode', 'equalto', 'carp') | list | length == 2
+          - >-
+            secondary_vips | selectattr('vhid', 'equalto', item.vhid)
+            | selectattr('subnet', 'equalto', item.address)
+            | selectattr('subnet_bits', 'equalto', '24')
+            | selectattr('interface', 'equalto', item.interface)
+            | selectattr('advbase', 'equalto', e08_advbase | string)
+            | selectattr('advskew', 'equalto', e08_advskew_secondary | string)
+            | list | length == 1
+        fail_msg: >-
+          fw2 is missing {{ item.address }}/24 vhid {{ item.vhid }} on
+          {{ item.interface }} with advbase {{ e08_advbase }} advskew
+          {{ e08_advskew_secondary }}:
+          got {{ secondary_vips | map(attribute='vhid') | list }} vhid(s),
+          {{ secondary_vips | map(attribute='advbase') | list }} advbase(s),
+          {{ secondary_vips | map(attribute='advskew') | list }} advskew(s).
+      loop: "{{ e08_expected_vips }}"
+      loop_control:
+        label: "{{ item.address }} vhid {{ item.vhid }}"
+      when: not ansible_check_mode
+
+- name: E08 - CARP runtime state under the profile
+  hosts: firewalls
+  gather_facts: false
+  become: true
+  vars:
+    e08_advskew_primary: 1
+    e08_advskew_secondary: "{{ [254, (e08_advskew_primary | int) + 100] | min }}"
+    # fw1 keeps the configured skew, fw2 runs the synced copy (+100).
+    carp_role: "{{ 'MASTER' if inventory_hostname == 'fw1' else 'BACKUP' }}"
+    carp_advskew: "{{ e08_advskew_primary if inventory_hostname == 'fw1' else e08_advskew_secondary }}"
+    carp_vips:
+      - {address: 10.10.20.254, interface: lan, vhid: "1", if: vtnet1}
+      - {address: 10.10.10.254, interface: wan, vhid: "2", if: vtnet0}
+  tasks:
+    - name: Verify the CARP runtime state
+      ansible.builtin.include_tasks: tasks/verify-carp.yml
+      when: not ansible_check_mode
