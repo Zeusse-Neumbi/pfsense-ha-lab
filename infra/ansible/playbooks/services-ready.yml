@@ -224,6 +224,15 @@
   gather_facts: false
   become: true
   tasks:
+    # The fw1 rewrite_config triggers XMLRPC sync in the background; its
+    # arrival can overlap this node-local setting and overwrite it with the
+    # synced config (dhcpbackend is not synchronized). Wait once when a sync
+    # was actually triggered, then set the backend so it stays.
+    - name: Let a triggered XMLRPC sync finish before the node-local backend change
+      ansible.builtin.pause:
+        seconds: 6
+      when: hostvars['fw1']['svc_sync_needed'] | default(false) | bool
+
     - name: Use the Kea DHCP backend
       pfsensible.core.pfsense_phpshell:
         # dhcpbackend is a node setting and is not synchronized. It runs after

@@ -156,7 +156,7 @@
       - kea_rule_line is search(' port = 8765 ')
       - kea_rule_line is search(kea_rule_label_re)
       - wan_vip_nat_lines | length >= 1
-      - svc_runtime.stdout is search('DHCPv4 server: active')
+      - svc_runtime.stdout is search('DHCPv4 server:\\s+active')
       - svc_runtime.stdout is search(':8765\s')
       - svc_runtime.stdout is search('interface:\s*' ~ (svc_lan_vip | regex_escape))
       - svc_runtime.stdout is search('interface:\s*127\.0\.0\.1')
@@ -165,7 +165,7 @@
       Runtime mismatch on {{ inventory_hostname }}:
       {{ kea_rule_lines | length }} Kea SYNC rule(s) (expected 1),
       {{ wan_vip_nat_lines | length }} WAN VIP NAT rule(s) (expected >=1),
-      Kea active={{ svc_runtime.stdout is search('DHCPv4 server: active') }},
+      Kea active={{ svc_runtime.stdout is search('DHCPv4 server:\\s+active') }},
       TCP 8765 listener={{ svc_runtime.stdout is search(':8765\s') }},
       Unbound on VIP={{ svc_runtime.stdout is search('interface: ' ~ (svc_lan_vip | regex_escape)) }},
       {{ svc_dns_host }}.{{ svc_dns_domain }}={{ svc_dns_ip }} via drill={{ svc_runtime.stdout is search('IN\s+A\s+' ~ (svc_dns_ip | regex_escape)) }}.
