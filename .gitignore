@@ -30,3 +30,14 @@ __pycache__/
 .idea/
 .vscode/
 *~
+
+# LaTeX build artefacts
+report/*.aux
+report/*.fls
+report/*.fdb_latexmk
+report/*.log
+report/*.out
+report/*.xdv
+report/*.toc
+report/*.synctex.gz
+report/*.pdf
