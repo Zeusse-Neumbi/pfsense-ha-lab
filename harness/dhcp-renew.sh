@@ -210,7 +210,7 @@ probe() {
   created=0
 
   # Invoked indirectly by the EXIT trap below.
-  # shellcheck disable=SC2317
+  # shellcheck disable=SC2317,SC2329
   cleanup() {
     local saved=$?
     if ((created)); then
