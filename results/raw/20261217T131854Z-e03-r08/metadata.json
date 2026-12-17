@@ -1,0 +1,37 @@
+{
+  "run_id": "20261217T131854Z-e03-r08",
+  "experiment_id": "E03",
+  "hypothesis": "H1",
+  "started_utc": "2026-12-17T13:18:54Z",
+  "operator": "nkz",
+  "git_commit": "a07124ebc3b05e954051330b851a8ad1ef7bc01c",
+  "snapshot": "services-ready",
+  "pfsense_version": "pfSense CE 2.9.2-RELEASE",
+  "config_sha256": {
+    "fw1": "f986c2f263dc44645c90f1a6ee3a77945503cefaa7e01462447ad9b3d31777e7",
+    "fw2": "a042890cbddaba687ffe291b9343d44b9b3f2e7c261d6b89337723d1e32094f1"
+  },
+  "notes": "E03 repetition 8/10; virsh destroy fw1 then virsh start fw1; LAN failover outage_s=2.920, failback/preemption outage_s=0.000; WAN failover=3.128, failback=0.000; FW2 takeover=3.075s; FW1 boot-to-MASTER=41.015s; demotion fw1=0 fw2=0; final FW1 MASTER/FW2 BACKUP=True; double_master_final=False; passed=True.",
+  "artifacts": [
+    {
+      "path": "ping-lan.txt",
+      "sha256": "6436564292e497dd241b3d1f2a1ba800b7499a1dd019e6635dc126d52507fb72",
+      "bytes": 5042
+    },
+    {
+      "path": "ping-wan.txt",
+      "sha256": "ec44acba121923975f17292773b6979c439bdb8012d19fcb4c74c2f0b33816ef",
+      "bytes": 5033
+    },
+    {
+      "path": "timeline.txt",
+      "sha256": "bbbc5365e6f82147cded897d80ed12ccf78b51c2b779b85d93ff4a6accd808ca",
+      "bytes": 1514
+    },
+    {
+      "path": "run-summary.txt",
+      "sha256": "42ea7e7e10fceb682e54bc42d093670d622fe0b0cb6ffaefe329356db0cf9913",
+      "bytes": 435
+    }
+  ]
+}

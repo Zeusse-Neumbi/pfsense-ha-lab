@@ -1,0 +1,14 @@
+# E03 power-off/restart timeline (UTC, host clock) run=20261217T132026Z-e03-r09
+fault_trigger=2026-12-17T13:20:48.839Z poweroff_done=2026-12-17T13:20:49.113Z elapsed_s=0.274
+fw2_master_utc=2026-12-17T13:20:52.286Z fw2_master_after_trigger_s=3.447 fw1_state=shut off
+fw2_roles_failover=vhid2=MASTER(b1/s101) vhid1=MASTER(b1/s101)
+fw1_start_trigger=2026-12-17T13:20:55.415Z
+fw1_ssh_up_utc=2026-12-17T13:21:14.321Z boot_to_ssh_s=18.906
+fw1_master_utc=2026-12-17T13:21:38.444Z boot_to_master_s=43.030
+fw1_roles_after=vhid2=MASTER(b1/s1) vhid1=MASTER(b1/s1) fw2_roles_after=vhid2=BACKUP(b1/s101) vhid1=BACKUP(b1/s101)
+demotion_fw1=0 demotion_fw2=0
+final_roles_valid=True double_master_final=False
+lan_failover_gap={"t_prev": 1797513648.742, "t_next": 1797513652.071, "gap_s": 3.329, "outage_s": 3.129, "lost_pings": 15, "window_start": 1797513648.339, "window_end": 1797513655.365}
+lan_failback_gap={"t_prev": 1797513655.398, "t_next": 1797513718.975, "gap_s": 0.0, "outage_s": 0.0, "lost_pings": 0, "window_start": 1797513655.365, "window_end": 1797513719.637, "note": "continuous (307 successes in window)"}
+wan_failover_gap={"t_prev": 1797513648.646, "t_next": 1797513652.182, "gap_s": 3.536, "outage_s": 3.336, "lost_pings": 16, "window_start": 1797513648.339, "window_end": 1797513655.365}
+wan_failback_gap={"t_prev": 1797513655.511, "t_next": 1797513719.262, "gap_s": 0.0, "outage_s": 0.0, "lost_pings": 0, "window_start": 1797513655.365, "window_end": 1797513719.637, "note": "continuous (308 successes in window)"}
