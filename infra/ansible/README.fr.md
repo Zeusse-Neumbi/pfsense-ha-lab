@@ -8,8 +8,9 @@ reproductible en code avec la collection communautaire
 les captures ; le playbook est en lecture seule et doit rapporter
 **zéro changement** par rapport à elle.
 
-Vérifié le 2026-12-16 contre la paire en production : ansible-core 2.22.1,
-pfsensible.core 0.8.0, sudo 1.9.14p3, pfSense-pkg-sudo 0.3_8.
+Vérifié les 2026-12-16/17 contre la paire en production (pfSense CE 2.7.2,
+puis mise à niveau vers CE 2.9.2) : ansible-core 2.22.1, pfsensible.core
+0.8.0, sudo 1.9.17p2, pfSense-pkg-sudo 0.3_4.
 
 | Fichier | Rôle |
 |---|---|
@@ -22,6 +23,9 @@ pfsensible.core 0.8.0, sudo 1.9.14p3, pfSense-pkg-sudo 0.3_8.
 | `playbooks/ha-carp.yml` | Applique les VIP CARP (PR3) : LAN `10.10.20.254/24` vhid 1 et WAN `10.10.10.254/24` vhid 2 sur fw1 avec advskew 1, active la synchronisation des règles et des VIP, déclenche la synchro XMLRPC seulement si nécessaire et vérifie que fw2 a reçu les deux VIP avec advskew 101 (BACKUP) tandis que fw1 est MASTER |
 | `playbooks/tasks/verify-carp.yml` | Assertions CARP en lecture seule partagées par `ha-carp.yml` et `verify-ha.yml` : rôle (fw1 MASTER, fw2 BACKUP), advskew (1/101), vhid/adresse par interface, pas d'INIT, et `carp.allow`/`demotion`/`preempt` |
 | `playbooks/verify-ha.yml` | Lecture seule : vérifie la base hasync/pfsync, le sens de la synchro XMLRPC (cible/identifiants sur fw1, fw2 passive), les options de sync règles/VIP, les règles SYNC chargées, l'interface/pair `pfsync0`, la joignabilité du pair, la configuration des VIP CARP et l'état CARP à l'exécution |
+| `playbooks/services-ready.yml` | Applique les services #16 sur CE 2.9.2 : backend Kea DHCP sur les deux nœuds, Kea DHCPv4 HA (`pfsense_dhcp_ha`, primaire fw1 / standby fw2, TCP 8765 + règle `HA Kea DHCP SYNC` sur SYNC), pool LAN 10.10.20.150–199 passerelle/DNS 10.10.20.254, NAT sortant hybride vers la VIP CARP WAN 10.10.10.254, Unbound sur la VIP LAN + lo0 avec `web.lab.local` → 10.10.20.10, drapeaux de synchro et réécriture XMLRPC protégée |
+| `playbooks/tasks/verify-services.yml` | Assertions de configuration/exécution en lecture seule partagées par `services-ready.yml` et `verify-services.yml` : backend/Kea rôles HA, pool, règle NAT, résolveur VIP/host override, Kea actif + écouteur 8765, état NAT, réponse drill |
+| `playbooks/verify-services.yml` | Vérification autonome en lecture seule des services #16 |
 | `playbooks/wan-vip-icmp.yml` | Applique la règle WAN strictement limitée `Connectivity cloud-tester to WAN VIP` (ICMP echo-request `10.10.10.100` → `10.10.10.254`) sur fw1, la synchronise vers fw2 par XMLRPC seulement si nécessaire, puis vérifie via `pfctl -sr` sur les deux nœuds que la règle étiquetée exacte est chargée |
 | `playbooks/harness-ssh-key.yml` | Installe la clé publique du harness (`harness_ssh_pubkey`) dans `authorizedkeys` de l'admin sur les deux pare-feux pour un `ssh -o BatchMode=yes` non interactif ; ne remplace que ce champ, idempotent |
 | `pfsense-packages.yml` | Base du miroir hors ligne et paquets sudo épinglés (noms de fichiers, versions, sha256) |
@@ -125,6 +129,37 @@ master, `carp.allow=1`, `carp.demotion=0`, `carp.preempt=1` sur les deux. Ne
 jamais exécuter le module VIP sur fw2 avec advskew 1 : il stocke 101 après
 la synchro, et le passer à 1 rendrait les deux nœuds MASTER. fw2 est
 uniquement lue et vérifiée.
+
+## Appliquer et vérifier les services Kea HA/DNS/NAT (#16)
+
+Les deux nœuds doivent être en **pfSense CE 2.9.2** (mis à niveau en place le
+2026-12-17 ; `ha-working` reste le point de retour 2.7.2). `pfsensible.core
+0.8.0` est supporté sur 2.9.2 ; les étiquettes de règle y utilisent
+`tags=user_rule` + `descr=` (`verify-ha.yml`/`wan-vip-icmp.yml` acceptent les
+formes 2.7.x et 2.9.2, #124).
+
+`services-ready.yml` bascule les deux nœuds sur le backend Kea DHCP et
+redémarre DHCP, configure Kea DHCPv4 HA (fw1 primaire 172.16.20.1, fw2
+standby 172.16.20.2, TCP 8765 sur SYNC), le pool LAN 10.10.20.150–199 avec
+passerelle/DNS 10.10.20.254, le NAT sortant hybride vers la VIP CARP WAN
+10.10.10.254, et Unbound sur 10.10.20.254/lo0 avec `web.lab.local` →
+10.10.20.10. Il synchronise vers fw2, attend la fin d'une synchro XMLRPC
+déclenchée avant d'écrire le backend Kea local de fw2 (évite qu'elle
+l'écrase), puis vérifie les deux nœuds. `verify-services.yml` relance les
+contrôles en lecture seule :
+
+    ansible-playbook -i inventory.ini -e @vault.yml --ask-vault-pass --check --diff playbooks/services-ready.yml
+    ansible-playbook -i inventory.ini -e @vault.yml --ask-vault-pass playbooks/services-ready.yml
+    ansible-playbook -i inventory.ini -e @vault.yml --ask-vault-pass playbooks/verify-services.yml
+
+Vérifié en réel le 2026-12-17 sur CE 2.9.2 : dernier run `fw1 ok=21
+changed=0`, `fw2 ok=9 changed=0` ; `verify-services.yml` PASS sur les deux
+changed=0 ; Kea DHCPv4 actif des deux côtés avec session HA TCP 8765 établie
+entre 172.16.20.1/.2 ; bail DHCP 10.10.20.150/.151 via la VIP LAN ;
+`web.lab.local` résout vers 10.10.20.10 via la VIP LAN et `lab-dns` ; état
+HTTPS client NATé vers 10.10.10.254 ; snapshot `services-ready` créé
+(sauvegarde de configuration `20261217T084126Z`). La paire a été redémarrée
+depuis l'état du snapshot et revérifiée (voir journal de bord).
 
 ## Appliquer et vérifier la règle ICMP vers la VIP WAN (#17)
 

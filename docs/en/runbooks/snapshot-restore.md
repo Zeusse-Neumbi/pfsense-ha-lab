@@ -9,15 +9,17 @@ Canonical checkpoints (libvirt internal/qcow2 snapshots):
 | `ha-pre` | Pair checkpoint taken before the M3 HA changes (fallback; superseded by `ha-working`) |
 | `pfsync-on` | SYNC rules + pfsync configured both nodes |
 | `xmlrpc-on` | Configuration sync verified |
-| `ha-working` | M3 #15 HA verified: pfsync/XMLRPC/CARP up, FW1 MASTER / FW2 BACKUP. Pair checkpoint taken **disk-only with both VMs gracefully shut off** on 2026-12-16; **reference for experiments** |
-| `services-ready` | NAT + Kea HA + DNS complete |
-| `ha-working-pfsync-off` | Derived from `ha-working`, pfsync disabled (E04 ablation) |
+| `ha-working` | M3 #15 HA verified (2.7.2): pfsync/XMLRPC/CARP up, FW1 MASTER / FW2 BACKUP. Pair checkpoint taken **disk-only with both VMs gracefully shut off** on 2026-12-16; **pre-CE-2.9.2 rollback checkpoint** |
+| `services-ready` | M3 #16 verified on **CE 2.9.2 / FreeBSD 16** (2026-12-17): Kea DHCPv4 HA, LAN pool, DNS via VIP, outbound NAT to WAN VIP; containers verified. Pair checkpoint taken **disk-only with both VMs gracefully shut off** on 2026-12-17; **reference for M4 experiments** |
+| `services-ready-pfsync-off` | Derived from `services-ready`, pfsync disabled (E04 ablation) |
 
 > Caveat: the golden checkpoints predate the offline sudo package
 > (M2 #14). Restoring one alone removes `pfSense-pkg-sudo` and breaks the
 > Ansible prerequisite; reinstall the pinned package before running Ansible.
-> The M3 checkpoints `ha-pre` and `ha-working` were added alongside the
-> golden snapshots, which were left untouched.
+> The M3 checkpoints `ha-pre`, `ha-working` (2.7.2) and `services-ready`
+> (2.9.2) were added alongside the golden snapshots, which were left
+> untouched. Restoring `ha-working` returns the pair to 2.7.2 (no Kea HA or
+> services); use `services-ready` for M4 runs.
 
 ## Creating a checkpoint
 
@@ -32,8 +34,9 @@ virsh -c qemu:///system snapshot-create-as fw1 ha-working "CARP up, FW1 MASTER"
 virsh -c qemu:///system snapshot-create-as fw2 ha-working "CARP up, FW2 BACKUP"
 ```
 
-`ha-working` already exists on both nodes; do not recreate it in place.
-Derive a new name for a new state. The M1 golden checkpoints (`fw1-clean`
+`ha-working` (2.7.2 rollback) and `services-ready` (2.9.2 reference) already
+exist on both nodes; do not recreate them in place. Derive a new name for a
+new state from the applicable checkpoint. The M1 golden checkpoints (`fw1-clean`
 on fw1, `fw2-clean` on fw2, and `fw-clean` on both nodes) are created by
 [`infra/kvm/golden/golden.py`](../../../infra/kvm/golden/README.en.md):
 run `start -> verify -> export-configs -> snapshot` from the repo
@@ -124,8 +127,8 @@ nodes in different states. Recovery:
 Snapshots created while the VMs were running (without `--disk-only`)
 are *active* (disk and RAM): a plain revert would return fw1 to
 running immediately, before fw2 is reverted. The 2026-12-16
-`ha-working` checkpoint is **disk-only** (both VMs were shut off), so
-restore it with the shut-off workflow above. For an active checkpoint,
+`ha-working` and `services-ready` checkpoints are **disk-only** (both VMs
+were shut off), so restore either with the shut-off workflow above. For an active checkpoint,
 revert both **paused** instead, and resume only after both reverts
 succeed (replace `active-checkpoint` with its name):
 
@@ -170,8 +173,9 @@ snapshot.
 > `LIBVIRT_DEFAULT_URI=qemu:///system`).
 
 Rules: snapshot only from a known state; revert the pair checkpoint
-(`ha-working` before every experiment run; disk-only as of 2026-12-16)
-on **both** nodes — shut-off snapshots with both nodes off, active
+(`services-ready` — 2.9.2, disk-only 2026-12-17 — before every M4
+experiment run; `ha-working` is the 2.7.2 rollback checkpoint) on **both**
+nodes — shut-off snapshots with both nodes off, active
 snapshots with `--paused` — and start/resume neither node until both
 reverts have succeeded; a snapshot is not a backup — also export
 `config.xml` at each gate and record its SHA-256 in the build log. Those

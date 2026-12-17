@@ -33,8 +33,12 @@ Internet egress). Verified on 2026-12-17: **26 passed, 0 failed**.
 | cloud-tester ↔ VIP | `lab-cloud-tester` → WAN VIP `10.10.10.254` ping (via synced `wan-vip-icmp.yml` rule) and cloud-shim `10.10.10.1` ping |
 | client ↔ Internet | `lab-client` → `8.8.8.8` ping, `1.1.1.1:443` TCP, HTTPS `example.com` |
 
-End-to-end DNS resolution, DHCP leases and the `services-ready` state through
-the CARP VIP remain pending #16 and are not covered.
+Verified on the CE 2.9.2 `services-ready` pair (2026-12-17, M3 #16/PR #126):
+DHCP lease `10.10.20.151` (pool `.150–.199`) obtained through the LAN VIP
+`10.10.20.254` from `10.10.20.252`; `web.lab.local` resolves to `10.10.20.10`
+via the LAN VIP and via `lab-dns`; client HTTPS state is translated to the
+WAN CARP VIP `10.10.10.254` (hybrid outbound NAT rule); Kea DHCPv4 HA is
+active on both nodes with the TCP 8765 HA session over SYNC.
 
 ## Pinned images
 
