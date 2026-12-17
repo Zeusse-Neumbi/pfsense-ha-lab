@@ -1,0 +1,32 @@
+{
+  "run_id": "20261217T123417Z-e01-r03",
+  "experiment_id": "E01",
+  "hypothesis": "H0-baseline",
+  "started_utc": "2026-12-17T12:34:17Z",
+  "operator": "nkz",
+  "git_commit": "75f623efe626da157259ae18690ecf8325785f6b",
+  "snapshot": "services-ready",
+  "pfsense_version": "pfSense CE 2.9.2-RELEASE",
+  "config_sha256": {
+    "fw1": "f986c2f263dc44645c90f1a6ee3a77945503cefaa7e01462447ad9b3d31777e7",
+    "fw2": "a042890cbddaba687ffe291b9343d44b9b3f2e7c261d6b89337723d1e32094f1"
+  },
+  "notes": "E01 repetition 3/5; alias LAB_E01 create+remove on FW1 polled on FW2; full snapshot restore + steady gate before run; create_latency_s=1.612, remove_latency_s=1.439; CARP roles unchanged FW1 MASTER/FW2 BACKUP; pfsync host IDs 1+2 both nodes; pass=True.",
+  "artifacts": [
+    {
+      "path": "alias-sync.txt",
+      "sha256": "2e1be3b6b49353ad425c5b0302cac2bb94b57b38d10a630b98ebae4e3ef18582",
+      "bytes": 985
+    },
+    {
+      "path": "carp-states.txt",
+      "sha256": "41c320695f91496e03630bf7002f9ec485b26de84a8b197db1202056be89f432",
+      "bytes": 905
+    },
+    {
+      "path": "run-summary.txt",
+      "sha256": "e6d60d9fe8fe8f3e783c009dd3153e120f0e6dd2ea4380a0e0d2885a8e2498d4",
+      "bytes": 440
+    }
+  ]
+}

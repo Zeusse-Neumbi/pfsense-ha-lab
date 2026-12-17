@@ -1,0 +1,16 @@
+# E01 alias synchronisation poll log (host UTC clock; run 20261217T123100Z-e01-r01)
+alias=LAB_E01 source=fw1 target=fw2 interval=0.1s
+create_trigger_utc=2026-12-17T12:32:33.845Z create_php_return_s=0.245
+create_poll 1 t_plus=0.000s present=false
+create_poll 2 t_plus=0.271s present=false
+create_poll 3 t_plus=0.562s present=false
+create_poll 4 t_plus=0.848s present=false
+create_poll 5 t_plus=1.139s present=true
+create_result ok=true detected_utc=2026-12-17T12:32:35.454Z latency_s=1.609 latency_after_php_return_s=1.365 fw1_present=true fw2_present=true
+remove_trigger_utc=2026-12-17T12:32:36.081Z remove_trigger_epoch=58433.356
+remove_poll 1 t_plus=0.000s present=true
+remove_poll 2 t_plus=0.281s present=true
+remove_poll 3 t_plus=0.568s present=true
+remove_poll 4 t_plus=0.886s present=false
+remove_result ok=true detected_utc=2026-12-17T12:32:37.651Z latency_s=1.569 latency_after_php_return_s=1.335 fw1_present=false fw2_present=false
+aliases_fw1_before=[] aliases_fw2_before=[]
