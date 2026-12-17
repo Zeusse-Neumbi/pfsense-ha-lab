@@ -21,8 +21,20 @@ the Linux host is required (macvlan is unsupported rootless).
 `--profile attack`; `elasticsearch` (`elastic` profile) is not started.
 Basic L2 checks passed: `client` → `web` HTTP and ICMP, dnsmasq listening on
 UDP/TCP 53, and syslog receiving a UDP probe from `client`. The full
-connectivity matrix, CARP VIP and Internet access are **not** claimed here
-(HA VIPs are configured later).
+connectivity matrix is checked by `check-connectivity.sh` (container IPs,
+host/LAN, container/web and service paths, cloud-tester to WAN VIP and
+Internet egress). Verified on 2026-12-17: **26 passed, 0 failed**.
+
+| Matrix leg | Verified checks (2026-12-17) |
+|---|---|
+| host ↔ LAN | host ping to `.10/.11/.12/.100/.101` and LAN VIP `.254`; host HTTP `10.10.20.10` = 200; `lab-client` → `lan-shim` `10.10.20.2` ping |
+| containers ↔ web | `lab-client` curl 200; `lab-dns` wget; `lab-kali` and `lab-syslog` bash `/dev/tcp` HTTP 200 |
+| containers ↔ services | `lab-client` → `lab-dns` TCP 53, `lab-syslog` TCP 514, LAN VIP `.254` ping |
+| cloud-tester ↔ VIP | `lab-cloud-tester` → WAN VIP `10.10.10.254` ping (via synced `wan-vip-icmp.yml` rule) and cloud-shim `10.10.10.1` ping |
+| client ↔ Internet | `lab-client` → `8.8.8.8` ping, `1.1.1.1:443` TCP, HTTPS `example.com` |
+
+End-to-end DNS resolution, DHCP leases and the `services-ready` state through
+the CARP VIP remain pending #16 and are not covered.
 
 ## Pinned images
 
@@ -60,6 +72,9 @@ docker compose --profile attack ps -a
 docker inspect --format '{{.Name}} {{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' \
   lab-web lab-dns lab-syslog lab-client lab-kali lab-cloud-tester
 docker logs lab-dns
+
+# 4. Read-only connectivity matrix (PASS/FAIL, no sudo, no restarts)
+./check-connectivity.sh
 ```
 
 Optional Elasticsearch (`10.10.20.14`, ~2 GB): `docker compose --profile elastic up -d elasticsearch`.
@@ -70,14 +85,18 @@ Optional Elasticsearch (`10.10.20.14`, ~2 GB): `docker compose --profile elastic
 |---|---|
 | `create-networks.sh` | Check-only by default; `--apply` (with `LAB_CONFIRM=YES`) creates the external macvlan networks `lab-lan` (`br-lan`) and `lab-cloud` (`br-cloud`). Existing networks are skipped. `--aux-address` reserves only non-container hosts (shims, pfSense interfaces, WAN VIP); container IPs are fixed in `compose.yaml` and must not be reserved there. |
 | `compose.yaml` | Services with fixed IPs, resource caps and pinned digests. Profiles: `attack` (Kali tools), `elastic` (optional, heavy). |
+| `check-connectivity.sh` | Check-only connectivity matrix (`--help` is the only argument): core containers at their planned IPs, host↔LAN (ping, web HTTP 200, client→lan-shim), containers↔web, containers↔services, cloud-tester↔WAN VIP/cloud-shim, client↔Internet. Prints `PASS`/`FAIL` per check and exits non-zero on any failure. |
 | `client/Dockerfile` | Test-client tool image (also used by `cloud-tester`). |
 | `syslog/rsyslog.conf` | Minimal rsyslog collector: UDP/TCP 514, logs to stdout (`docker logs`). |
 | `web-root/` | Static site served by `web`. |
 
 ## Notes
 
-- macvlan containers cannot reach the host shims directly by design; the
-  host management path is `10.10.20.2` / `10.10.10.1`.
+- macvlan isolates containers from the host's own address on the parent
+  bridge: the host reaches them through the `lan-shim`/`cloud-shim` macvlan
+  interfaces (`10.10.20.2` / `10.10.10.1`), and containers on a segment reach
+  those shims as siblings. Cross-segment traffic (LAN ↔ cloud) is routed by
+  pfSense, not switched by the bridge.
 - `dns` uses the legacy but pinned `andyshinn/dnsmasq` image. Its entrypoint
   already runs `dnsmasq -k`, so the compose command only adds
   `--no-resolv --server=10.10.20.254 --log-queries` (pfSense resolver via the

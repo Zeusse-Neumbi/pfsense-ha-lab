@@ -22,8 +22,21 @@ mode rootless).
 `--profile attack` ; `elasticsearch` (profil `elastic`) n'est pas démarré.
 Vérifications L2 de base réussies : `client` → `web` en HTTP et ICMP, dnsmasq
 à l'écoute sur UDP/TCP 53, et syslog recevant une sonde UDP depuis `client`.
-La matrice de connectivité complète, la VIP CARP et l'accès Internet ne sont
-**pas** revendiqués ici (les VIP HA sont configurées plus tard).
+La matrice de connectivité complète est vérifiée par
+`check-connectivity.sh` (IP des conteneurs, hôte/LAN, chemins
+conteneur/web et services, cloud-tester vers la VIP WAN et sortie
+Internet). Vérifié le 2026-12-17 : **26 réussis, 0 échec**.
+
+| Volet de matrice | Contrôles vérifiés (2026-12-17) |
+|---|---|
+| hôte ↔ LAN | ping hôte vers `.10/.11/.12/.100/.101` et VIP LAN `.254` ; HTTP hôte `10.10.20.10` = 200 ; `lab-client` → `lan-shim` `10.10.20.2` ping |
+| conteneurs ↔ web | `lab-client` curl 200 ; `lab-dns` wget ; `lab-kali` et `lab-syslog` bash `/dev/tcp` HTTP 200 |
+| conteneurs ↔ services | `lab-client` → `lab-dns` TCP 53, `lab-syslog` TCP 514, ping VIP LAN `.254` |
+| cloud-tester ↔ VIP | `lab-cloud-tester` → ping VIP WAN `10.10.10.254` (règle synchronisée `wan-vip-icmp.yml`) et ping cloud-shim `10.10.10.1` |
+| client ↔ Internet | `lab-client` → ping `8.8.8.8`, TCP `1.1.1.1:443`, HTTPS `example.com` |
+
+La résolution DNS de bout en bout, les baux DHCP et l'état `services-ready`
+via la VIP CARP restent en attente (#16) et ne sont pas couverts.
 
 ## Images épinglées
 
@@ -62,6 +75,9 @@ docker compose --profile attack ps -a
 docker inspect --format '{{.Name}} {{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' \
   lab-web lab-dns lab-syslog lab-client lab-kali lab-cloud-tester
 docker logs lab-dns
+
+# 4. Matrice de connectivité en lecture seule (PASS/FAIL, sans sudo ni redémarrage)
+./check-connectivity.sh
 ```
 
 Elasticsearch optionnel (`10.10.20.14`, ~2 Go) : `docker compose --profile elastic up -d elasticsearch`.
@@ -72,15 +88,18 @@ Elasticsearch optionnel (`10.10.20.14`, ~2 Go) : `docker compose --profile elast
 |---|---|
 | `create-networks.sh` | Vérification seule par défaut ; `--apply` (avec `LAB_CONFIRM=YES`) crée les réseaux macvlan externes `lab-lan` (`br-lan`) et `lab-cloud` (`br-cloud`). Les réseaux existants sont ignorés. `--aux-address` ne réserve que les hôtes non-conteneurs (shims, interfaces pfSense, VIP WAN) ; les IP des conteneurs sont fixées dans `compose.yaml` et ne doivent pas y être réservées. |
 | `compose.yaml` | Services à IP fixes, limites de ressources et digests épinglés. Profils : `attack` (outils Kali), `elastic` (optionnel, lourd). |
+| `check-connectivity.sh` | Matrice de connectivité en vérification seule (`--help` est le seul argument) : conteneurs cœur à leurs IP prévues, hôte↔LAN (ping, HTTP 200 du web, client→lan-shim), conteneurs↔web, conteneurs↔services, cloud-tester↔VIP WAN/cloud-shim, client↔Internet. Affiche `PASS`/`FAIL` par contrôle et sort en erreur si un contrôle échoue. |
 | `client/Dockerfile` | Image d'outils du client de test (aussi utilisée par `cloud-tester`). |
 | `syslog/rsyslog.conf` | Collecteur rsyslog minimal : UDP/TCP 514, journaux vers stdout (`docker logs`). |
 | `web-root/` | Site statique servi par `web`. |
 
 ## Remarques
 
-- Les conteneurs macvlan ne peuvent pas joindre directement les shims de
-  l'hôte, par conception ; la voie de gestion hôte est `10.10.20.2` /
-  `10.10.10.1`.
+- macvlan isole les conteneurs de l'adresse propre de l'hôte sur le pont
+  parent : l'hôte les joint via les interfaces macvlan `lan-shim`/`cloud-shim`
+  (`10.10.20.2` / `10.10.10.1`), et les conteneurs d'un segment joignent ces
+  shims comme des pairs. Le trafic inter-segments (LAN ↔ cloud) est routé par
+  pfSense, pas commuté par le pont.
 - `dns` utilise l'image `andyshinn/dnsmasq`, ancienne mais épinglée. Son
   point d'entrée lance déjà `dnsmasq -k`, donc la commande compose ajoute
   seulement `--no-resolv --server=10.10.20.254 --log-queries` (le résolveur
