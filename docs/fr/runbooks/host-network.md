@@ -38,16 +38,19 @@ au démarrage.
   (table nftables `inet labnat` issue de `cloud-nat.nft`), que
   `root-bootstrap.sh` installe et active via
   `LAB_CONFIRM=YES cloud-nat.sh --apply`. Les règles sont limitées au
-  sous-réseau source du labo `10.10.10.0/24` et à l’exclusion de l’égression
-  `br-cloud`, jamais à l’interface d’entrée : les paquets des VM peuvent
-  arriver par un chemin netfilter pont/vnet qui n’est ni `cloud-shim` ni
-  `br-cloud`, tandis que le trafic Docker/macvlan utilise `cloud-shim`
-  (#108). Il s’agit uniquement d’un sous-réseau RFC1918 contrôlé par le
-  labo, et chaque règle porte un compteur (`nft list table inet labnat`)
-  pour le diagnostic. L’unité garantit aussi, de façon idempotente, des
-  règles iptables ACCEPT dans FORWARD (sortie hors `br-cloud`, retour
-  établi) fondées sur le même sous-réseau, donc le montage fonctionne même
-  si la politique FORWARD est DROP ; aucune chaîne n’est vidée ni réécrite.
+  sous-réseau source du labo `10.10.10.0/24` et à une destination hors labo,
+  jamais à l’interface d’entrée/sortie : les paquets des VM peuvent arriver
+  par un chemin netfilter pont/vnet où `oifname` n’évaluait pas à
+  `br-cloud` (ou n’était pas défini), tandis que le trafic Docker/macvlan sur
+  `cloud-shim` continuait de fonctionner (#108). Les destinations intra-labo
+  (`10.10.10.0/24`) et le multicast (`224.0.0.0/4`) sont exclus du
+  masquerade ; il s’agit uniquement d’un sous-réseau RFC1918 contrôlé par le
+  labo. Chaque règle porte un compteur (`nft list table inet labnat`) pour le
+  diagnostic. L’unité garantit aussi, de façon idempotente, des règles
+  iptables ACCEPT dans FORWARD (sortie vers des destinations hors labo,
+  retour établi) fondées sur le même sous-réseau, donc le montage fonctionne
+  même si la politique FORWARD est DROP ; aucune chaîne n’est vidée ni
+  réécrite.
 
 ```
 fw1/fw2 virtio NICs ── br-cloud ── cloud-shim 10.10.10.1 (NAT hôte)
@@ -112,7 +115,7 @@ Ce que fait le bootstrap, dans l’ordre :
    NAT avec `nft -c -f`, installe `cloud-nat.nft`, `cloud-nat-load.sh`
    et `pfsense-ha-lab-nat.service` sous `/etc`, puis fait un
    daemon-reload, active et recharge-ou-redémarre l’unité (masquerade de
-   `10.10.10.0/24` hors égression `br-cloud`, plus les
+   `10.10.10.0/24` vers des destinations hors labo hors multicast, plus les
    ACCEPT FORWARD, persistants aux redémarrages). Le `nftables.service` de la
    distribution reste désactivé ; seule notre table `inet labnat` est
    chargée. Le fichier nft est transactionnel : un rechargement remplace

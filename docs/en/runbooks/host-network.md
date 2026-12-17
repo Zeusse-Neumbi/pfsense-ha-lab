@@ -33,15 +33,17 @@ mechanism. `host-bridges.sh` creates/updates them with
   (nftables table `inet labnat` from `cloud-nat.nft`), which
   `root-bootstrap.sh` installs and enables via
   `LAB_CONFIRM=YES cloud-nat.sh --apply`. Rules are scoped by the lab
-  source subnet `10.10.10.0/24` and `br-cloud` egress exclusion, not by
-  ingress interface: VM packets can arrive through a bridge/vnet netfilter
-  path that is neither `cloud-shim` nor `br-cloud`, while Docker/macvlan
-  traffic uses `cloud-shim` (#108). This is a lab-controlled RFC1918 subnet
-  only, and each rule carries a counter (`nft list table inet labnat`) for
-  diagnosis. The unit also idempotently ensures iptables FORWARD ACCEPT
-  rules (outbound excluding `br-cloud`, established return) keyed on the
-  same subnet, so the design works even when the FORWARD policy is DROP; no
-  chain is flushed or rewritten.
+  source subnet `10.10.10.0/24` and a non-lab destination, never by
+  ingress/egress interface: VM packets can arrive through a bridge/vnet
+  netfilter path where `oifname` did not evaluate to `br-cloud` (or was
+  unset), while Docker/macvlan traffic on `cloud-shim` kept working (#108).
+  Intra-lab destinations (`10.10.10.0/24`) and multicast
+  (`224.0.0.0/4`) are excluded from masquerade; this is a lab-controlled
+  RFC1918 subnet only. Each rule carries a counter
+  (`nft list table inet labnat`) for diagnosis. The unit also idempotently
+  ensures iptables FORWARD ACCEPT rules (outbound to non-lab destinations,
+  established return) keyed on the same subnet, so the design works even
+  when the FORWARD policy is DROP; no chain is flushed or rewritten.
 
 ```
 fw1/fw2 virtio NICs ── br-cloud ── cloud-shim 10.10.10.1 (host NAT)
@@ -103,7 +105,7 @@ What the bootstrap does, in order:
    source with `nft -c -f`, installs `cloud-nat.nft`, `cloud-nat-load.sh`
    and `pfsense-ha-lab-nat.service` under `/etc`, then daemon-reloads,
    enables and reload-or-restarts the unit (masquerade for `10.10.10.0/24`
-   excluding `br-cloud` egress, plus the FORWARD accepts,
+   to non-lab destinations excluding multicast, plus the FORWARD accepts,
    persisted across reboots). The distro `nftables.service` stays disabled; only our
    table `inet labnat` is loaded. The nft file is transactional, so a
    reload replaces the table atomically and a bad file leaves the previous

@@ -9,10 +9,11 @@
 # It never flushes or rewrites Docker/libvirt/UFW chains. For the iptables
 # filter FORWARD chain (which may have policy DROP) it only checks (-C) and,
 # when absent, inserts (-I FORWARD 1) its own ACCEPT rules. The accepts are
-# keyed on the lab source/destination subnet 10.10.10.0/24, not on ingress
-# interface, because VM packets can reach the forward hook through a
-# bridge/vnet netfilter path whose iifname is neither cloud-shim nor
-# br-cloud (issue #108).
+# scoped by the lab subnet 10.10.10.0/24 and destination, never by
+# ingress/egress interface: VM packets can reach the forward hook through a
+# bridge/vnet netfilter path whose interface names did not match (issue #108).
+# Outbound is lab source -> non-lab destination; return is lab destination
+# in conntrack state ESTABLISHED,RELATED.
 #
 # Rerun/reload after Docker, libvirt or UFW rewrites FORWARD rules if the
 # accepts are lost.
@@ -32,7 +33,7 @@ Usage: cloud-nat-load.sh [--cleanup | --help]
 No argument: validate and load /etc/pfsense-ha-lab/cloud-nat.nft
   (nftables table inet labnat, transactional), then ensure the
   iptables filter FORWARD ACCEPT rules for 10.10.10.0/24 lab traffic
-  (outbound excluding br-cloud, and established return).
+  (outbound to non-lab destinations, and established return).
 --cleanup: delete exactly those FORWARD rules (every copy) and
   table inet labnat.
 --help:    show this help.
@@ -66,7 +67,7 @@ remove_rule() {
 # Apply ACTION (ensure_rule/remove_rule) to every lab FORWARD rule.
 each_forward_rule() {
   local action="$1"
-  "$action" -s 10.10.10.0/24 ! -o br-cloud -j ACCEPT
+  "$action" -s 10.10.10.0/24 ! -d 10.10.10.0/24 -j ACCEPT
   "$action" -d 10.10.10.0/24 -m conntrack --ctstate "ESTABLISHED,RELATED" -j ACCEPT
 }
 
