@@ -23,6 +23,7 @@ pfsensible.core 0.8.0, sudo 1.9.14p3, pfSense-pkg-sudo 0.3_8.
 | `playbooks/tasks/verify-carp.yml` | Assertions CARP en lecture seule partagées par `ha-carp.yml` et `verify-ha.yml` : rôle (fw1 MASTER, fw2 BACKUP), advskew (1/101), vhid/adresse par interface, pas d'INIT, et `carp.allow`/`demotion`/`preempt` |
 | `playbooks/verify-ha.yml` | Lecture seule : vérifie la base hasync/pfsync, le sens de la synchro XMLRPC (cible/identifiants sur fw1, fw2 passive), les options de sync règles/VIP, les règles SYNC chargées, l'interface/pair `pfsync0`, la joignabilité du pair, la configuration des VIP CARP et l'état CARP à l'exécution |
 | `playbooks/wan-vip-icmp.yml` | Applique la règle WAN strictement limitée `Connectivity cloud-tester to WAN VIP` (ICMP echo-request `10.10.10.100` → `10.10.10.254`) sur fw1, la synchronise vers fw2 par XMLRPC seulement si nécessaire, puis vérifie via `pfctl -sr` sur les deux nœuds que la règle étiquetée exacte est chargée |
+| `playbooks/harness-ssh-key.yml` | Installe la clé publique du harness (`harness_ssh_pubkey`) dans `authorizedkeys` de l'admin sur les deux pare-feux pour un `ssh -o BatchMode=yes` non interactif ; ne remplace que ce champ, idempotent |
 | `pfsense-packages.yml` | Base du miroir hors ligne et paquets sudo épinglés (noms de fichiers, versions, sha256) |
 
 ## Installation hors ligne de sudo
@@ -151,6 +152,39 @@ la règle a persisté sur les deux nœuds, CARP a reconvergé (fw1 MASTER /
 fw2 BACKUP) et la réexécution idempotente a réussi. Éviter les écritures
 GUI/Ansible concurrentes sur des objets synchronisés ; la récupération par
 reset est documentée dans `docs/fr/runbooks/snapshot-restore.md`.
+
+## Clé SSH non interactive pour le harness (#18)
+
+`harness-ssh-key.yml` installe la clé publique du harness dans
+`authorizedkeys` de l'utilisateur `admin` sur les deux pare-feux, pour que
+`ssh -o BatchMode=yes admin@...` fonctionne sans invite de mot de passe.
+pfSense conserve ce champ encodé en base64 dans sa configuration ; le
+playbook le remplace par la clé fournie et ne touche ni au mot de passe ni
+aux autres champs de l'utilisateur.
+
+Utiliser la clé existante `~/.ssh/id_ed25519.pub`, ou générer une clé dédiée
+(la clé privée reste hors du dépôt et n'est jamais commitée) :
+
+    ssh-keygen -t ed25519 -f ~/.ssh/harness_ed25519 -C "harness@lab"
+
+Appliquer, puis relancer la même commande pour vérifier l'idempotence
+(`changed=0`) :
+
+    HARNESS_SSH_PUBKEY="$(cat ~/.ssh/id_ed25519.pub)" \
+      ansible-playbook -i inventory.ini -e @vault.yml --ask-vault-pass \
+      playbooks/harness-ssh-key.yml
+
+Vérifier depuis l'hôte, sans mot de passe :
+
+    ssh -o BatchMode=yes -o ConnectTimeout=5 admin@10.10.20.252 hostname
+    ssh -o BatchMode=yes -o ConnectTimeout=5 admin@10.10.20.253 hostname
+
+`harness/inject_fault.sh planned-fw1` emprunte ce chemin SSH BatchMode ;
+`LAB_SSH_USER` / `LAB_FW1` en changent l'utilisateur et la cible. Vérifié en
+conditions réelles le 2026-12-17 (pfSense CE 2.9.2, les deux nœuds) :
+application `changed=1` par nœud, réexécution `changed=0` ;
+`ssh -o BatchMode=yes ... hostname` a renvoyé `fw1.lab.local` /
+`fw2.lab.local` (uid 0) sans invite de mot de passe.
 
 Les secrets restent uniquement dans `vault.yml` (ignoré par Git), jamais
 dans `inventory.ini` ni `inventory.example.ini`. Ne jamais lancer une

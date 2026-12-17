@@ -1,0 +1,50 @@
+---
+# Non-interactive SSH for the harness (M4 issue #18).
+#
+# Installs the harness public key in the admin user's authorizedkeys on both
+# firewalls, so `ssh -o BatchMode=yes admin@...` works without a password
+# prompt. harness/inject_fault.sh planned-fw1 relies on that SSH path.
+#
+# The private key stays on the host running Ansible: never commit it.
+# Only authorizedkeys is managed: the admin password and the other user
+# fields are left untouched.
+#
+# Usage:
+#   ansible-playbook -i inventory.ini -e @vault.yml --ask-vault-pass \
+#     -e harness_ssh_pubkey="$(cat ~/.ssh/id_ed25519.pub)" \
+#     playbooks/harness-ssh-key.yml
+#
+# Idempotent: a second run must report changed=0.
+- name: Harness non-interactive SSH key
+  hosts: firewalls
+  gather_facts: false
+  become: true
+  vars:
+    # Extra var harness_ssh_pubkey wins; otherwise read HARNESS_SSH_PUBKEY from
+    # the environment so a key with spaces needs no shell/JSON quoting.
+    harness_key: >-
+      {{ (harness_ssh_pubkey | default(lookup('env', 'HARNESS_SSH_PUBKEY'), true))
+         | string | trim }}
+  tasks:
+    - name: Assert harness_ssh_pubkey is a valid OpenSSH public key
+      ansible.builtin.assert:
+        that:
+          - harness_key | length > 0
+          - harness_key is match('^(ssh-(ed25519|rsa|dss)|ecdsa-sha2-nistp(256|384|521)|sk-(ssh-ed25519|ecdsa-sha2-nistp256)@openssh\.com) ')
+        fail_msg: >-
+          HARNESS_SSH_PUBKEY (or -e harness_ssh_pubkey as JSON) must be a
+          non-empty OpenSSH public key such as "ssh-ed25519 AAAA... user@host".
+          The private key stays on this host and is never committed.
+        quiet: true
+
+    # Both nodes get the same key and no rewrite_config runs: the pfsensible
+    # modules do not trigger XMLRPC sync, so there is no sync race to manage.
+    - name: Set the admin authorizedkeys to the harness key
+      pfsensible.core.pfsense_user:
+        name: admin
+        # pfSense stores authorizedkeys base64-encoded. The module encodes a
+        # clear key only when it contains "ssh-" (p2o_ssh_pub_key), so ECDSA
+        # keys are passed pre-encoded; base64 has no "-" and is never
+        # double-encoded. The comparison is on the stored value: idempotent.
+        authorizedkeys: "{{ harness_key if 'ssh-' in harness_key else harness_key | b64encode }}"
+        state: present
