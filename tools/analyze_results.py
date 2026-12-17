@@ -601,7 +601,7 @@ def plot_e01(report: Report, path: Path) -> None:
     _dot_plot(ax, [("create", _points(report, "create_latency_s")),
                    ("remove", _points(report, "remove_latency_s"))],
               "Sync latency (s)", "Alias sync FW1 to FW2")
-    figure.savefig(path, dpi=150)
+    figure.savefig(path, dpi=100)
     plt.close(figure)
 
 
@@ -615,7 +615,7 @@ def plot_e02(report: Report, path: Path) -> None:
     _dot_plot(right, [("FW2 takeover", _points(report, "fw2_takeover_s")),
                       ("FW1 reclaim", _points(report, "fw1_reclaim_s"))],
               "Duration after trigger (s)", "CARP transition time")
-    figure.savefig(path, dpi=150)
+    figure.savefig(path, dpi=100)
     plt.close(figure)
 
 
@@ -630,7 +630,7 @@ def _dot_figure(path: Path, panels: list[tuple[list, str, str, bool]],
             ax.set_ylim(bottom=0)
         ax.tick_params(axis="x", labelsize=8)
     figure.tight_layout()
-    figure.savefig(path, dpi=150)
+    figure.savefig(path, dpi=100)
     plt.close(figure)
 
 

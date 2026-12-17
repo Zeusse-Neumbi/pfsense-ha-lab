@@ -1,0 +1,5 @@
+# E07 negative control r07 timeline run=20261217T182812Z-e07-r07 snapshot=services-ready-e07
+fault_trigger=2026-12-17T18:30:04.438Z fw2_master=2026-12-17T18:30:07.188Z fw1_start=2026-12-17T18:30:27.196Z fw1_master=2026-12-17T18:31:10.851Z stop=2026-12-17T18:31:31.664Z
+roles_before=validated_after_gate; final_roles fw1=vhid2=MASTER(b1/s1) vhid1=MASTER(b1/s1) fw2=vhid2=BACKUP(b1/s101) vhid1=BACKUP(b1/s101) valid=True
+physical_analysis={"samples":88,"interval_median_s":1.058,"interval_max_s":1.107,"baseline_samples":5,"baseline_successes":4,"off_samples":21,"off_successes":0,"off_failures":21,"post_samples":62,"post_tail_clean":true,"marker_hashes":["ba7faf1a2c401cac"]}
+vip_analysis={"samples":86,"interval_median_s":1.057,"interval_max_s":1.125,"baseline_samples":4,"baseline_successes":0,"off_samples":22,"off_successes":0,"off_failures":22,"post_samples":60,"post_tail_clean":false,"marker_hashes":[]}

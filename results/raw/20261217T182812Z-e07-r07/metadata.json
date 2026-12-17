@@ -1,0 +1,37 @@
+{
+  "run_id": "20261217T182812Z-e07-r07",
+  "experiment_id": "E07",
+  "hypothesis": "H7-negative-control",
+  "started_utc": "2026-12-17T18:28:12Z",
+  "operator": "nkz",
+  "git_commit": "3e5b77af9ad17913d23053afc8f82ff8448a9728",
+  "snapshot": "services-ready-e07",
+  "pfsense_version": "pfSense CE 2.9.2-RELEASE",
+  "config_sha256": {
+    "fw1": "c498bb8dd3fd41437a4cb84236caadf22ef0e98ebcffcff2e13ca4889f2ad4ce",
+    "fw2": "e457a947df84bf11879d921719aabea9123bea36cb62000cb147a3e0fff21c16"
+  },
+  "notes": "E07 negative control repetition r07: starts from documented snapshot services-ready-e07 after steady-state gate, applies e07-port-forward.yml with e07_destination=10.10.10.11 (physical FW1 WAN IP) and sync to fw2; parallel 1 req/s curl loops from cloud-tester to physical URL http://10.10.10.11:8080/ and VIP URL http://10.10.10.254:8080/; physical baseline successes=4 with baseline interval median=1.0s max=1.0s; physical off successes=0 failures=21; vip baseline successes=0; physical post tail clean=True; SUPERSEDES 20261217T173216Z-e07-r06 (snapshot reproducibility + 1 s cadence); original run unchanged. passed=True.",
+  "artifacts": [
+    {
+      "path": "curl-samples.txt",
+      "sha256": "05ad2da85085ffb4aa255f58e932d16a26effa6fac2e9602785234963a1daead",
+      "bytes": 7294
+    },
+    {
+      "path": "nat-rule.txt",
+      "sha256": "cb54f95279797a4f1d1cb6f6eac1ca341425cc429c831faf696ee4105d690352",
+      "bytes": 587
+    },
+    {
+      "path": "timeline.txt",
+      "sha256": "f598e832de689cc6812784f4de753a8f6ed621b8da60bf6f6f5ab90713d279b2",
+      "bytes": 911
+    },
+    {
+      "path": "run-summary.txt",
+      "sha256": "7a630a201d63a896a1327dd2a9a519dddf2e4d6852dba37255f33eac65fcc654",
+      "bytes": 571
+    }
+  ]
+}
