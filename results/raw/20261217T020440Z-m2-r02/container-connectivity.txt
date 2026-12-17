@@ -1,0 +1,47 @@
+=== M2 #108 container connectivity checks (captured 2026-12-17T02:04:21Z) ===
+
+--- docker ps ---
+lab-client	Up 10 hours	pfsense-ha-lab-client:local
+lab-cloud-tester	Up 10 hours	pfsense-ha-lab-client:local
+lab-dns	Up 10 hours	andyshinn/dnsmasq:latest
+lab-kali	Up 10 hours	kalilinux/kali-rolling:latest
+lab-syslog	Up 10 hours	rsyslog/rsyslog:latest
+lab-web	Up 10 hours	nginx:alpine
+
+--- container restart counts ---
+/lab-client restarts=0 status=running
+/lab-cloud-tester restarts=0 status=running
+/lab-dns restarts=0 status=running
+/lab-kali restarts=0 status=running
+/lab-syslog restarts=0 status=running
+/lab-web restarts=0 status=running
+
+--- docker networks (lab-lan / lab-cloud) ---
+lab-lan subnet=10.10.20.0/24 gw=10.10.20.254 parent=br-lan
+lab-cloud subnet=10.10.10.0/24 gw=10.10.10.1 parent=br-cloud
+
+--- lab-client (10.10.20.100) -> lab services and CARP VIP ---
+2 packets transmitted, 2 received, 0% packet loss, time 1062ms
+rtt min/avg/max/mdev = 0.036/0.047/0.059/0.011 ms
+ping_web_rc=0
+http_web_code=200
+curl_web_rc=0
+tcp_dns_53_rc=0
+tcp_syslog_514_rc=0
+2 packets transmitted, 2 received, 0% packet loss, time 1002ms
+rtt min/avg/max/mdev = 0.137/0.303/0.469/0.166 ms
+ping_carp_lan_vip_rc=0
+
+--- lab-client -> Internet via pfSense CARP VIP ---
+2 packets transmitted, 2 received, 0% packet loss, time 1001ms
+rtt min/avg/max/mdev = 44.871/62.527/80.184/17.656 ms
+ping_ext_rc=0
+tcp_ext_443_rc=0
+https_example_rc=0
+
+--- lab-cloud-tester (10.10.10.100) -> Internet ---
+2 packets transmitted, 2 received, 0% packet loss, time 1000ms
+rtt min/avg/max/mdev = 36.764/43.584/50.404/6.820 ms
+ping_ext_rc=0
+tcp_ext_443_rc=0
+https_example_rc=0

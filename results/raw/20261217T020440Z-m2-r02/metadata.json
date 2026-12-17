@@ -1,0 +1,37 @@
+{
+  "run_id": "20261217T020440Z-m2-r02",
+  "experiment_id": "M2",
+  "hypothesis": "G6-cloud-path-verified-bridge-nf-fix",
+  "started_utc": "2026-12-17T02:04:40Z",
+  "operator": "nkz",
+  "git_commit": "b9390972c68ffa71294d1c3dc54601f02b3c63b0",
+  "snapshot": "ha-working (pair snapshots; VMs live, no revert); config backup 20261217T020335Z",
+  "pfsense_version": "pfSense CE 2.7.2-RELEASE (FreeBSD 14.0-CURRENT)",
+  "config_sha256": {
+    "fw1": "e26afb5e56a5bd31506cb58773e5551f5f4bc0411be73fd42d539d5b648d39a5",
+    "fw2": "c1f2827e9a367ee5744cc724c5fe931ca21502bc396a63abac2481d93b3c55ca"
+  },
+  "notes": "M2 r02 regression evidence for #108: persistent bridge-netfilter disable (PR #119); FW1/FW2 ping/DNS/TCP443/HTTPS, containers still working, labeled cloud-shim vs wlp0s20f3 capture showing SNAT to 172.27.156.107, conntrack/NAT counters, persistence files.",
+  "artifacts": [
+    {
+      "path": "guest-connectivity.txt",
+      "sha256": "b537140a973210b35b1373e2daf24eda1c50414b100e4c0b13f146f8cbe3dfe5",
+      "bytes": 4205
+    },
+    {
+      "path": "host-nat-diagnosis.txt",
+      "sha256": "5d63df5eeabb161abcbf8307f0ebe6ff3dfb812a46c5d5cbbc96b93ad664936c",
+      "bytes": 10287
+    },
+    {
+      "path": "container-connectivity.txt",
+      "sha256": "364f76283e0250c6d2fdaa4bb49e49b686b5e6bcb4947150498aa90bf7aed1e2",
+      "bytes": 1641
+    },
+    {
+      "path": "bridge-netfilter-persistence.txt",
+      "sha256": "bc14920d202e64417d888c62f527ca36fea7a3d1f652c15bb934dcecb099dc36",
+      "bytes": 3815
+    }
+  ]
+}

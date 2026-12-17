@@ -1,0 +1,56 @@
+=== M2 / #108 bridge-netfilter persistence evidence ===
+captured_utc=2026-12-17T02:04:07Z
+host_uptime_since=2026-12-16 14:23:53
+
+=== /etc/sysctl.d/99-pfsense-ha-lab.conf ===
+net.ipv4.ip_forward=1
+net.bridge.bridge-nf-call-iptables=0
+net.bridge.bridge-nf-call-ip6tables=0
+net.bridge.bridge-nf-call-arptables=0
+
+=== /etc/modules-load.d/pfsense-ha-lab.conf ===
+br_netfilter
+
+=== live sysctls ===
+net.ipv4.ip_forward = 1
+net.bridge.bridge-nf-call-iptables = 0
+net.bridge.bridge-nf-call-ip6tables = 0
+net.bridge.bridge-nf-call-arptables = 0
+
+=== pfsense-ha-lab-nat.service ===
+enabled=enabled active=active
+ExecMainStartTimestamp=Wed 2026-12-16 14:24:05 WAT
+FragmentPath=/etc/systemd/system/pfsense-ha-lab-nat.service
+ActiveEnterTimestamp=Wed 2026-12-16 14:24:05 WAT
+
+=== installed files hashes (repo vs /etc) ===
+6002c20e4ec19ac766b4c831ef3d9efb14a1e80336e1f751f0104808c12890d0  /home/nkz/Projects/Projet SSR/pfsense-ha-lab/infra/kvm/cloud-nat-load.sh
+6002c20e4ec19ac766b4c831ef3d9efb14a1e80336e1f751f0104808c12890d0  /etc/pfsense-ha-lab/cloud-nat-load.sh
+e6be7a21c971628da9f7f1cfd0ba2e99987c66e46eb464429b98c47eb3bb01c0  /home/nkz/Projects/Projet SSR/pfsense-ha-lab/infra/kvm/cloud-nat.nft
+e6be7a21c971628da9f7f1cfd0ba2e99987c66e46eb464429b98c47eb3bb01c0  /etc/pfsense-ha-lab/cloud-nat.nft
+cdfb2f51e8d84563996767789f13b9bac915b66fc83ea65938c6e406415ad2f6  /home/nkz/Projects/Projet SSR/pfsense-ha-lab/infra/kvm/90-pfsense-ha-lab-nat
+cdfb2f51e8d84563996767789f13b9bac915b66fc83ea65938c6e406415ad2f6  /etc/NetworkManager/dispatcher.d/90-pfsense-ha-lab-nat
+
+=== NetworkManager active lab profiles ===
+lab-br-cloud:br-cloud:activated
+lab-br-lan:br-lan:activated
+lab-br-sync:br-sync:activated
+lab-cloud-shim:cloud-shim:activated
+lab-lan-shim:lan-shim:activated
+
+=== bridge-nf module ===
+br_netfilter           32768  0
+
+=== journal: pfsense-ha-lab-nat.service (last reload/start) ===
+Dec 17 02:33:30 nkz-HP-ProBook cloud-nat-load.sh[443594]: iptables FORWARD rule already present: -d 10.10.10.0/24 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+Dec 17 02:33:30 nkz-HP-ProBook systemd[1]: Reloaded pfsense-ha-lab-nat.service - pfSense HA lab host NAT (nftables inet labnat + iptables-nft nat + FORWARD accepts).
+Dec 17 02:41:35 nkz-HP-ProBook systemd[1]: Reloading pfsense-ha-lab-nat.service - pfSense HA lab host NAT (nftables inet labnat + iptables-nft nat + FORWARD accepts)...
+Dec 17 02:41:35 nkz-HP-ProBook cloud-nat-load.sh[453459]: iptables nat POSTROUTING lab rules already present (SNAT --to-source 172.27.156.107)
+Dec 17 02:41:35 nkz-HP-ProBook cloud-nat-load.sh[453459]: iptables FORWARD rule already present: -s 10.10.10.0/24 ! -d 10.10.10.0/24 -j ACCEPT
+Dec 17 02:41:35 nkz-HP-ProBook cloud-nat-load.sh[453459]: iptables FORWARD rule already present: -d 10.10.10.0/24 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+Dec 17 02:41:35 nkz-HP-ProBook systemd[1]: Reloaded pfsense-ha-lab-nat.service - pfSense HA lab host NAT (nftables inet labnat + iptables-nft nat + FORWARD accepts).
+Dec 17 03:01:34 nkz-HP-ProBook systemd[1]: Reloading pfsense-ha-lab-nat.service - pfSense HA lab host NAT (nftables inet labnat + iptables-nft nat + FORWARD accepts; bridge-nf off)...
+Dec 17 03:01:35 nkz-HP-ProBook cloud-nat-load.sh[473710]: iptables nat POSTROUTING lab rules already present (SNAT --to-source 172.27.156.107)
+Dec 17 03:01:35 nkz-HP-ProBook cloud-nat-load.sh[473710]: iptables FORWARD rule already present: -s 10.10.10.0/24 ! -d 10.10.10.0/24 -j ACCEPT
+Dec 17 03:01:35 nkz-HP-ProBook cloud-nat-load.sh[473710]: iptables FORWARD rule already present: -d 10.10.10.0/24 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+Dec 17 03:01:35 nkz-HP-ProBook systemd[1]: Reloaded pfsense-ha-lab-nat.service - pfSense HA lab host NAT (nftables inet labnat + iptables-nft nat + FORWARD accepts; bridge-nf off).

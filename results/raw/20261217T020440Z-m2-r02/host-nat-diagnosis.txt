@@ -1,0 +1,108 @@
+=== M2 #108 host NAT diagnosis evidence (post-fix, bridge-netfilter disabled) ===
+Source: root-bootstrap.sh firewall/network diagnostic snapshot captured during active FW1/FW2 traffic
+(ping 8.8.8.8 and nc 1.1.1.1 443 loops); VMs running, host NAT service active.
+
+--- sysctl: forwarding, bridge-netfilter and rp_filter ---
+net.ipv4.ip_forward = 1
+net.bridge.bridge-nf-call-iptables = 0
+net.bridge.bridge-nf-call-ip6tables = 0
+net.bridge.bridge-nf-call-arptables = 0
+net.ipv4.conf.all.rp_filter = 2
+net.ipv4.conf.wlp0s20f3.rp_filter = 2
+net.ipv4.conf.cloud-shim.rp_filter = 2
+net.ipv4.conf.br-cloud.rp_filter = 2
+
+=== nft table inet labnat (forward accepts + diagnostic counters) ===
+==> nft list table inet labnat
+table inet labnat {
+	chain forward {
+		type filter hook forward priority filter; policy accept;
+		ip saddr 10.10.10.0/24 ip daddr != 10.10.10.0/24 counter packets 191 bytes 11517 accept
+		ct state established,related counter packets 138 bytes 17532 accept
+	}
+}
+
+=== service state ===
+==> pfsense-ha-lab-nat.service: enabled=enabled active=active
+
+=== iptables-nft nat POSTROUTING (nft ruleset view, with counters) ===
+table ip nat {
+	chain POSTROUTING {		type nat hook postrouting priority srcnat; policy accept;
+		ip saddr 10.10.10.0/24 ip daddr 10.10.10.0/24 counter packets 1 bytes 84 return
+		ip saddr 10.10.10.0/24 ip daddr 224.0.0.0/4 counter packets 16 bytes 3197 return
+		ip saddr 10.10.10.0/24 counter packets 1102 bytes 74759 snat to 172.27.156.107
+		ip saddr 172.17.0.0/16 oifname != "docker0" counter packets 71 bytes 4278 masquerade
+		counter packets 160778 bytes 13863652 jump LIBVIRT_PRT
+	}
+}
+
+=== iptables FORWARD lab-related rules (nft ruleset view, with counters) ===
+		ip saddr 10.10.10.0/24 ip daddr != 10.10.10.0/24 counter packets 15713 bytes 1020985 accept
+		ip daddr 10.10.10.0/24 ct state related,established counter packets 1574 bytes 304850 accept
+		ip saddr 10.10.10.0/24 oifname != "br-cloud" counter packets 682 bytes 48520 accept
+		oifname "cloud-shim" ct state related,established counter packets 564 bytes 141735 accept
+		iifname "cloud-shim" oifname != "br-cloud" counter packets 8911 bytes 624128 accept
+
+=== conntrack entries for lab WAN (filtered from first-20 sample) ===
+icmp     1 29 src=10.10.10.11 dst=8.8.8.8 type=8 code=0 id=1654 src=8.8.8.8 dst=172.27.156.107 type=0 code=0 id=1654 mark=0 use=1
+tcp      6 117 TIME_WAIT src=10.10.10.12 dst=1.1.1.1 sport=7047 dport=443 src=1.1.1.1 dst=172.27.156.107 sport=443 dport=7047 [ASSURED] mark=0 use=1
+tcp      6 119 TIME_WAIT src=10.10.10.12 dst=1.1.1.1 sport=40134 dport=443 src=1.1.1.1 dst=172.27.156.107 sport=443 dport=40134 [ASSURED] mark=0 use=1
+icmp     1 28 src=10.10.10.12 dst=8.8.8.8 type=8 code=0 id=53575 src=8.8.8.8 dst=172.27.156.107 type=0 code=0 id=53575 mark=0 use=1
+icmp     1 27 src=10.10.10.11 dst=8.8.8.8 type=8 code=0 id=11356 src=8.8.8.8 dst=172.27.156.107 type=0 code=0 id=11356 mark=0 use=1
+udp      17 65 src=10.10.10.11 dst=196.49.84.5 sport=123 dport=123 src=196.49.84.5 dst=172.27.156.107 sport=123 dport=407 [ASSURED] mark=0 use=1
+icmp     1 27 src=10.10.10.11 dst=8.8.8.8 type=8 code=0 id=27225 src=8.8.8.8 dst=172.27.156.107 type=0 code=0 id=27225 mark=0 use=2
+tcp      6 65 TIME_WAIT src=10.10.10.11 dst=192.5.5.241 sport=9391 dport=53 src=192.5.5.241 dst=172.27.156.107 sport=53 dport=9391 [ASSURED] mark=0 use=1
+
+=== labeled packet snapshot (cloud-shim vs wlp0s20f3; interface-prefixed) ===
+--- packet snapshot (3s, max 20 packets per interface) ---
+[cloud-shim] tcpdump: verbose output suppressed, use -v[v]... for full protocol decode
+[cloud-shim] listening on cloud-shim, link-type EN10MB (Ethernet), snapshot length 262144 bytes
+[wlp0s20f3] tcpdump: verbose output suppressed, use -v[v]... for full protocol decode
+[wlp0s20f3] listening on wlp0s20f3, link-type EN10MB (Ethernet), snapshot length 262144 bytes
+[wlp0s20f3] 03:01:58.121190 IP 1.1.1.1.443 > 172.27.156.107.5440: Flags [.], ack 3389114489, win 16, options [nop,nop,TS val 2538054743 ecr 2254468111], length 0
+[wlp0s20f3] 03:01:58.121191 IP 1.1.1.1.443 > 172.27.156.107.5440: Flags [F.], seq 0, ack 1, win 16, options [nop,nop,TS val 2538054743 ecr 2254468111], length 0
+[wlp0s20f3] 03:01:58.121358 IP 172.27.156.107.5440 > 1.1.1.1.443: Flags [.], ack 1, win 517, options [nop,nop,TS val 2254468164 ecr 2538054743], length 0
+[wlp0s20f3] 03:01:58.121409 IP 149.104.88.16.443 > 172.27.156.107.39616: Flags [.], ack 711427112, win 104, options [nop,nop,TS val 3840458714 ecr 320785217], length 0
+[wlp0s20f3] 03:01:58.121409 IP 149.104.88.16.443 > 172.27.156.107.39616: Flags [.], ack 1181, win 110, options [nop,nop,TS val 3840458739 ecr 320785217], length 0
+[wlp0s20f3] 03:01:58.153344 IP 8.8.8.8 > 172.27.156.107: ICMP echo reply, id 50565, seq 0, length 64
+[wlp0s20f3] 03:01:58.156228 IP 172.27.156.107.49010 > 1.1.1.1.443: Flags [S], seq 2632494725, win 65228, options [mss 1460,nop,wscale 7,sackOK,TS val 2568360228 ecr 0], length 0
+[wlp0s20f3] 03:01:58.177511 IP 172.27.156.107 > 8.8.8.8: ICMP echo request, id 42075, seq 0, length 64
+[wlp0s20f3] 03:01:58.180089 IP 172.27.156.107.34158 > 104.26.9.177.443: Flags [P.], seq 1440731515:1440731584, ack 566452133, win 454, options [nop,nop,TS val 849162769 ecr 484244789], length 69
+[wlp0s20f3] 03:01:58.192195 IP 1.1.1.1.443 > 172.27.156.107.49010: Flags [S.], seq 3348548794, ack 2632494726, win 65535, options [mss 1350,sackOK,TS val 476882752 ecr 2568360228,nop,wscale 13], length 0
+[wlp0s20f3] 03:01:58.192417 IP 172.27.156.107.49010 > 1.1.1.1.443: Flags [.], ack 1, win 517, options [nop,nop,TS val 2568360267 ecr 476882752], length 0
+[wlp0s20f3] 03:01:58.192830 IP 172.27.156.107.49010 > 1.1.1.1.443: Flags [F.], seq 1, ack 1, win 517, options [nop,nop,TS val 2568360267 ecr 476882752], length 0
+[cloud-shim] 03:01:58.121218 IP 1.1.1.1.443 > 10.10.10.12.5440: Flags [.], ack 3389114489, win 16, options [nop,nop,TS val 2538054743 ecr 2254468111], length 0
+[cloud-shim] 03:01:58.121227 IP 1.1.1.1.443 > 10.10.10.12.5440: Flags [F.], seq 0, ack 1, win 16, options [nop,nop,TS val 2538054743 ecr 2254468111], length 0
+[cloud-shim] 03:01:58.121345 IP 10.10.10.12.5440 > 1.1.1.1.443: Flags [.], ack 1, win 517, options [nop,nop,TS val 2254468164 ecr 2538054743], length 0
+[cloud-shim] 03:01:58.153388 IP 8.8.8.8 > 10.10.10.11: ICMP echo reply, id 50565, seq 0, length 64
+[cloud-shim] 03:01:58.156186 IP 10.10.10.11.49010 > 1.1.1.1.443: Flags [S], seq 2632494725, win 65228, options [mss 1460,nop,wscale 7,sackOK,TS val 2568360228 ecr 0], length 0
+[cloud-shim] 03:01:58.177481 IP 10.10.10.12 > 8.8.8.8: ICMP echo request, id 42075, seq 0, length 64
+[cloud-shim] 03:01:58.192220 IP 1.1.1.1.443 > 10.10.10.11.49010: Flags [S.], seq 3348548794, ack 2632494726, win 65535, options [mss 1350,sackOK,TS val 476882752 ecr 2568360228,nop,wscale 13], length 0
+[cloud-shim] 03:01:58.192401 IP 10.10.10.11.49010 > 1.1.1.1.443: Flags [.], ack 1, win 517, options [nop,nop,TS val 2568360267 ecr 476882752], length 0
+[cloud-shim] 03:01:58.192458 IP 10.10.10.11 > 224.0.0.18: VRRPv2, Advertisement, vrid 2, prio 1, authtype none, intvl 1s, length 36
+[cloud-shim] 03:01:58.192823 IP 10.10.10.11.49010 > 1.1.1.1.443: Flags [F.], seq 1, ack 1, win 517, options [nop,nop,TS val 2568360267 ecr 476882752], length 0
+[cloud-shim] 03:01:58.239054 IP 1.1.1.1.443 > 10.10.10.11.49010: Flags [.], ack 2, win 16, options [nop,nop,TS val 476882773 ecr 2568360267], length 0
+[wlp0s20f3] 03:01:58.239027 IP 1.1.1.1.443 > 172.27.156.107.49010: Flags [.], ack 2, win 16, options [nop,nop,TS val 476882773 ecr 2568360267], length 0
+[cloud-shim] 03:01:58.239062 IP 1.1.1.1.443 > 10.10.10.11.49010: Flags [F.], seq 1, ack 2, win 16, options [nop,nop,TS val 476882773 ecr 2568360267], length 0
+[wlp0s20f3] 03:01:58.239028 IP 1.1.1.1.443 > 172.27.156.107.49010: Flags [F.], seq 1, ack 2, win 16, options [nop,nop,TS val 476882773 ecr 2568360267], length 0
+[cloud-shim] 03:01:58.239197 IP 8.8.8.8 > 10.10.10.12: ICMP echo reply, id 42075, seq 0, length 64
+[wlp0s20f3] 03:01:58.239028 IP 104.26.9.177.443 > 172.27.156.107.34158: Flags [.], ack 69, win 16, options [nop,nop,TS val 484259605 ecr 849162769], length 0
+[cloud-shim] 03:01:58.239209 IP 10.10.10.11.49010 > 1.1.1.1.443: Flags [.], ack 2, win 517, options [nop,nop,TS val 2568360314 ecr 476882773], length 0
+[wlp0s20f3] 03:01:58.239185 IP 8.8.8.8 > 172.27.156.107: ICMP echo reply, id 42075, seq 0, length 64
+[cloud-shim] 03:01:58.240444 IP 10.10.10.12.43331 > 1.1.1.1.443: Flags [S], seq 2575769384, win 65228, options [mss 1460,nop,wscale 7,sackOK,TS val 1064694913 ecr 0], length 0
+[wlp0s20f3] 03:01:58.239216 IP 172.27.156.107.49010 > 1.1.1.1.443: Flags [.], ack 2, win 517, options [nop,nop,TS val 2568360314 ecr 476882773], length 0
+[wlp0s20f3] 03:01:58.240464 IP 172.27.156.107.43331 > 1.1.1.1.443: Flags [S], seq 2575769384, win 65228, options [mss 1460,nop,wscale 7,sackOK,TS val 1064694913 ecr 0], length 0
+[wlp0s20f3] 03:01:58.286091 IP 1.1.1.1.443 > 172.27.156.107.43331: Flags [S.], seq 3123562977, ack 2575769385, win 65535, options [mss 1350,sackOK,TS val 2154165941 ecr 1064694913,nop,wscale 13], length 0
+[wlp0s20f3] 03:01:58.286429 IP 172.27.156.107.43331 > 1.1.1.1.443: Flags [.], ack 1, win 517, options [nop,nop,TS val 1064694960 ecr 2154165941], length 0
+[wlp0s20f3] 20 packets captured
+[cloud-shim] 03:01:58.286136 IP 1.1.1.1.443 > 10.10.10.12.43331: Flags [S.], seq 3123562977, ack 2575769385, win 65535, options [mss 1350,sackOK,TS val 2154165941 ecr 1064694913,nop,wscale 13], length 0
+[cloud-shim] 03:01:58.286396 IP 10.10.10.12.43331 > 1.1.1.1.443: Flags [.], ack 1, win 517, options [nop,nop,TS val 1064694960 ecr 2154165941], length 0
+[cloud-shim] 03:01:58.287181 IP 10.10.10.12.43331 > 1.1.1.1.443: Flags [F.], seq 1, ack 1, win 517, options [nop,nop,TS val 1064694960 ecr 2154165941], length 0
+[cloud-shim] 03:01:58.299887 IP 10.10.10.11 > 8.8.8.8: ICMP echo request, id 22152, seq 0, length 64
+[wlp0s20f3] 22 packets received by filter
+[wlp0s20f3] 0 packets dropped by kernel
+[cloud-shim] 03:01:58.353393 IP 1.1.1.1.443 > 10.10.10.12.43331: Flags [F.], seq 1, ack 2, win 16, options [nop,nop,TS val 2154166006 ecr 1064694960], length 0
+[cloud-shim] 20 packets captured
+[cloud-shim] 27 packets received by filter
+[cloud-shim] 0 packets dropped by kernel
+=== end packet snapshot ===

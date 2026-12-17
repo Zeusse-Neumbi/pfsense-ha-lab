@@ -1,0 +1,129 @@
+=== guest connectivity checks captured 2026-12-17T02:02:29Z ===
+
+=== 10.10.20.252 ===
+
+--- identity (rc=0) ---
+$ hostname; uname -sr; pkg info -e pfSense-pkg-sudo && pkg info pfSense-pkg-sudo | head -3; /usr/local/bin/sudo -V | head -1
+fw1.lab.local
+FreeBSD 14.0-CURRENT
+pfSense-pkg-sudo-0.3_8
+Name           : pfSense-pkg-sudo
+Version        : 0.3_8
+Sudo version 1.9.14p3
+
+--- icmp_wan_gw (rc=0) ---
+$ ping -c 2 -t 3 10.10.10.1
+PING 10.10.10.1 (10.10.10.1): 56 data bytes
+64 bytes from 10.10.10.1: icmp_seq=0 ttl=64 time=0.165 ms
+64 bytes from 10.10.10.1: icmp_seq=1 ttl=64 time=0.071 ms
+
+--- 10.10.10.1 ping statistics ---
+2 packets transmitted, 2 packets received, 0.0% packet loss
+round-trip min/avg/max/stddev = 0.071/0.118/0.165/0.047 ms
+
+--- icmp_1.1.1.1 (rc=0) ---
+$ ping -c 2 -t 4 1.1.1.1
+PING 1.1.1.1 (1.1.1.1): 56 data bytes
+64 bytes from 1.1.1.1: icmp_seq=0 ttl=56 time=96.257 ms
+64 bytes from 1.1.1.1: icmp_seq=1 ttl=56 time=18.650 ms
+
+--- 1.1.1.1 ping statistics ---
+2 packets transmitted, 2 packets received, 0.0% packet loss
+round-trip min/avg/max/stddev = 18.650/57.453/96.257/38.803 ms
+
+--- dns_udp53_1.1.1.1 (rc=0) ---
+$ nslookup -type=a one.one.one.one 1.1.1.1
+Server:		1.1.1.1
+Address:	1.1.1.1#53
+
+Non-authoritative answer:
+Name:	one.one.one.one
+Address: 1.0.0.1
+Name:	one.one.one.one
+Address: 1.1.1.1
+
+--- tcp443 (rc=0) ---
+$ nc -z -w 5 1.1.1.1 443; echo rc=$?
+rc=0
+Connection to 1.1.1.1 443 port [tcp/https] succeeded!
+
+--- https_tls_trace (rc=0) ---
+$ fetch -T 15 -o /tmp/m2trace https://one.one.one.one/cdn-cgi/trace 2>&1; echo rc=$?; grep -E "^(h|ip|ts|visit_scheme|colo)=" /tmp/m2trace 2>/dev/null; rm -f /tmp/m2trace
+/tmp/m2trace                                           221  B  488 kBps    00s
+rc=0
+h=one.one.one.one
+ip=129.0.76.138
+ts=1797472954.000
+visit_scheme=https
+colo=DLA
+
+--- https_example (rc=0) ---
+$ fetch -T 15 -o /tmp/m2example https://example.com/ 2>&1; echo rc=$?; wc -c /tmp/m2example 2>/dev/null; rm -f /tmp/m2example
+fetch: https://example.com/: size of remote file is not known
+/tmp/m2example                                         577  B   13 MBps    00s
+rc=0
+     577 /tmp/m2example
+
+=== 10.10.20.253 ===
+
+--- identity (rc=0) ---
+$ hostname; uname -sr; pkg info -e pfSense-pkg-sudo && pkg info pfSense-pkg-sudo | head -3; /usr/local/bin/sudo -V | head -1
+fw2.lab.local
+FreeBSD 14.0-CURRENT
+pfSense-pkg-sudo-0.3_8
+Name           : pfSense-pkg-sudo
+Version        : 0.3_8
+Sudo version 1.9.14p3
+
+--- icmp_wan_gw (rc=0) ---
+$ ping -c 2 -t 3 10.10.10.1
+PING 10.10.10.1 (10.10.10.1): 56 data bytes
+64 bytes from 10.10.10.1: icmp_seq=0 ttl=64 time=0.115 ms
+64 bytes from 10.10.10.1: icmp_seq=1 ttl=64 time=0.210 ms
+
+--- 10.10.10.1 ping statistics ---
+2 packets transmitted, 2 packets received, 0.0% packet loss
+round-trip min/avg/max/stddev = 0.115/0.163/0.210/0.047 ms
+
+--- icmp_1.1.1.1 (rc=0) ---
+$ ping -c 2 -t 4 1.1.1.1
+PING 1.1.1.1 (1.1.1.1): 56 data bytes
+64 bytes from 1.1.1.1: icmp_seq=0 ttl=56 time=33.753 ms
+64 bytes from 1.1.1.1: icmp_seq=1 ttl=56 time=19.507 ms
+
+--- 1.1.1.1 ping statistics ---
+2 packets transmitted, 2 packets received, 0.0% packet loss
+round-trip min/avg/max/stddev = 19.507/26.630/33.753/7.123 ms
+
+--- dns_udp53_1.1.1.1 (rc=0) ---
+$ nslookup -type=a one.one.one.one 1.1.1.1
+Server:		1.1.1.1
+Address:	1.1.1.1#53
+
+Non-authoritative answer:
+Name:	one.one.one.one
+Address: 1.0.0.1
+Name:	one.one.one.one
+Address: 1.1.1.1
+
+--- tcp443 (rc=0) ---
+$ nc -z -w 5 1.1.1.1 443; echo rc=$?
+rc=0
+Connection to 1.1.1.1 443 port [tcp/https] succeeded!
+
+--- https_tls_trace (rc=0) ---
+$ fetch -T 15 -o /tmp/m2trace https://one.one.one.one/cdn-cgi/trace 2>&1; echo rc=$?; grep -E "^(h|ip|ts|visit_scheme|colo)=" /tmp/m2trace 2>/dev/null; rm -f /tmp/m2trace
+/tmp/m2trace                                           221  B 2768 kBps    00s
+rc=0
+h=one.one.one.one
+ip=129.0.76.138
+ts=1797472961.000
+visit_scheme=https
+colo=DLA
+
+--- https_example (rc=0) ---
+$ fetch -T 15 -o /tmp/m2example https://example.com/ 2>&1; echo rc=$?; wc -c /tmp/m2example 2>/dev/null; rm -f /tmp/m2example
+fetch: https://example.com/: size of remote file is not known
+/tmp/m2example                                         577  B   14 MBps    00s
+rc=0
+     577 /tmp/m2example
