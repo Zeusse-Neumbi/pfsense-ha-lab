@@ -104,7 +104,9 @@
     # 2.7.x prints one label ("USER_RULE: <name>"); 2.9.2 prints two
     # ("tags=user_rule", "descr=<name>"). Accept either form.
     wan_rule_label_re: >-
-      label "(?:USER_RULE: {{ wan_vip_rule_name | regex_escape }}|tags=user_rule" label "descr={{ wan_vip_rule_name | regex_escape }}")
+      {{ ['label "USER_RULE: ' ~ (wan_vip_rule_name | regex_escape) ~ '"',
+          'label "tags=user_rule" label "descr=' ~ (wan_vip_rule_name | regex_escape) ~ '"']
+         | join('|') }}
   tasks:
     - name: Read the loaded filter rules until the WAN VIP rule appears
       ansible.builtin.command:
