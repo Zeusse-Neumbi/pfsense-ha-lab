@@ -30,7 +30,7 @@ mechanism. `host-bridges.sh` creates/updates them with
   (`net.ipv4.ip_forward=1`).
 - This runbook covers link/address persistence. Host NAT for the cloud
   segment is applied separately by `pfsense-ha-lab-nat.service`
-  (nftables table `inet labnat` from `cloud-nat.nft`), which
+  (`cloud-nat.nft` + `cloud-nat-load.sh`), which
   `root-bootstrap.sh` installs and enables via
   `LAB_CONFIRM=YES cloud-nat.sh --apply`. Rules are scoped by the lab
   source subnet `10.10.10.0/24` and a non-lab destination, never by
@@ -38,14 +38,12 @@ mechanism. `host-bridges.sh` creates/updates them with
   netfilter path where `oifname` did not evaluate to `br-cloud` (or was
   unset), while Docker/macvlan traffic on `cloud-shim` kept working (#108).
   Intra-lab destinations (`10.10.10.0/24`) and multicast
-  (`224.0.0.0/4`) are excluded from masquerade; this is a lab-controlled
-  RFC1918 subnet only. Each rule carries a counter
-  (`nft list table inet labnat`) for diagnosis. NAT is enforced both there
-  and in iptables-nft nat POSTROUTING (RETURN for intra-lab and multicast
-  destinations, then MASQUERADE for `10.10.10.0/24`): the bridge/vnet path
-  honours the iptables-nft nat table for VM egress, while the nft table
-  stays as complement and for its counters. Both use the same masquerade
-  address and NAT is first-match, so there is no double translation. The
+  (`224.0.0.0/4`) are excluded from masquerade by iptables-nft nat
+  POSTROUTING, the sole NAT path (RETURN guards, then MASQUERADE for
+  `10.10.10.0/24`): a native postrouting chain in table `inet labnat`
+  shadowed it for VM egress, so the nft table now provides forward accepts
+  and diagnostic counters only (`nft list table inet labnat`, #108). This
+  is a lab-controlled RFC1918 subnet only. The
   unit also idempotently ensures iptables FORWARD ACCEPT rules (outbound to
   non-lab destinations, established return) keyed on the same subnet, so
   the design works even when the FORWARD policy is DROP; no chain is
@@ -115,8 +113,9 @@ What the bootstrap does, in order:
    unchanged active service is left alone, preserving live nft counters for
    the diagnostic snapshot; force a reload after editing the sources with
    `systemctl reload pfsense-ha-lab-nat.service`) (masquerade for `10.10.10.0/24`
-   to non-lab destinations excluding multicast in table `inet labnat` and
-   in iptables-nft nat POSTROUTING, plus the FORWARD accepts, persisted
+   to non-lab destinations excluding multicast in iptables-nft nat
+   POSTROUTING, the sole NAT path, plus forward accepts/counters in table
+   `inet labnat` and the FORWARD accepts, persisted
    across reboots). The distro `nftables.service` stays disabled; only our
    table `inet labnat` is loaded by nft, alongside our own iptables-nft
    nat/FORWARD rules. The nft file is transactional, so a reload replaces
@@ -194,14 +193,13 @@ cat /sys/class/net/br-lan/bridge/multicast_snooping   # 0
 sysctl net.ipv4.ip_forward           # = 1
 grep . /etc/sysctl.d/99-pfsense-ha-lab.conf
 
-# Host NAT (M2 #13): our table only, plus the persistent unit.
-# Every labnat rule has a counter, so this prints packets/bytes per rule
-# (diagnosis only, no behaviour change; see #108).
-sudo nft list table inet labnat
+# Host NAT (M2 #13): iptables-nft owns masquerade; our nft table is
+# forward accepts/counters only (diagnosis, no behaviour change; #108).
+sudo iptables -t nat -S POSTROUTING | grep 10.10.10.0/24  # RETURN lab/multicast + MASQUERADE
+sudo nft list table inet labnat   # forward accept counters, no postrouting/NAT
 systemctl status pfsense-ha-lab-nat.service
 systemctl is-enabled pfsense-ha-lab-nat.service   # enabled
 sudo iptables -S FORWARD | grep 10.10.10.0/24  # ACCEPT rules (outbound + return)
-sudo iptables -t nat -S POSTROUTING | grep 10.10.10.0/24  # RETURN lab/multicast + MASQUERADE
 # If Docker/UFW later rewrites FORWARD rules, re-ensure the accepts:
 sudo systemctl reload pfsense-ha-lab-nat.service
 

@@ -6,14 +6,14 @@
 # pfsense-ha-lab-nat.service: ExecStart/ExecReload run it with no argument,
 # ExecStop runs it with --cleanup.
 #
-# NAT is enforced in two places, both scoped to the lab source subnet
-# 10.10.10.0/24 and never by interface: the native nft table inet labnat
-# (cloud-nat.nft, with diagnostic counters) and iptables-nft nat POSTROUTING
-# (RETURN for intra-lab and multicast destinations, then MASQUERADE). The
-# bridge/vnet forwarding path honours the iptables-nft nat table for
-# VM-originated egress, while the nft table stays as complement and for its
-# counters (issue #108). Both use the same masquerade address and NAT is
-# first-match, so a packet is never translated twice.
+# NAT masquerade is enforced only by iptables-nft nat POSTROUTING (RETURN for
+# intra-lab and multicast destinations, then MASQUERADE for the lab source
+# 10.10.10.0/24), never by interface. A native inet nat chain in table
+# inet labnat took precedence over that iptables-nft rule for VM-originated
+# egress: its counter incremented while packets left the uplink untranslated,
+# and the iptables-nft MASQUERADE counter stayed at zero (issue #108). The nft
+# table now provides forward accepts and diagnostic counters only; load
+# refuses it if a postrouting chain reappears, so there is one NAT path.
 #
 # It never flushes or rewrites Docker/libvirt/UFW chains. For the iptables
 # filter FORWARD chain (which may have policy DROP) it only checks (-C) and,
@@ -40,11 +40,12 @@ usage() {
 Usage: cloud-nat-load.sh [--cleanup | --help]
 
 No argument: validate and load /etc/pfsense-ha-lab/cloud-nat.nft
-  (nftables table inet labnat, transactional), then ensure the
-  iptables filter FORWARD ACCEPT rules for 10.10.10.0/24 lab traffic
-  (outbound to non-lab destinations, and established return) and the
-  iptables-nft nat POSTROUTING rules (RETURN for intra-lab and
-  multicast destinations, then MASQUERADE for the lab source).
+  (nftables table inet labnat: forward accepts/counters only, no NAT;
+  transactional), then ensure the iptables filter FORWARD ACCEPT rules
+  for 10.10.10.0/24 lab traffic (outbound to non-lab destinations, and
+  established return) and the iptables-nft nat POSTROUTING rules (RETURN
+  for intra-lab and multicast destinations, then MASQUERADE for the lab
+  source), which are the sole masquerade path.
 --cleanup: delete exactly those FORWARD and nat rules (every copy)
   and table inet labnat.
 --help:    show this help.
@@ -143,6 +144,13 @@ load() {
   fi
   "$NFT" -c -f "$NFT_FILE"
   "$NFT" -f "$NFT_FILE"
+  # NAT lives in iptables-nft only; a native postrouting chain here would
+  # shadow it for VM egress (issue #108), so refuse to keep it loaded.
+  if "$NFT" list table inet labnat 2>/dev/null | grep -q 'hook postrouting'; then
+    "$NFT" delete table inet labnat
+    echo "error: $NFT_FILE must not define a postrouting chain; NAT is iptables-nft only" >&2
+    exit 1
+  fi
   ensure_nat_rules
   each_forward_rule ensure_rule
 }

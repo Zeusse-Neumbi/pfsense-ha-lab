@@ -35,7 +35,7 @@ au démarrage.
   (`net.ipv4.ip_forward=1`).
 - Ce runbook couvre la persistance des liens/adresses. Le NAT hôte du
   segment cloud est appliqué séparément par `pfsense-ha-lab-nat.service`
-  (table nftables `inet labnat` issue de `cloud-nat.nft`), que
+  (`cloud-nat.nft` + `cloud-nat-load.sh`), que
   `root-bootstrap.sh` installe et active via
   `LAB_CONFIRM=YES cloud-nat.sh --apply`. Les règles sont limitées au
   sous-réseau source du labo `10.10.10.0/24` et à une destination hors labo,
@@ -44,15 +44,12 @@ au démarrage.
   `br-cloud` (ou n’était pas défini), tandis que le trafic Docker/macvlan sur
   `cloud-shim` continuait de fonctionner (#108). Les destinations intra-labo
   (`10.10.10.0/24`) et le multicast (`224.0.0.0/4`) sont exclus du
-  masquerade ; il s’agit uniquement d’un sous-réseau RFC1918 contrôlé par le
-  labo. Chaque règle porte un compteur (`nft list table inet labnat`) pour le
-  diagnostic. Le NAT est appliqué à la fois là et dans iptables-nft nat
-  POSTROUTING (RETURN pour les destinations intra-labo et multicast, puis
-  MASQUERADE pour `10.10.10.0/24`) : le chemin pont/vnet honore la table nat
-  iptables-nft pour la sortie des VM, tandis que la table nft reste en
-  complément et pour ses compteurs. Les deux utilisent la même adresse de
-  masquerade et le NAT s’applique au premier match, donc pas de double
-  traduction. L’unité garantit aussi, de façon idempotente, des règles
+  masquerade par iptables-nft nat POSTROUTING, unique chemin NAT (gardes
+  RETURN, puis MASQUERADE pour `10.10.10.0/24`) : une chaîne postrouting
+  native dans la table `inet labnat` le court-circuitait pour la sortie des
+  VM, donc la table nft ne fournit plus que les acceptations forward et les
+  compteurs de diagnostic (`nft list table inet labnat`, #108). Il s’agit
+  uniquement d’un sous-réseau RFC1918 contrôlé par le labo. L’unité garantit aussi, de façon idempotente, des règles
   iptables ACCEPT dans FORWARD (sortie vers des destinations hors labo,
   retour établi) fondées sur le même sous-réseau, donc le montage fonctionne
   même si la politique FORWARD est DROP ; aucune chaîne n’est vidée ni
@@ -126,9 +123,10 @@ Ce que fait le bootstrap, dans l’ordre :
    préserve les compteurs nft en direct pour l’instantané de diagnostic ;
    forcer un rechargement après édition des sources avec
    `systemctl reload pfsense-ha-lab-nat.service`) (masquerade de
-   `10.10.10.0/24` vers des destinations hors labo hors multicast dans la
-   table `inet labnat` et dans iptables-nft nat POSTROUTING, plus les
-   ACCEPT FORWARD, persistants aux redémarrages). Le `nftables.service` de la
+   `10.10.10.0/24` vers des destinations hors labo hors multicast dans
+   iptables-nft nat POSTROUTING, unique chemin NAT, plus les acceptations
+   forward/compteurs de la table `inet labnat` et les ACCEPT FORWARD,
+   persistants aux redémarrages). Le `nftables.service` de la
    distribution reste désactivé ; seule notre table `inet labnat` est
    chargée par nft, à côté de nos propres règles iptables-nft nat/FORWARD. Le
    fichier nft est transactionnel : un rechargement remplace
@@ -213,15 +211,14 @@ cat /sys/class/net/br-lan/bridge/multicast_snooping   # 0
 sysctl net.ipv4.ip_forward           # = 1
 grep . /etc/sysctl.d/99-pfsense-ha-lab.conf
 
-# NAT hôte (M2 #13) : notre table seule, plus l’unité persistante.
-# Chaque règle labnat porte un compteur : cette commande affiche les
-# paquets/octets par règle (diagnostic seul, aucun changement de
-# comportement ; voir #108).
-sudo nft list table inet labnat
+# NAT hôte (M2 #13) : iptables-nft assure la masquerade ; notre table nft
+# ne porte que les acceptations forward et les compteurs (diagnostic,
+# aucun changement de comportement ; #108).
+sudo iptables -t nat -S POSTROUTING | grep 10.10.10.0/24  # RETURN labo/multicast + MASQUERADE
+sudo nft list table inet labnat   # compteurs forward, aucune chaîne postrouting/NAT
 systemctl status pfsense-ha-lab-nat.service
 systemctl is-enabled pfsense-ha-lab-nat.service   # enabled
 sudo iptables -S FORWARD | grep 10.10.10.0/24  # règles ACCEPT (sortie + retour)
-sudo iptables -t nat -S POSTROUTING | grep 10.10.10.0/24  # RETURN labo/multicast + MASQUERADE
 # Si Docker/UFW réécrit ensuite les règles FORWARD, les ré-assurer :
 sudo systemctl reload pfsense-ha-lab-nat.service
 
