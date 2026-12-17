@@ -9,15 +9,17 @@ Points de contrôle canoniques (snapshots libvirt/qcow2) :
 | `ha-pre` | Point de contrôle de paire pris avant les changements HA de M3 (secours ; remplacé par `ha-working`) |
 | `pfsync-on` | Règles SYNC + pfsync configurés sur les deux nœuds |
 | `xmlrpc-on` | Synchronisation de configuration vérifiée |
-| `ha-working` | HA M3 #15 vérifiée : pfsync/XMLRPC/CARP actifs, FW1 MASTER / FW2 BACKUP. Point de paire pris **disk-only, les deux VM arrêtées gracieusement**, le 2026-12-16 ; **référence des expériences** |
-| `services-ready` | NAT + Kea HA + DNS terminés |
-| `ha-working-pfsync-off` | Dérivé de `ha-working`, pfsync désactivé (ablation E04) |
+| `ha-working` | HA M3 #15 vérifiée (2.7.2) : pfsync/XMLRPC/CARP actifs, FW1 MASTER / FW2 BACKUP. Point de paire pris **disk-only, les deux VM arrêtées gracieusement**, le 2026-12-16 ; **point de retour pré-CE-2.9.2** |
+| `services-ready` | M3 #16 vérifié sur **CE 2.9.2 / FreeBSD 16** (2026-12-17) : Kea DHCPv4 HA, pool LAN, DNS via VIP, NAT sortant vers la VIP WAN ; conteneurs vérifiés. Point de paire pris **disk-only, les deux VM arrêtées gracieusement**, le 2026-12-17 ; **référence des expériences M4** |
+| `services-ready-pfsync-off` | Dérivé de `services-ready`, pfsync désactivé (ablation E04) |
 
 > Réserve : les points de contrôle dorés précèdent le paquet sudo hors
 > ligne (M2 #14). En restaurer un seul retire `pfSense-pkg-sudo` et casse le
 > prérequis d'Ansible ; réinstaller le paquet épinglé avant de lancer
-> Ansible. Les points M3 `ha-pre` et `ha-working` ont été ajoutés à côté des
-> snapshots dorés, qui sont restés intacts.
+> Ansible. Les points M3 `ha-pre`, `ha-working` (2.7.2) et `services-ready`
+> (2.9.2) ont été ajoutés à côté des snapshots dorés, qui sont restés
+> intacts. Restaurer `ha-working` ramène la paire en 2.7.2 (sans Kea HA ni
+> services) ; utiliser `services-ready` pour les runs M4.
 
 ## Créer un point de contrôle
 
@@ -32,8 +34,9 @@ virsh -c qemu:///system snapshot-create-as fw1 ha-working "CARP up, FW1 MASTER"
 virsh -c qemu:///system snapshot-create-as fw2 ha-working "CARP up, FW2 BACKUP"
 ```
 
-`ha-working` existe déjà sur les deux nœuds ; ne pas le recréer sur place.
-Dériver un nouveau nom pour un nouvel état. Les points de contrôle dorés M1
+`ha-working` (retour 2.7.2) et `services-ready` (référence 2.9.2) existent
+déjà sur les deux nœuds ; ne pas les recréer sur place. Dériver un nouveau
+nom pour un nouvel état depuis le point applicable. Les points de contrôle dorés M1
 (`fw1-clean` sur fw1, `fw2-clean` sur
 fw2, et `fw-clean` sur les deux nœuds) sont créés par
 [`infra/kvm/golden/golden.py`](../../../infra/kvm/golden/README.fr.md) :
@@ -133,8 +136,8 @@ les deux nœuds dans des états différents. Récupération :
 Les snapshots créés pendant que les VM tournent (sans `--disk-only`)
 sont *actifs* (disque et RAM) : une restauration simple ramènerait fw1
 en marche immédiatement, avant la restauration de fw2. Le point
-`ha-working` du 2026-12-16 est **disk-only** (les deux VM étaient
-éteintes) : le restaurer avec la procédure à l'arrêt ci-dessus. Pour un
+`ha-working` et `services-ready` sont **disk-only** (les deux VM étaient
+éteintes) : restaurer l'un ou l'autre avec la procédure à l'arrêt ci-dessus. Pour un
 point actif, restaurer les deux **en pause** à la place, et ne
 reprendre qu'après la réussite des deux restaurations (remplacer
 `active-checkpoint` par son nom) :
@@ -184,8 +187,8 @@ snapshot clean d'un nœud avec le snapshot de paire de l'autre.
 > définir `LIBVIRT_DEFAULT_URI=qemu:///system`).
 
 Règles : snapshot seulement depuis un état connu ; restaurer le point
-de paire (`ha-working` avant chaque run d'expérience ; disk-only depuis
-le 2026-12-16) sur les **deux** nœuds — snapshots à l'arrêt avec les deux
+de paire (`services-ready` — 2.9.2, disk-only 2026-12-17 — avant chaque
+run M4 ; `ha-working` est le point de retour 2.7.2) sur les **deux** nœuds — snapshots à l'arrêt avec les deux
 nœuds éteints, snapshots actifs avec `--paused` — et ne démarrer/reprendre
 aucun nœud avant la réussite des deux restaurations ; un snapshot n'est
 pas une sauvegarde — exporter aussi `config.xml` à chaque porte et

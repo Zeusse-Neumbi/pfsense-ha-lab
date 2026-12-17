@@ -6,15 +6,14 @@ conception écrite et le laboratoire tel qu'il existe réellement sur l'hôte.
 chaque run revendiqué au titre de ce plan :
 [`docs/fr/06-evidence-policy.md`](06-evidence-policy.md).
 **M0, M1 et M2 sont terminés (M0/M1 le 2026-12-15 ; M2 vérifié le
-2026-12-16 ; #13/#14 vérifiés) ; M3 #15 (G3–G5, snapshot `ha-working`,
-2026-12-16) et #17 (conteneurs aux IP fixes, matrice de connectivité 26/26
-PASS, règle ping VIP WAN synchronisée, 2026-12-17) sont vérifiés ; M3 reste
-ouvert uniquement pour #16 (décision DHCP HA, DNS/NAT/services-ready).** La
-persistance après redémarrage de l'hôte a été vérifiée le 2026-12-16
-(profils/shims, `ip_forward` et le service NAT du labo sont remontés
-automatiquement) ; la joignabilité des conteneurs G1 a été vérifiée le
-2026-12-17 (`check-connectivity.sh` 26/26 PASS ; le DNS de bout en bout via
-VIP reste #16).
+2026-12-16 ; #13/#14 vérifiés) ; M3 est terminé et vérifié : #15 (G3–G5,
+snapshot `ha-working`, 2026-12-16), #17 (conteneurs aux IP fixes, matrice de
+connectivité 26/26 PASS, règle ping VIP WAN synchronisée, 2026-12-17) et #16
+(paire mise à niveau vers CE 2.9.2, Kea DHCP HA, DNS via VIP LAN, NAT sortant
+vers la VIP WAN, snapshot `services-ready`, 2026-12-17).** La persistance
+après redémarrage de l'hôte a été vérifiée le 2026-12-16 ; la joignabilité
+des conteneurs G1 et les services G6 ont été vérifiés le 2026-12-17
+(`check-connectivity.sh` 26/26 PASS ; bail DHCP et DNS via VIP).
 
 > Jumeau anglais : [`docs/en/05-remediation-plan.md`](../en/05-remediation-plan.md)
 
@@ -62,14 +61,16 @@ VIP reste #16).
   de persistance après redémarrage de l'hôte a été exécuté le 2026-12-16 :
   profils/shims, `ip_forward` et le service NAT sont remontés
   automatiquement ; la joignabilité des conteneurs sur LAN/cloud est
-  vérifiée par `check-connectivity.sh` (26/26 PASS ; DNS/baux via VIP
-  restent #16). Voir les
+  vérifiée par `check-connectivity.sh` (26/26 PASS ; le bail DHCP et le DNS
+  via VIP #16 ont été vérifiés le 2026-12-17 sur la paire CE 2.9.2 mise à
+  niveau). Voir les
   faits vérifiés dans
   [`docs/fr/00-host-inventory.md`](00-host-inventory.md).
-- **Aucune preuve expérimentale pour l'instant.** Les snapshots golden
-  existent et `ha-working` existe désormais (M3 #15, 2026-12-16), mais il
-  n'y a ni snapshot `services-ready`, ni preuves `results/raw/<run-id>/`,
-  et **aucune expérience n'a encore été menée**. La vérification golden de
+- **Aucune preuve expérimentale pour l'instant.** Les snapshots golden,
+  `ha-working` (M3 #15, retour 2.7.2) et `services-ready` (M3 #16,
+  2026-12-17, référence 2.9.2) existent, mais il n'y a ni preuves
+  `results/raw/<run-id>/`, ni expérience menée : **aucune expérience n'a
+  encore été exécutée**. La vérification golden de
   M1 et les contrôles en conditions réelles de M3 #15 sont des
   vérifications de construction, pas des preuves expérimentales. Rien
   d'expérimental ne peut donc être présenté comme mesuré.
@@ -80,12 +81,10 @@ VIP reste #16).
   plan, #2, en était la correction, et le statut M1 ci-dessus remplace son
   cadrage d'avant M1.
 - **Les contraintes fortes ont changé.** Le disque (et la RAM) ne sont plus
-  les ressources rares (voir l'inventaire). Les bases de persistance, la
-  voie du bootstrap privilégié (M1) et le NAT/la connectivité (M2, vérifié
-  le 2026-12-16) sont livrés ; les conteneurs satellites sont déployés et la
-  matrice de connectivité passe (#17, 2026-12-17) ; ce qui reste avant les
-  expériences est **M3 #16** (décision DHCP HA, NAT vers la VIP WAN, DNS,
-  `services-ready`).
+  les ressources rares (voir l'inventaire). M0–M3 sont terminés et vérifiés
+  (M3 achevé le 2026-12-17 avec #16), y compris la paire CE 2.9.2, Kea DHCP
+  HA, le DNS et le NAT vers la VIP WAN (`services-ready`). Ce qui reste est
+  **M4** harnais/expériences (#18, E01–E08 #19–#26) et M5 (#27).
 
 ## 2. Principes de remédiation
 
@@ -162,19 +161,19 @@ objectif bonus/facultatif sauf requalification explicite (§6).
 | #13 | P0* | Diagnostic et correction du chemin NAT/Internet : étudier la sémantique d'abandon `FORWARD` de Docker/libvirt (chaîne `DOCKER-USER`), les symptômes de zéro réponse ; prouver le chemin avec `tcpdump`/`conntrack` sur l'hôte et pfSense ; persister les règles corrigées dans le dépôt (nftables). *P0 pour toute revendication Internet/DNS/apt/`pfSense-pkg` ; E02/E03 cœur (§4) peuvent tourner sans Internet externe. — **vérifié le 2026-12-16** : la cause racine était l'absence de règle hôte de masquerade/forward pour 10.10.10.0/24 (`cloud-nat.nft` jamais appliqué) ; persistée via `pfsense-ha-lab-nat.service` et persistance après redémarrage vérifiée, contrôles DNS/TCP/HTTPS des invités réussis ; preuves `results/raw/20261216T133414Z-m2-r01/` (`host-nat-diagnosis.txt`, `guest-connectivity.txt`, `reboot-persistence.txt`), sauvegarde de configuration `20261216T133613Z` SHA-256 fw1 `118c5f4a06abbe358b1218120b7f7cc43c330354a212dee41f3584bfa830f0f0`, fw2 `f90d05ab8460d27da861d0502e449473e81c9757726bd1dcf2e6e934c7a595e4` — **revérifié le 2026-12-17 après la régression #108** : br_netfilter traversait deux fois les trames pont→macvlan cloud-shim (passe pontée puis passe routée), liant conntrack/NAT à la passe pontée si bien que l'égression des VM sortait sans SNAT après le changement de bail Wi-Fi de l'hôte ; corrigé durablement en désactivant `net.bridge.bridge-nf-call-{iptables,ip6tables,arptables}` (sysctl.d + modules-load.d, réaffirmés par le loader NAT au rechargement, vérifiés par host-bridges/root-bootstrap), preuves `results/raw/20261217T020440Z-m2-r02/` (FW1/FW2 ping/DNS/TCP/HTTPS, contrôles conteneurs, capture étiquetée cloud-shim vs wlp0s20f3 montrant le SNAT 172.27.156.107, persistance), sauvegarde de configuration `20261217T020335Z` SHA-256 fw1 `e26afb5e56a5bd31506cb58773e5551f5f4bc0411be73fd42d539d5b648d39a5`, fw2 `c1f2827e9a367ee5744cc724c5fe931ca21502bc396a63abac2481d93b3c55ca` |
 | #14 | P1 | Prérequis `sudo` de pfSense-pkg / Ansible : faire fonctionner la voie d'automatisation `pfsensible.core` sur les invités pfSense (p. ex. prérequis pkg-sudo) de façon reproductible, consignés en scripts/playbooks dans le dépôt — **vérifié le 2026-12-16** : chargement hors ligne du sudo avec paquets épinglés et SHA-256 vérifié sur les deux nœuds (aucun enregistrement DNS A/AAAA du dépôt), `check-ha.yml` code de sortie 0 avec PLAY RECAP `fw1`/`fw2` `ok=7 changed=0 failed=0` ; épinglages dans `infra/ansible/pfsense-packages.yml` et `requirements.yml` |
 
-### M3 — Configuration HA et services (en cours ; #15 vérifié le 2026-12-16, #17 vérifié le 2026-12-17, #16 ensuite)
+### M3 — Configuration HA et services — **terminé et vérifié le 2026-12-17** (#15 le 2026-12-16, #17 le 2026-12-17, #16 le 2026-12-17)
 
 | Issue | Priorité | Travail |
 |---|---|---|
 | #15 | P0 | pfsync / XMLRPC / CARP (portes G3–G5) : Filter Host IDs, synchronisation d'état, synchronisation de configuration FW1→FW2 uniquement, VIP CARP LAN+WAN ; snapshot `ha-working` quand G3–G5 passent ensemble — **vérifié le 2026-12-16** : trois règles SYNC sur les deux nœuds, pings SYNC dans les deux sens, `pfsync0` UP/RUNNING `syncdev: vtnet2` avec `syncpeer` croisés et `syncok=1` ; `pfctl -sc` n'affiche que les Creator IDs `1` et `2` ; cible XMLRPC sur FW1 uniquement (mot de passe masqué) et alias sonde `HA_SYNC_PROBE_M3` arrivé sur fw2 en 3,753 s / 3,5 s à la réexécution (limite 10 s), FW2 sans cible ni identifiants ; FW1 MASTER / FW2 BACKUP sur LAN VHID1 10.10.20.254 et WAN VHID2 10.10.10.254, aucun INIT/double-MASTER ; `verify-ha.yml` `ok=16 changed=0 failed=0` sur les deux ; snapshot de paire `ha-working` (disk-only, VM à l'arrêt) avec sauvegarde de configuration `20261216T180748Z` SHA-256 fw1 `2b53a2a0dbe1a20af4144a42661e7a3b51e298a73536936f895a2b924057a62d`, fw2 `3f559f3f611b4759b152e55c74ad3b69c8ce7c7f73674b3397928d99f82c06bd` |
-| #16 | P0 | Kea HA, NAT vers la VIP WAN, DNS et services (porte G6) : baux DHCP via la VIP CARP LAN, Kea HA en ligne des deux côtés, NAT sortant traduit vers la VIP CARP WAN, le client atteint le web/DNS (et Internet une fois #13 prouvé) ; snapshot `services-ready` |
-| #17 | P1† | Conteneurs satellites + décision instructeur topologie/équivalence : `web`/`dns`/`client`/`syslog` (+ `kali` optionnel) en macvlan/`br-lan` et testeur cloud sur `br-cloud` ; confirmer les écarts d'équivalence D1/D2 avec l'instructeur (§6). **Décision résolue/approuvée le 2026-12-15** (architecture hybride non-VirtualBox acceptée) ; les conteneurs eux-mêmes sont **déployés/vérifiés le 2026-12-17** (PR #106 six conteneurs épinglés par digest en marche aux IP fixes ; PR #122 `wan-vip-icmp.yml` + `check-connectivity.sh` : 26/26 PASS, ping VIP WAN synchronisé ; sauvegarde de configuration `20261217T031152Z` SHA-256 fw1 `65c938b4a4bd4df01d9e4ba96f57e3b6f5f1c150791ea0ffb3dc741979206b8a`, fw2 `b41820979778fe38248360dfb1644ca31fe58c70a5e68083e0364b5b9bfda12a` ; DNS/DHCP #16 en attente). †Les conteneurs bloquent les tests client/web. |
+| #16 | P0 | Kea HA, NAT vers la VIP WAN, DNS et services (porte G6) : baux DHCP via la VIP CARP LAN, Kea HA en ligne des deux côtés, NAT sortant traduit vers la VIP CARP WAN, le client atteint le web/DNS (et Internet une fois #13 prouvé) ; snapshot `services-ready` — **vérifié le 2026-12-17** : paire mise à niveau en place vers CE 2.9.2 (FW2 puis FW1 via maintenance CARP ; snapshot de retour `ha-working` 2.7.2 conservé) ; `services-ready.yml`/`verify-services.yml` (PR #126) configurent Kea DHCPv4 HA primaire fw1/standby fw2 (TCP 8765 sur SYNC), pool LAN 10.10.20.150–199 passerelle/DNS 10.10.20.254, NAT sortant hybride vers la VIP WAN 10.10.10.254, Unbound sur la VIP LAN + lo0 avec `web.lab.local` → 10.10.20.10 ; baux DHCP réels .150/.151 via la VIP LAN, DNS via VIP et lab-dns renvoie 10.10.20.10, état HTTPS client NATé vers 10.10.10.254, verify-services PASS sur les deux, verify-ha ok=16 changed=0, connectivité 26/26 PASS ; snapshot `services-ready` (disk-only, deux VM arrêtées) créé et revérifié après redémarrage ; sauvegarde de configuration `20261217T084126Z` SHA-256 fw1 `be03cc5c5915ff7be33c457e8ff9eff4d42355bf6f577c5a795c401717efca06`, fw2 `1d14a34a1997597c36a857119a686a162cc58361be19855ac4ad0235077a158c` |
+| #17 | P1† | Conteneurs satellites + décision instructeur topologie/équivalence : `web`/`dns`/`client`/`syslog` (+ `kali` optionnel) en macvlan/`br-lan` et testeur cloud sur `br-cloud` ; confirmer les écarts d'équivalence D1/D2 avec l'instructeur (§6). **Décision résolue/approuvée le 2026-12-15** (architecture hybride non-VirtualBox acceptée) ; les conteneurs eux-mêmes sont **déployés/vérifiés le 2026-12-17** (PR #106 six conteneurs épinglés par digest en marche aux IP fixes ; PR #122 `wan-vip-icmp.yml` + `check-connectivity.sh` : 26/26 PASS, ping VIP WAN synchronisé ; sauvegarde de configuration `20261217T031152Z` SHA-256 fw1 `65c938b4a4bd4df01d9e4ba96f57e3b6f5f1c150791ea0ffb3dc741979206b8a`, fw2 `b41820979778fe38248360dfb1644ca31fe58c70a5e68083e0364b5b9bfda12a` ; #16 services-ready vérifié le 2026-12-17). †Les conteneurs bloquent les tests client/web. |
 
 ### M4 — Harnais et expériences
 
 | Issue | Priorité | Travail |
 |---|---|---|
-| #18 | P0 | Harnais : porte d'état stable (`check_steady_state.sh`), collecteur de preuves (`collect_evidence.sh`, schéma selon #5), injecteur de panne (`inject_fault.sh`) — exercés de bout en bout, sans aide (porte G7) — **en cours** : PR #121 durcit `inject_fault.sh` + 11 tests de sûreté CI ; porte d'état stable/clés SSH ensuite |
+| #18 | P0 | Harnais : porte d'état stable (`check_steady_state.sh`), collecteur de preuves (`collect_evidence.sh`, schéma selon #5), injecteur de panne (`inject_fault.sh`) — exercés de bout en bout, sans aide (porte G7) — **en cours** : PR #121 durcit `inject_fault.sh` + 11 tests de sûreté CI ; PR #125 ajoute l'installation validée de clés SSH harness tous types (vérifiée en réel Ed25519 + ECDSA) ; porte d'état stable, durcissement du collecteur et E01–E08 ensuite |
 | #19 | P0 | E01 baseline + latence de synchronisation XMLRPC (première expérience ; précondition pour E02–E07) |
 | #20 | P1 | E02 bascule planifiée (mode maintenance) |
 | #21 | P1 | E03 bascule non planifiée (coupure d'alimentation) |
@@ -192,21 +191,17 @@ objectif bonus/facultatif sauf requalification explicite (§6).
 
 ## 4. Règles d'ordre et de séquençage (« corriger d'abord ce qui ne va pas »)
 
-- **Aucune expérience avant la fin de la configuration HA de M3 — et la
-  preuve complète de G1/G2.** L'implémentation de M0/M1 est terminée
-  (2026-12-15 : profils/sysctl NetworkManager persistants, provisioning +
-  bootstrap à périmètre limité, vérification golden 10/10, snapshots/
-  sauvegardes golden, VM laissées à l'arrêt ; M2 vérifié le 2026-12-16), et
-  le test en conditions réelles de persistance après redémarrage de G1 a été
-  exécuté le 2026-12-16 ; les conteneurs satellites sont déployés et la
-  matrice de connectivité passe (#17, 2026-12-17), tandis que #16
-  `services-ready` reste ouvert. E01 exige toujours une HA fonctionnelle
-  (#15) avant de pouvoir tourner. Un run d'expérience sur un état hôte
-  éphémère n'est pas répétable, donc ne serait pas une preuve.
-- **Chemin critique :** `M0 → M1 (terminé) → M3 → M4 → M5`, avec le
-  **diagnostic M2 (#13/#14) vérifié le 2026-12-16**. Les revendications
-  dépendant d'Internet (installation de paquets, DNS externe, joignabilité
-  cloud) sont débloquées ; M3 reste le prochain jalon.
+- **Aucune expérience avant la fin de la configuration M3 — et la preuve
+  complète de G1/G2/G6.** M0/M1 sont terminés (2026-12-15 ; M2 vérifié le
+  2026-12-16), M3 est terminé et vérifié le 2026-12-17 (#15/#17/#16,
+  `services-ready`, CE 2.9.2). La prochaine porte est le harnais M4 (#18 :
+  porte d'état stable, collecteur de preuves, injecteur de panne, SSH non
+  interactif), puis E01 (#19). Un run d'expérience sur un état hôte éphémère
+  n'est pas répétable, donc ne serait pas une preuve.
+- **Chemin critique :** `M0 → M1 → M2 → M3 (tous terminés/vérifiés le
+  2026-12-17) → M4 → M5`. Les revendications dépendant d'Internet, Kea HA,
+  DNS et NAT vers la VIP WAN sont débloquées ; le harnais M4 (#18) est le
+  prochain jalon avant E01.
 - **E01 avant E02–E07.** E01 (#19) est la preuve de baseline/XMLRPC que l'état
   stable et la synchronisation fonctionnent ; chaque expérience ultérieure se
   restaure depuis l'état qu'E01 valide. Au sein de M4, suivre l'ordre
@@ -214,26 +209,26 @@ objectif bonus/facultatif sauf requalification explicite (§6).
 - **E08 seulement si E01–E07 sont complètes ou explicitement dé-scopées.**
   E08 (#26) est une étude temporelle bonus ; elle ne doit jamais évincer une
   expérience requise ni le rapport.
-- **M3 #15 précède #19.** E01 exige une configuration HA fonctionnelle
-  (G3–G5 : pfsync, XMLRPC, CARP, snapshot `ha-working`) ; #15 est vérifié
-  (2026-12-16), donc cette précondition est remplie, tandis que #16 reste
-  ouvert (#17 vérifié le 2026-12-17).
-- **Les conteneurs (#17) sont déployés (vérifié le 2026-12-17).** Six
-  conteneurs épinglés par digest tournent à leurs IP fixes et la matrice de
-  connectivité passe 26/26 ; E01–E03 peuvent être prouvés hôte↔FW↔FW et avec
-  les shims, et les rôles client/web/cloud sont disponibles, tandis que #16
-  (`services-ready`, DHCP/DNS/NAT via VIP) reste ouvert pour G6 et
-  E06/E07 dans leur forme complète.
+- **M3 #15/#16/#17 précèdent #19.** E01/E02+ exigent une HA fonctionnelle
+  (G3–G5) et l'état services-ready (G6) ; #15/#17 sont vérifiés
+  (2026-12-16/17), #16 est vérifié avec `services-ready` (2026-12-17), donc
+  ces préconditions sont remplies. Le harnais M4 #18 reste la porte avant E01.
+- **Les conteneurs (#17) et services (#16) sont en service (vérifié le
+  2026-12-17).** Six conteneurs épinglés par digest tournent aux IP fixes avec
+  26/26 connectivité ; Kea DHCP HA, DNS via VIP LAN et NAT sortant vers la VIP
+  WAN sont vérifiés ; E06/E07 et tous les tests client/web/cloud sont
+  débloqués sous réserve du harnais M4.
 - **M2 #13 est nécessaire pour les revendications Internet/apt/pkg et DNS,
   pas strictement pour le cœur E02/E03.** La bascule CARP planifiée/non
   planifiée sur les segments internes n'exige aucune joignabilité externe ;
   le NAT-vers-VIP-WAN-vers-Internet et l'installation de paquets, si.
 - **Les snapshots conditionnent la promotion :** `fw1-clean`/`fw2-clean`/
   `fw-clean` (M1, **désormais présents sur les deux domaines**) →
-  `ha-working` (M3/#15, **présent sur les deux domaines le 2026-12-16**) →
-  `services-ready` (M3/#16, en attente) → snapshots dérivés par expérience
-  (p. ex. `ha-working-pfsync-off` pour E04). Ne jamais écraser un snapshot
-  golden sur place ; en dériver un nouveau.
+  `ha-working` (M3/#15, retour 2.7.2, présent le 2026-12-16) →
+  `services-ready` (M3/#16, **présent sur les deux domaines le 2026-12-17,
+  référence 2.9.2 pour les runs M4**) → snapshots dérivés par expérience
+  (p. ex. `services-ready-pfsync-off` pour E04). Ne jamais écraser un
+  snapshot sur place ; en dériver un nouveau.
 
 ## 5. Portes de construction G0–G7
 
@@ -245,12 +240,12 @@ passée qu'avec cette preuve liée à son issue/PR.
 | Porte | Critère (protocole) | Issue(s) de clôture | Preuve requise |
 |---|---|---|---|
 | G0 hôte | KVM/libvirt présents ; inventaire consigné ; marge disque revérifiée | #2, #8, #10 | Inventaire vérifié du 2026-12-15 (ce dépôt) ; `virsh -c qemu:///system list --all` montrant `fw1`/`fw2` définies ; chiffres disque montrant la marge |
-| G1 ponts | `br-lan`/`br-sync`/`br-cloud` + shims persistent ; conteneur jetable joignable sur LAN et cloud | #9, #11, #12 | Configuration réseau versionnée dans le dépôt (faite en M1 : profils NM `lab-*` en autoconnect + sysctl persistés, vérifiés VM à l'arrêt / démarrage test fw1) ; **persistance après un vrai redémarrage vérifiée le 2026-12-16** (`ip -br link`/`ip addr`, `ip_forward=1`, `pfsense-ha-lab-nat.service` démarré automatiquement ; voir `results/raw/20261216T133414Z-m2-r01/reboot-persistence.txt`) ; joignabilité des conteneurs vérifiée le 2026-12-17 (`infra/docker/check-connectivity.sh` : 26/26 PASS dont client→lan-shim et cloud-tester→cloud-shim ; DNS via VIP reste #16) |
+| G1 ponts | `br-lan`/`br-sync`/`br-cloud` + shims persistent ; conteneur jetable joignable sur LAN et cloud | #9, #11, #12 | Configuration réseau versionnée dans le dépôt (faite en M1 : profils NM `lab-*` en autoconnect + sysctl persistés, vérifiés VM à l'arrêt / démarrage test fw1) ; **persistance après un vrai redémarrage vérifiée le 2026-12-16** (`ip -br link`/`ip addr`, `ip_forward=1`, `pfsense-ha-lab-nat.service` démarré automatiquement ; voir `results/raw/20261216T133414Z-m2-r01/reboot-persistence.txt`) ; joignabilité des conteneurs vérifiée le 2026-12-17 (`infra/docker/check-connectivity.sh` : 26/26 PASS dont client→lan-shim et cloud-tester→cloud-shim ; bail DHCP/DNS via VIP vérifiés par #16 services-ready le 2026-12-17) |
 | G2 golden FW1/FW2 | Installations fraîches, ordre d'interfaces identique, ping SYNC dans les deux sens | #7, #10, #11 | Trace de reconstruction (#7) ; snapshots `fw1-clean`, `fw2-clean`, `fw-clean` listés par `virsh snapshot-list` (**fait le 2026-12-15**, vérification golden 10 PASS / 0 FAIL / 0 SKIP) ; ping SYNC dans les deux sens ; SHA-256 de configuration consigné (jamais `config.xml` dans git ; sauvegardes hors du dépôt, `…/backups/20261215T102415Z`, `SHA256SUMS` vérifié) |
 | G3 pfsync | Les deux Filter Host IDs dans l'état de synchronisation d'état sur les deux nœuds | #15 | **Vérifié le 2026-12-16** : `pfctl -sc` sur les deux nœuds n'affiche que les Creator IDs `1` et `2` (aucun ancien ID aléatoire) ; `pfsync0` UP/RUNNING `syncdev: vtnet2`, `syncpeer` croisés, `syncok=1` ; pings SYNC dans les deux sens |
 | G4 XMLRPC | Un alias créé sur FW1 apparaît sur FW2 | #15, prouvé par #19 | **Vérifié le 2026-12-16** : cible de synchronisation sur FW1 uniquement (mot de passe masqué) ; alias sonde `HA_SYNC_PROBE_M3` apparu sur FW2 en 3,753 s (3,5 s à la réexécution, limite 10 s), supprimé/absent des deux ; FW2 sans cible ni identifiants ; le log de sondage E01 reste à produire |
 | G5 CARP | FW1 MASTER / FW2 BACKUP pour les deux VIP ; ni INIT, ni double-MASTER | #15 | **Vérifié le 2026-12-16** : FW1 MASTER / FW2 BACKUP sur LAN VHID1 10.10.20.254 et WAN VHID2 10.10.10.254 (advskew 1 vs 101), `carp.allow=1`, `demotion=0`, `preempt=1` ; `verify-ha.yml` `ok=16 changed=0 failed=0` sur les deux ; snapshot `ha-working` existant |
-| G6 services | Bail via la VIP ; Kea HA en ligne ; NAT via la VIP WAN ; le client atteint Internet + web | #16, #13, #17 | Bail DHCP via la VIP CARP LAN ; statut Kea HA en ligne des deux côtés ; preuve NAT traduit vers la VIP CARP WAN (table d'états/`tcpdump`) ; logs client→web et (après #13) client→Internet ; snapshot `services-ready` |
+| G6 services | Bail via la VIP ; Kea HA en ligne ; NAT via la VIP WAN ; le client atteint Internet + web | #16, #13, #17 | **Vérifié le 2026-12-17 sur CE 2.9.2** : bail DHCP 10.10.20.150/.151 via la VIP LAN depuis 10.10.20.252 (passerelle/DNS 10.10.20.254, 7200 s) ; Kea DHCPv4 actif sur les deux nœuds avec écouteurs TCP 8765 et session HA établie 172.16.20.1↔.2 ; `verify-services.yml` PASS ; règle NAT `nat on vtnet0 inet from 10.10.20.0/24 to any -> 10.10.10.254` avec état HTTPS client `10.10.10.254 (10.10.20.100) -> 104.20.23.154:443` ; DNS `web.lab.local` → 10.10.20.10 via VIP et lab-dns ; snapshot `services-ready` créé |
 | G7 harnais | E01 s'exécute de bout en bout sans aide | #18, #19 | Porte d'état stable passée, `results/raw/<run-id>/` avec `metadata.json` selon la politique de preuve, logs injecteur/collecteur ; répétitions E01 avec médiane/IQR |
 
 ## 6. Décisions ouvertes / blocages (pour l'utilisateur / l'instructeur)
@@ -315,10 +310,11 @@ passée qu'avec cette preuve liée à son issue/PR.
   #14 exécuté en lecture seule sur les deux invités (`changed=0`).
 - **M3 terminé quand :** G3–G5 sont prouvées et `ha-working` existe (#15,
   **vérifié le 2026-12-16**), G6 est prouvée et `services-ready` existe
-  (#16, ouvert), les conteneurs satellites tournent à leurs IP fixes (#17,
-  vérifié le 2026-12-17, matrice 26/26 PASS), et la décision instructeur du
-  §6.1 est consignée (acceptée, ou VM réajoutées). **M3 reste ouvert : #16
-  ensuite.**
+  (#16, **vérifié le 2026-12-17**), les conteneurs satellites tournent à
+  leurs IP fixes (#17, vérifié le 2026-12-17, matrice 26/26 PASS), et la
+  décision instructeur du §6.1 est consignée (acceptée, ou VM réajoutées).
+  **M3 est terminé et vérifié le 2026-12-17 ; le harnais M4 #18 est la
+  suite.**
 - **M4 terminé quand :** le harnais #18 passe G7 sans aide ; E01 (#19) remplit
   ses critères de réussite à n=5 ; E02–E07 (#20–#25) ont chacune leurs
   répétitions dans `results/raw/<run-id>/` avec médiane/IQR/min/max rapportés ;

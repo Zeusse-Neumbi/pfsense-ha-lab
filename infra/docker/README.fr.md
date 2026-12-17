@@ -35,8 +35,13 @@ Internet). Vérifié le 2026-12-17 : **26 réussis, 0 échec**.
 | cloud-tester ↔ VIP | `lab-cloud-tester` → ping VIP WAN `10.10.10.254` (règle synchronisée `wan-vip-icmp.yml`) et ping cloud-shim `10.10.10.1` |
 | client ↔ Internet | `lab-client` → ping `8.8.8.8`, TCP `1.1.1.1:443`, HTTPS `example.com` |
 
-La résolution DNS de bout en bout, les baux DHCP et l'état `services-ready`
-via la VIP CARP restent en attente (#16) et ne sont pas couverts.
+Vérifié sur la paire CE 2.9.2 `services-ready` (2026-12-17, M3 #16/PR #126) :
+bail DHCP `10.10.20.151` (pool `.150–.199`) obtenu via la VIP LAN
+`10.10.20.254` depuis `10.10.20.252` ; `web.lab.local` résout vers
+`10.10.20.10` via la VIP LAN et via `lab-dns` ; l'état HTTPS client est
+traduit vers la VIP CARP WAN `10.10.10.254` (règle NAT sortant hybride) ;
+Kea DHCPv4 HA est actif sur les deux nœuds avec la session HA TCP 8765 sur
+SYNC.
 
 ## Images épinglées
 
