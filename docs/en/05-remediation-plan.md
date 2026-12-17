@@ -12,6 +12,8 @@ CE 2.9.2, Kea DHCP HA, DNS via LAN VIP, outbound NAT to WAN VIP, snapshot
 `services-ready`, 2026-12-17).** Live host-reboot persistence was verified on
 2026-12-16; G1 container reachability and G6 services were verified on
 2026-12-17 (`check-connectivity.sh` 26/26 PASS; DHCP lease and DNS via VIP).
+M4 harness (#18) is implemented and live-verified (2026-12-17); experiments
+E01–E08 (#19–#26) remain.
 
 > French twin: [`docs/fr/05-remediation-plan.md`](../fr/05-remediation-plan.md)
 
@@ -71,8 +73,9 @@ CE 2.9.2, Kea DHCP HA, DNS via LAN VIP, outbound NAT to WAN VIP, snapshot
 - **Binding constraints have moved.** Disk (and RAM) are no longer the scarce
   resources (see inventory). M0–M3 are complete and verified (M3 completed
   2026-12-17 with #16), including the upgraded CE 2.9.2 pair, Kea DHCP HA,
-  DNS and WAN-VIP NAT (`services-ready`). What remains is **M4** harness/experiments
-  (#18, E01–E08 #19–#26) and M5 (#27).
+  DNS and WAN-VIP NAT (`services-ready`). The M4 harness (#18) is implemented
+  and live-verified (2026-12-17); what remains is experiments E01–E08
+  (#19–#26) and M5 (#27).
 
 ## 2. Remediation principles
 
@@ -154,15 +157,15 @@ explicitly re-scoped (§6).
 | #16 | P0 | Kea HA, NAT to WAN VIP, DNS and services (gate G6): DHCP leases via LAN CARP VIP, Kea HA both-online, outbound NAT translated to WAN CARP VIP, client reaches web/DNS (and Internet once #13 is proven); snapshot `services-ready` — **verified 2026-12-17**: pair upgraded in place to CE 2.9.2 (FW2 then FW1 via CARP maintenance; rollback snapshot `ha-working` 2.7.2 retained); `services-ready.yml`/`verify-services.yml` (PR #126) configure Kea DHCPv4 HA primary fw1/standby fw2 (TCP 8765 over SYNC), LAN pool 10.10.20.150–199 gateway/DNS 10.10.20.254, hybrid outbound NAT to WAN VIP 10.10.10.254, Unbound on LAN VIP + lo0 with `web.lab.local` → 10.10.20.10; live DHCP leases .150/.151 via LAN VIP, DNS via VIP and lab-dns returns 10.10.20.10, client HTTPS state NATed to 10.10.10.254, verify-services PASS both, verify-ha ok=16 changed=0, connectivity 26/26 PASS; snapshot `services-ready` (disk-only both VMs shut off) created and post-restart re-verified; config backup `20261217T084126Z` SHA-256 fw1 `be03cc5c5915ff7be33c457e8ff9eff4d42355bf6f577c5a795c401717efca06`, fw2 `1d14a34a1997597c36a857119a686a162cc58361be19855ac4ad0235077a158c` |
 | #17 | P1† | Satellite containers + topology/equivalence instructor decision: `web`/`dns`/`client`/`syslog` (+ optional `kali`) on macvlan/`br-lan` and cloud tester on `br-cloud`; confirm KVM/container deviations D1/D2 with the instructor (§6). **Decision resolved/approved 2026-12-15** (hybrid non-VirtualBox architecture accepted); containers themselves are **deployed/verified 2026-12-17** (PR #106 six digest-pinned containers running at fixed IPs; PR #122 `wan-vip-icmp.yml` + `check-connectivity.sh`: 26/26 PASS, WAN VIP ping synced; config backup `20261217T031152Z` SHA-256 fw1 `65c938b4a4bd4df01d9e4ba96f57e3b6f5f1c150791ea0ffb3dc741979206b8a`, fw2 `b41820979778fe38248360dfb1644ca31fe58c70a5e68083e0364b5b9bfda12a`; #16 services-ready verified 2026-12-17). †Containers block client/web tests. |
 
-### M4 — Harness & experiments
+### M4 — Harness & experiments — **harness #18 verified 2026-12-17; experiments E01–E08 next**
 
 | Issue | Priority | Work |
 |---|---|---|
-| #18 | P0 | Harness: steady-state gate (`check_steady_state.sh`), evidence collector (`collect_evidence.sh`, schema per #5), fault injector (`inject_fault.sh`) — exercised end-to-end, unaided (gate G7) — **in progress**: PR #121 hardened `inject_fault.sh` + 11 CI safety tests; PR #125 added validated all-key-type harness SSH key installation (live verified Ed25519 + ECDSA); steady-state gate, evidence collector hardening and E01–E08 next |
+| #18 | P0 | Harness: steady-state gate (`check_steady_state.sh`), evidence collector (`collect_evidence.sh`, schema per #5), fault injector (`inject_fault.sh`) — exercised end-to-end, unaided (gate G7) — **verified 2026-12-17**: PR #121 hardened `inject_fault.sh` (dry-run/confirmation/eject-safe) + safety tests; PR #125 installed harness admin SSH key via validated ssh-keygen + phpshell/base64/local_user_set (Ed25519 + ECDSA live verified, rerun changed=0); PR #129 implemented read-only `check_steady_state.sh` (CARP roles, pfsync IDs/syncok, Kea active/8765 HA session, 20-ping LAN VIP window; 9 tests; live 17 PASS in 19.8 s); PR #130 switched E05 link faults to unprivileged libvirt `domif-setlink` (`fw1-up` starts/links up) with 12 tests; live fault smoke tests `planned-fw1`, `poweroff-fw1`+`fw1-up`, `fw1-lan/wan/sync-down`+`fw1-up` all exercised and restored to steady state; `collect_evidence.sh` validated on M2 runs; runbook `docs/en|fr/runbooks/harness.md`; `services-ready` refreshed to include SSH key (config backup `20261217T105057Z` SHA-256 fw1 `f986c2f263dc44645c90f1a6ee3a77945503cefaa7e01462447ad9b3d31777e7`, fw2 `a042890cbddaba687ffe291b9343d44b9b3f2e7c261d6b89337723d1e32094f1`). E01–E08 (#19–#26) next |
 | #19 | P0 | E01 baseline + XMLRPC sync latency (first experiment; precondition for E02–E07) |
 | #20 | P1 | E02 planned failover (maintenance mode) |
 | #21 | P1 | E03 unplanned failover (power-off) |
-| #22 | P1 | E04 pfsync ablation (derived snapshot `ha-working-pfsync-off`) |
+| #22 | P1 | E04 pfsync ablation (derived snapshot `services-ready-pfsync-off`) |
 | #23 | P1 | E05 link loss (LAN/WAN/SYNC asymmetry) |
 | #24 | P1 | E06 Kea DHCP HA failover |
 | #25 | P1 | E07 WAN VIP port-forward |
@@ -179,13 +182,13 @@ explicitly re-scoped (§6).
 - **No experiments until M3 configuration is done — and G1/G2/G6 evidence is
   complete.** M0/M1 implementation is complete (2026-12-15; M2 verified
   2026-12-16), M3 is complete and verified on 2026-12-17 (#15/#17/#16,
-  `services-ready`, CE 2.9.2). The next gate is the M4 harness (#18: steady-
-  state gate, evidence collector, fault injector, non-interactive SSH), then
-  E01 (#19). An experiment run on ephemeral host state cannot be repeated,
-  so it would not be evidence.
+  `services-ready`, CE 2.9.2). The M4 harness (#18: steady-state gate,
+  evidence collector, fault injector, non-interactive SSH) is verified
+  2026-12-17; E01 (#19) is next. An experiment run on ephemeral host state
+  cannot be repeated, so it would not be evidence.
 - **Critical path:** `M0 → M1 → M2 → M3 (all done/verified 2026-12-17) →
   M4 → M5`. Internet-dependent claims, Kea HA/DNS/WAN-VIP NAT are unblocked;
-  M4 harness (#18) is the next milestone before E01.
+  the M4 harness (#18) is verified 2026-12-17; E01 (#19) is next.
 - **E01 before E02–E07.** E01 (#19) is the baseline/XMLRPC proof that steady
   state and sync work; every later experiment restores from the state E01
   validates. Within M4, run in numeric order unless an issue records a
@@ -196,11 +199,12 @@ explicitly re-scoped (§6).
 - **M3 #15/#16/#17 precede #19.** E01/E02+ need working HA (G3–G5) and the
   services-ready state (G6); #15/#17 are verified (2026-12-16/17), #16 is
   verified with `services-ready` (2026-12-17), so those preconditions are
-  met. M4 #18 harness remains the gate before E01.
+  met. The M4 #18 harness is verified 2026-12-17; E01 is next.
 - **Containers (#17) and services (#16) are live (verified 2026-12-17).**
   Six digest-pinned containers run at fixed IPs with 26/26 connectivity;
   Kea DHCP HA, DNS via LAN VIP and outbound NAT to the WAN VIP are verified;
-  E06/E07 and all client/web/cloud tests are unblocked pending the M4 harness.
+  E06/E07 and all client/web/cloud tests are unblocked with the verified M4
+  harness.
 - **M2 #13 is needed for Internet/apt/pkg and DNS claims, not strictly for
   core E02/E03.** Planned/unplanned CARP failover on the internal segments
   does not require external reachability; NAT-to-WAN-VIP-to-Internet and
@@ -227,7 +231,7 @@ is passed only with that evidence linked from its issue/PR.
 | G4 XMLRPC | Alias created on FW1 appears on FW2 | #15, proven by #19 | **Verified 2026-12-16**: FW1-only sync target (password masked); probe alias `HA_SYNC_PROBE_M3` appeared on FW2 in 3.753 s (rerun 3.5 s, limit 10 s), removed/absent both; FW2 has no target/credentials; the E01 poll log is still to come |
 | G5 CARP | FW1 MASTER / FW2 BACKUP for both VIPs; no INIT, no double-MASTER | #15 | **Verified 2026-12-16**: FW1 MASTER / FW2 BACKUP on LAN VHID1 10.10.20.254 and WAN VHID2 10.10.10.254 (advskew 1 vs 101), `carp.allow=1`, `demotion=0`, `preempt=1`; `verify-ha.yml` `ok=16 changed=0 failed=0` on both; snapshot `ha-working` exists |
 | G6 services | Lease via VIP; Kea HA online; NAT via WAN VIP; client reaches Internet + web | #16, #13, #17 | **Verified 2026-12-17 on CE 2.9.2**: DHCP lease 10.10.20.150/.151 via LAN VIP from 10.10.20.252 (gateway/DNS 10.10.20.254, 7200 s); Kea DHCPv4 active on both nodes with TCP 8765 listeners and established HA session 172.16.20.1↔.2; `verify-services.yml` PASS; NAT rule `nat on vtnet0 inet from 10.10.20.0/24 to any -> 10.10.10.254` with client HTTPS state `10.10.10.254 (10.10.20.100) -> 104.20.23.154:443`; DNS `web.lab.local` → 10.10.20.10 via VIP and lab-dns; snapshot `services-ready` created |
-| G7 harness | E01 executes unaided end-to-end | #18, #19 | Steady-state gate pass, `results/raw/<run-id>/` with `metadata.json` per evidence policy, fault-injector/evidence-collector logs; E01 repetitions with median/IQR |
+| G7 harness | E01 executes unaided end-to-end | #18, #19 | **Harness #18 verified 2026-12-17**: `check_steady_state.sh` live PASS (17 checks, 19.8 s; 9 tests), `inject_fault.sh` dry-run/confirmation/libvirt fault smoke tests (planned, poweroff, LAN/WAN/SYNC + restore; 12+ safety tests), non-interactive SSH keys (Ed25519+ECDSA), `collect_evidence.sh` schema/append-only validated on M2 runs; E01 #19 repetitions with `results/raw/<run-id>/` metadata, median/IQR pending |
 
 ## 6. Open decisions / blockers (for the user / instructor)
 
@@ -288,7 +292,8 @@ is passed only with that evidence linked from its issue/PR.
   (#16, **verified 2026-12-17**), satellite containers run at their fixed
   IPs (#17, verified 2026-12-17, matrix 26/26 PASS), and the instructor
   decision in §6.1 is recorded (accepted, or VMs added back). **M3 is
-  complete and verified 2026-12-17; M4 #18 harness is next.**
+  complete and verified 2026-12-17; M4 #18 harness is verified 2026-12-17;
+  E01 (#19) is next.**
 - **M4 done when:** #18 harness passes G7 unaided; E01 (#19) meets its pass
   criteria at n=5; E02–E07 (#20–#25) each have their repetitions in
   `results/raw/<run-id>/` with median/IQR/min/max reported; E08 (#26) is
@@ -300,6 +305,7 @@ is passed only with that evidence linked from its issue/PR.
 ## 8. Cross-references
 
 - Research protocol and gates G0–G7: [`docs/en/01-research-protocol.md`](01-research-protocol.md)
+- M4 harness (steady-state gate, fault injection, evidence): [`docs/en/runbooks/harness.md`](runbooks/harness.md)
 - Address plan: [`docs/en/02-address-plan.md`](02-address-plan.md)
 - Equivalence matrix (deviations D1/D2): [`docs/en/04-equivalence-matrix.md`](04-equivalence-matrix.md)
 - Host inventory (verified 2026-12-15): [`docs/en/00-host-inventory.md`](00-host-inventory.md)
