@@ -25,10 +25,18 @@ Vérifications L2 de base réussies : `client` → `web` en HTTP et ICMP, dnsmas
 La matrice de connectivité complète est vérifiée par
 `check-connectivity.sh` (IP des conteneurs, hôte/LAN, chemins
 conteneur/web et services, cloud-tester vers la VIP WAN et sortie
-Internet) ; l'exécuter pour connaître les résultats PASS/FAIL courants au
-lieu de les supposer ici. La résolution DNS de bout en bout, les baux DHCP et
-l'état `services-ready` via la VIP CARP restent en attente (#16) et ne sont
-pas couverts.
+Internet). Vérifié le 2026-12-17 : **26 réussis, 0 échec**.
+
+| Volet de matrice | Contrôles vérifiés (2026-12-17) |
+|---|---|
+| hôte ↔ LAN | ping hôte vers `.10/.11/.12/.100/.101` et VIP LAN `.254` ; HTTP hôte `10.10.20.10` = 200 ; `lab-client` → `lan-shim` `10.10.20.2` ping |
+| conteneurs ↔ web | `lab-client` curl 200 ; `lab-dns` wget ; `lab-kali` et `lab-syslog` bash `/dev/tcp` HTTP 200 |
+| conteneurs ↔ services | `lab-client` → `lab-dns` TCP 53, `lab-syslog` TCP 514, ping VIP LAN `.254` |
+| cloud-tester ↔ VIP | `lab-cloud-tester` → ping VIP WAN `10.10.10.254` (règle synchronisée `wan-vip-icmp.yml`) et ping cloud-shim `10.10.10.1` |
+| client ↔ Internet | `lab-client` → ping `8.8.8.8`, TCP `1.1.1.1:443`, HTTPS `example.com` |
+
+La résolution DNS de bout en bout, les baux DHCP et l'état `services-ready`
+via la VIP CARP restent en attente (#16) et ne sont pas couverts.
 
 ## Images épinglées
 

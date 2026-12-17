@@ -133,7 +133,15 @@ from `pfctl -sr`, that the loaded rule is the expected
     ansible-playbook -i inventory.ini -e @vault.yml --ask-vault-pass playbooks/wan-vip-icmp.yml
     ansible-playbook -i inventory.ini -e @vault.yml --ask-vault-pass playbooks/wan-vip-icmp.yml  # changed=0
 
-No live result is claimed here: run it against the lab pair to apply and verify.
+Verified on the live pair (2026-12-17): first apply changed the rule and
+triggered the sync on fw1 (`fw1 ok=8 changed=2`, `fw2 ok=2 changed=0`), the
+rule loaded on both nodes, and the rerun reported `changed=0` on both
+(`fw1 ok=7`, `fw2 ok=2`). Operational caveat: after the first apply, fw1
+wedged (vCPU ~100%, SSH banner hung) and was recovered with
+`virsh reset fw1`; the rule persisted on both nodes, CARP reconverged
+(fw1 MASTER / fw2 BACKUP) and the idempotence rerun succeeded. Avoid
+concurrent GUI/Ansible writes on synced objects; reset recovery is documented
+in `docs/en/runbooks/snapshot-restore.md`.
 
 Keep secrets in the git-ignored `vault.yml` only, never in `inventory.ini`
 or `inventory.example.ini`.

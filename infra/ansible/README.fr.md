@@ -141,8 +141,16 @@ fw2 jusqu'à la règle synchronisée, puis vérifie sur les deux nœuds, via
     ansible-playbook -i inventory.ini -e @vault.yml --ask-vault-pass playbooks/wan-vip-icmp.yml
     ansible-playbook -i inventory.ini -e @vault.yml --ask-vault-pass playbooks/wan-vip-icmp.yml  # changed=0
 
-Aucun résultat réel n'est revendiqué ici : l'exécuter contre la paire du lab
-pour appliquer et vérifier.
+Vérifié sur la paire réelle (2026-12-17) : la première application a changé
+la règle et déclenché la synchro sur fw1 (`fw1 ok=8 changed=2`,
+`fw2 ok=2 changed=0`), la règle s'est chargée sur les deux nœuds, et la
+réexécution a rapporté `changed=0` sur les deux (`fw1 ok=7`, `fw2 ok=2`).
+Réserve opérationnelle : après la première application, fw1 s'est bloquée
+(vCPU ~100 %, bannière SSH bloquée) et a été récupérée par `virsh reset fw1` ;
+la règle a persisté sur les deux nœuds, CARP a reconvergé (fw1 MASTER /
+fw2 BACKUP) et la réexécution idempotente a réussi. Éviter les écritures
+GUI/Ansible concurrentes sur des objets synchronisés ; la récupération par
+reset est documentée dans `docs/fr/runbooks/snapshot-restore.md`.
 
 Les secrets restent uniquement dans `vault.yml` (ignoré par Git), jamais
 dans `inventory.ini` ni `inventory.example.ini`. Ne jamais lancer une

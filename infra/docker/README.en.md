@@ -23,9 +23,18 @@ Basic L2 checks passed: `client` → `web` HTTP and ICMP, dnsmasq listening on
 UDP/TCP 53, and syslog receiving a UDP probe from `client`. The full
 connectivity matrix is checked by `check-connectivity.sh` (container IPs,
 host/LAN, container/web and service paths, cloud-tester to WAN VIP and
-Internet egress); run it for current PASS/FAIL results instead of assuming
-them here. End-to-end DNS resolution, DHCP leases and the `services-ready`
-state through the CARP VIP remain pending #16 and are not covered.
+Internet egress). Verified on 2026-12-17: **26 passed, 0 failed**.
+
+| Matrix leg | Verified checks (2026-12-17) |
+|---|---|
+| host ↔ LAN | host ping to `.10/.11/.12/.100/.101` and LAN VIP `.254`; host HTTP `10.10.20.10` = 200; `lab-client` → `lan-shim` `10.10.20.2` ping |
+| containers ↔ web | `lab-client` curl 200; `lab-dns` wget; `lab-kali` and `lab-syslog` bash `/dev/tcp` HTTP 200 |
+| containers ↔ services | `lab-client` → `lab-dns` TCP 53, `lab-syslog` TCP 514, LAN VIP `.254` ping |
+| cloud-tester ↔ VIP | `lab-cloud-tester` → WAN VIP `10.10.10.254` ping (via synced `wan-vip-icmp.yml` rule) and cloud-shim `10.10.10.1` ping |
+| client ↔ Internet | `lab-client` → `8.8.8.8` ping, `1.1.1.1:443` TCP, HTTPS `example.com` |
+
+End-to-end DNS resolution, DHCP leases and the `services-ready` state through
+the CARP VIP remain pending #16 and are not covered.
 
 ## Pinned images
 
