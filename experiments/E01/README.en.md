@@ -12,11 +12,11 @@ visible on both nodes; an alias created on FW1 appears on FW2 within 10 s.
 
 ## Variables
 - Independent: create + remove a test alias (`LAB_E01`) on FW1 only.
-- Controlled: snapshot `ha-working`, no faults, steady state verified.
+- Controlled: snapshot `services-ready`, no faults, steady state verified.
 - Dependent: sync latency (s), CARP states, pfsync Host-ID sets, Kea HA status.
 
 ## Procedure (summary)
-1. Restore `ha-working`; verify steady state (`harness/check_steady_state.sh`).
+1. Restore `services-ready`; verify steady state (`harness/check_steady_state.sh`).
 2. Create alias `LAB_E01` on FW1; poll FW2 every 0.5 s until it appears.
 3. Remove it on FW1; poll until disappearance on FW2.
 4. Capture `Status > CARP` evidence on both nodes.

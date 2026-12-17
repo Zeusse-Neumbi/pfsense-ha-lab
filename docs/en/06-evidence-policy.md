@@ -46,7 +46,7 @@ Every run directory contains `metadata.json`, validated against
 | `started_utc` | run start, RFC 3339 date-time in UTC |
 | `operator` | who ran the experiment |
 | `git_commit` | commit the harness/docs correspond to |
-| `snapshot` | VM snapshot restored before the run (e.g. `ha-working`) |
+| `snapshot` | VM snapshot restored before the run (e.g. `services-ready`) |
 | `pfsense_version` | pfSense version under test |
 | `config_sha256` | object with `fw1` and `fw2`, each a 64-hex SHA-256 of that node's `config.xml` — hashes only, never the config |
 | `notes` | free text; corrections reference the superseded run here |

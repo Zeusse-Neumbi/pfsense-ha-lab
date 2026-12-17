@@ -17,7 +17,7 @@ les deux pairs en ligne avant la panne.
 ## Variables
 - Indépendante : FW1 démarré vs éteint (`virsh destroy`) au moment du
   renouvellement.
-- Contrôlées : snapshot `ha-working` (HA Kea configurée), bail de test court.
+- Contrôlées : snapshot `services-ready` (HA Kea configurée), bail de test court.
 - Dépendantes : réussite/délai d'obtention du bail, valeurs passerelle/DNS
   offertes, transitions d'état partenaire Kea HA, visibilité du bail sur FW2.
 

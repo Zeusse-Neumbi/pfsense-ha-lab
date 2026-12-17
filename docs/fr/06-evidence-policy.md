@@ -48,7 +48,7 @@ Chaque répertoire de run contient un `metadata.json`, validé par rapport à
 | `started_utc` | début du run, date-heure RFC 3339 en UTC |
 | `operator` | qui a exécuté l'expérience |
 | `git_commit` | commit auquel correspondent le harness et la documentation |
-| `snapshot` | snapshot restauré avant le run (par ex. `ha-working`) |
+| `snapshot` | snapshot restauré avant le run (par ex. `services-ready`) |
 | `pfsense_version` | version de pfSense testée |
 | `config_sha256` | objet avec `fw1` et `fw2`, chacun un SHA-256 hexadécimal de 64 caractères du `config.xml` de ce nœud — des hash uniquement, jamais la configuration |
 | `notes` | texte libre ; les corrections référencent ici le run remplacé |

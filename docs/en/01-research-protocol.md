@@ -25,8 +25,9 @@ planned maintenance, unplanned power loss, and single-link failures?
 
 1. **Steady state first.** A run starts only after 30 s with: FW1 MASTER,
    FW2 BACKUP, both Filter Host IDs visible, Kea HA both-online, clean pings.
-2. **Snapshot reset.** Restore `ha-working` before every run; E04 uses its
-   own derived snapshot `ha-working-pfsync-off`.
+2. **Snapshot reset.** Restore `services-ready` (CE 2.9.2) before every run;
+   E04 uses its own derived snapshot `services-ready-pfsync-off`. `ha-working`
+   is retained only as the pre-upgrade 2.7.2 rollback checkpoint.
 3. **One independent variable per experiment** (see each E0X protocol).
 4. **Repetitions:** n=5 screening; n=10 for timing experiments (E02, E03, E08).
    Report median / IQR / min / max — never a single anecdotal run.

@@ -29,8 +29,10 @@ simulée et de pannes de liens uniques ?
 1. **État stable d'abord.** Un run ne démarre qu'après 30 s avec : FW1
    MASTER, FW2 BACKUP, les deux Filter Host IDs visibles, Kea HA des deux
    côtés en ligne, pings propres.
-2. **Restauration par snapshot.** Restaurer `ha-working` avant chaque run ;
-   E04 utilise son propre snapshot dérivé `ha-working-pfsync-off`.
+2. **Restauration par snapshot.** Restaurer `services-ready` (CE 2.9.2) avant
+   chaque run ; E04 utilise son propre snapshot dérivé
+   `services-ready-pfsync-off`. `ha-working` n'est conservé que comme point de
+   retour pré-mise à niveau 2.7.2.
 3. **Une variable indépendante par expérience** (voir chaque protocole E0X).
 4. **Répétitions :** n=5 en exploration ; n=10 pour les expériences de
    temporisation (E02, E03, E08). Rapporter médiane / IQR / min / max —

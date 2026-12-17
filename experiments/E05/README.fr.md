@@ -16,7 +16,7 @@ secondaire obsolète tout en affichant BACKUP.
 ## Variables
 - Indépendante : quel tap FW1 tombe (`fw1-lan-down` / `fw1-wan-down` /
   `fw1-sync-down` via `ip link set`), puis remonte.
-- Contrôlées : snapshot `ha-working`, ADVBASE 1, ping des deux VIP en continu.
+- Contrôlées : snapshot `services-ready`, ADVBASE 1, ping des deux VIP en continu.
 - Dépendantes : résultat MASTER/BACKUP par VIP, sysctl de rétrogradation,
   continuité ping par segment, comportement de synchronisation de
   configuration après retour de SYNC (un changement manqué se resynchronise-

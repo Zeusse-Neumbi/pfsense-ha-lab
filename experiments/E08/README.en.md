@@ -16,7 +16,7 @@ preemption preference, not backup detection).
 ## Variables
 - Independent: profile A (base 1, skew 1/101) vs profile B (base 2, skew 1/101);
   one-off profile C (base 1, skew 100 on FW1) to test the skew claim.
-- Controlled: snapshot lineage per profile (`ha-working-timingA/B/C`),
+- Controlled: snapshot lineage per profile (`services-ready-timingA/B/C`),
   fault = power-off FW1 as in E03, ping @0.2 s.
 - Dependent: outage distribution (failover), heartbeat rate measured by
   `tcpdump proto 112` on `br-lan`, any flapping events in 5 min idle.

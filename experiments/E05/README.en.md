@@ -14,7 +14,7 @@ XMLRPC stop — FW2 becomes a stale backup while still showing BACKUP.
 ## Variables
 - Independent: which FW1 tap goes down (`fw1-lan-down` / `fw1-wan-down` /
   `fw1-sync-down` via `ip link set`), then back up.
-- Controlled: snapshot `ha-working`, ADVBASE 1, ping both VIPs throughout.
+- Controlled: snapshot `services-ready`, ADVBASE 1, ping both VIPs throughout.
 - Dependent: per-VIP MASTER/BACKUP outcome, demotion sysctl, ping continuity
   per segment, config-sync behaviour after SYNC recovery (does a missed
   change resync automatically on next FW1 save?).

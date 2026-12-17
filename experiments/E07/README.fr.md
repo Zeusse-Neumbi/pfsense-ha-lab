@@ -16,8 +16,8 @@ suivent le nouveau MASTER.
 ## Variables
 - Indépendante : FW1 démarré vs arrêt électrique (panne comme en E03),
   durée 60 s.
-- Contrôlées : snapshot `ha-working` + règle de port-forward E07 ajoutée
-  et snapshotée en `ha-working-e07` avant les runs.
+- Contrôlées : snapshot `services-ready` + règle de port-forward E07 ajoutée
+  et snapshotée en `services-ready-e07` avant les runs.
 - Dépendantes : taux de succès HTTP @1 req/s depuis cloud-tester, fenêtre
   d'interruption, identité de la réponse (page marqueur du web-root)
   prouvant le même backend.

@@ -12,7 +12,7 @@ interval (timestamped pings client → LAN VIP).
 
 ## Variables
 - Independent: fault type = maintenance-mode enter/leave on FW1.
-- Controlled: snapshot `ha-working`, advbase 1 / skew 1, no background traffic.
+- Controlled: snapshot `services-ready`, advbase 1 / skew 1, no background traffic.
 - Dependent: lost-ping count and duration (failover, failback), time for
   FW2→MASTER / FW1→MASTER transitions.
 
