@@ -148,18 +148,33 @@ in `docs/en/runbooks/snapshot-restore.md`.
 
 `harness-ssh-key.yml` installs the harness public key in the `admin` user's
 `authorizedkeys` on both firewalls, so `ssh -o BatchMode=yes admin@...` works
-without a password prompt. pfSense keeps that field base64-encoded in its
-configuration; the playbook replaces it with the supplied key and leaves the
-password and the other user fields untouched.
+without a password prompt. It writes the base64-encoded field via a guarded
+`pfsense_phpshell` update plus `local_user_set()`, supporting every OpenSSH
+key type (ed25519, RSA, ECDSA, sk-*); the key body is validated with
+`ssh-keygen -l` before either firewall is changed. Only `authorizedkeys` is
+managed; the admin password and other user fields are untouched.
 
 Use the existing `~/.ssh/id_ed25519.pub`, or generate a dedicated key (the
 private key stays outside the repository and is never committed):
 
     ssh-keygen -t ed25519 -f ~/.ssh/harness_ed25519 -C "harness@lab"
 
+Select the matching public key once; if you generated the dedicated key,
+make that identity the default for the lab SSH targets (or load it with
+`ssh-add ~/.ssh/harness_ed25519`) so verification, Ansible and
+`harness/inject_fault.sh` all use it without `-i`:
+
+    export SSH_PUBKEY="$HOME/.ssh/id_ed25519.pub"   # or ~/.ssh/harness_ed25519.pub
+    # dedicated key only:
+    cat >> ~/.ssh/config <<'EOF'
+    Host 10.10.20.252 10.10.20.253
+      IdentityFile ~/.ssh/harness_ed25519
+      IdentitiesOnly yes
+    EOF
+
 Apply, then rerun the same command to check idempotence (`changed=0`):
 
-    HARNESS_SSH_PUBKEY="$(cat ~/.ssh/id_ed25519.pub)" \
+    HARNESS_SSH_PUBKEY="$(cat "$SSH_PUBKEY")" \
       ansible-playbook -i inventory.ini -e @vault.yml --ask-vault-pass \
       playbooks/harness-ssh-key.yml
 
@@ -170,9 +185,11 @@ Verify from the host, without a password:
 
 `harness/inject_fault.sh planned-fw1` uses this BatchMode SSH path;
 `LAB_SSH_USER` / `LAB_FW1` override its user and target. Verified live on
-2026-12-17 (pfSense CE 2.9.2, both nodes): apply `changed=1` per node, rerun
-`changed=0`; `ssh -o BatchMode=yes ... hostname` returned `fw1.lab.local` /
-`fw2.lab.local` (uid 0) with no password prompt.
+2026-12-17 (pfSense CE 2.9.2, both nodes, default Ed25519 key): apply
+`changed=1` per node, rerun `changed=0`; `ssh -o BatchMode=yes ... hostname`
+returned `fw1.lab.local` / `fw2.lab.local` (uid 0) with no password prompt.
+Also verified live: a temporary ECDSA key was installed (changed=1 per node),
+BatchMode SSH succeeded with it, then the Ed25519 key was restored.
 
 Keep secrets in the git-ignored `vault.yml` only, never in `inventory.ini`
 or `inventory.example.ini`.

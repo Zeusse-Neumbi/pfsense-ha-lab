@@ -157,20 +157,36 @@ reset est documentée dans `docs/fr/runbooks/snapshot-restore.md`.
 
 `harness-ssh-key.yml` installe la clé publique du harness dans
 `authorizedkeys` de l'utilisateur `admin` sur les deux pare-feux, pour que
-`ssh -o BatchMode=yes admin@...` fonctionne sans invite de mot de passe.
-pfSense conserve ce champ encodé en base64 dans sa configuration ; le
-playbook le remplace par la clé fournie et ne touche ni au mot de passe ni
-aux autres champs de l'utilisateur.
+`ssh -o BatchMode=yes admin@...` fonctionne sans invite de mot de passe. Le
+champ encodé en base64 est écrit par une mise à jour `pfsense_phpshell`
+protégée suivie de `local_user_set()`, ce qui prend en charge tous les types
+de clé OpenSSH (ed25519, RSA, ECDSA, sk-*) ; le corps de la clé est validé par
+`ssh-keygen -l` avant toute modification d'un pare-feu. Seul `authorizedkeys`
+est géré ; le mot de passe admin et les autres champs de l'utilisateur restent
+intacts.
 
 Utiliser la clé existante `~/.ssh/id_ed25519.pub`, ou générer une clé dédiée
 (la clé privée reste hors du dépôt et n'est jamais commitée) :
 
     ssh-keygen -t ed25519 -f ~/.ssh/harness_ed25519 -C "harness@lab"
 
+Choisir une fois le fichier public correspondant ; en cas de clé dédiée,
+rendre cette identité par défaut pour les cibles SSH du labo (ou la charger
+avec `ssh-add ~/.ssh/harness_ed25519`) afin que vérification, Ansible et
+`harness/inject_fault.sh` l'utilisent tous sans `-i` :
+
+    export SSH_PUBKEY="$HOME/.ssh/id_ed25519.pub"   # ou ~/.ssh/harness_ed25519.pub
+    # clé dédiée uniquement :
+    cat >> ~/.ssh/config <<'EOF'
+    Host 10.10.20.252 10.10.20.253
+      IdentityFile ~/.ssh/harness_ed25519
+      IdentitiesOnly yes
+    EOF
+
 Appliquer, puis relancer la même commande pour vérifier l'idempotence
 (`changed=0`) :
 
-    HARNESS_SSH_PUBKEY="$(cat ~/.ssh/id_ed25519.pub)" \
+    HARNESS_SSH_PUBKEY="$(cat "$SSH_PUBKEY")" \
       ansible-playbook -i inventory.ini -e @vault.yml --ask-vault-pass \
       playbooks/harness-ssh-key.yml
 
@@ -181,10 +197,13 @@ Vérifier depuis l'hôte, sans mot de passe :
 
 `harness/inject_fault.sh planned-fw1` emprunte ce chemin SSH BatchMode ;
 `LAB_SSH_USER` / `LAB_FW1` en changent l'utilisateur et la cible. Vérifié en
-conditions réelles le 2026-12-17 (pfSense CE 2.9.2, les deux nœuds) :
-application `changed=1` par nœud, réexécution `changed=0` ;
-`ssh -o BatchMode=yes ... hostname` a renvoyé `fw1.lab.local` /
+conditions réelles le 2026-12-17 (pfSense CE 2.9.2, les deux nœuds, clé
+Ed25519 par défaut) : application `changed=1` par nœud, réexécution
+`changed=0` ; `ssh -o BatchMode=yes ... hostname` a renvoyé `fw1.lab.local` /
 `fw2.lab.local` (uid 0) sans invite de mot de passe.
+Vérifié aussi en conditions réelles : une clé ECDSA temporaire a été installée
+(`changed=1` par nœud), le SSH BatchMode a réussi avec elle, puis la clé
+Ed25519 a été restaurée.
 
 Les secrets restent uniquement dans `vault.yml` (ignoré par Git), jamais
 dans `inventory.ini` ni `inventory.example.ini`. Ne jamais lancer une
