@@ -1,0 +1,14 @@
+# E02 planned failover transition timeline (UTC, host clock) run=20261217T125912Z-e02-r05
+fault_trigger=2026-12-17T12:59:35.121Z
+fault_cmd_done=2026-12-17T12:59:35.430Z elapsed_s=0.309
+fw2_master_utc=2026-12-17T12:59:36.721Z fw2_master_after_trigger_s=1.601
+fw1_roles_during_failover=vhid2=BACKUP(b1/s254) vhid1=BACKUP(b1/s254)
+fw2_roles_after_failover=vhid2=MASTER(b1/s101) vhid1=MASTER(b1/s101)
+recover_trigger=2026-12-17T12:59:39.019Z
+recover_cmd_done=2026-12-17T12:59:39.310Z elapsed_s=0.291
+fw1_master_utc=2026-12-17T12:59:40.935Z fw1_master_after_recover_trigger_s=1.916
+fw1_roles_after_failback=vhid2=MASTER(b1/s1) vhid1=MASTER(b1/s1)
+fw2_roles_after_failback=vhid2=BACKUP(b1/s101) vhid1=BACKUP(b1/s101)
+final_roles_valid=True
+failover_gap={"t_prev": 1797512374.726, "t_next": 1797512378.878, "gap_s": 0.0, "outage_s": 0.0, "lost_pings": 0, "window_start": 1797512374.621, "window_end": 1797512378.969, "note": "continuous (21 successes in window)"}
+failback_gap={"t_prev": 1797512379.086, "t_next": 1797512401.31, "gap_s": 0.0, "outage_s": 0.0, "lost_pings": 0, "window_start": 1797512378.969, "window_end": 1797512401.818, "note": "continuous (108 successes in window)"}
