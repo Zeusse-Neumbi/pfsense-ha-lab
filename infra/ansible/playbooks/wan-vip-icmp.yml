@@ -9,7 +9,8 @@
 # fw1 owns the rule and pushes it to fw2 with pfsense_rewrite_config (write_config
 # starts the XMLRPC sync). Idempotence: the rule task reports changed=0 and fw2
 # already has the rule, so the rewrite task is skipped on a rerun. pfSense then
-# generates the pf rule with the label "USER_RULE: <descr>".
+# generates the pf rule with label "USER_RULE: <descr>" (2.7.x) or labels
+# "tags=user_rule" + "descr=<descr>" (2.9.2); assertions accept both.
 - name: WAN VIP ICMP rule on the primary
   hosts: fw1
   gather_facts: false
@@ -100,7 +101,12 @@
     wan_vip_rule_name: Connectivity cloud-tester to WAN VIP
     wan_vip_rule_source: 10.10.10.100
     wan_vip_rule_destination: 10.10.10.254
-    wan_rule_label: "USER_RULE: {{ wan_vip_rule_name }}"
+    # 2.7.x prints one label ("USER_RULE: <name>"); 2.9.2 prints two
+    # ("tags=user_rule", "descr=<name>"). Accept either form.
+    wan_rule_label_re: >-
+      {{ ['label "USER_RULE: ' ~ (wan_vip_rule_name | regex_escape) ~ '"',
+          'label "tags=user_rule" label "descr=' ~ (wan_vip_rule_name | regex_escape) ~ '"']
+         | join('|') }}
   tasks:
     - name: Read the loaded filter rules until the WAN VIP rule appears
       ansible.builtin.command:
@@ -108,7 +114,7 @@
       register: pfctl_rules
       until: >-
         pfctl_rules.stdout_lines | default([])
-        | select('search', 'label "' ~ wan_rule_label ~ '"') | list | length > 0
+        | select('search', wan_rule_label_re) | list | length > 0
       retries: 10
       delay: 1
       changed_when: false
@@ -120,7 +126,7 @@
       vars:
         wan_rule_lines: >-
           {{ pfctl_rules.stdout_lines | default([])
-             | select('search', 'label "' ~ (wan_rule_label | regex_escape) ~ '"') | list }}
+             | select('search', wan_rule_label_re) | list }}
         wan_rule_line: "{{ wan_rule_lines[0] if wan_rule_lines | length > 0 else '' }}"
       ansible.builtin.assert:
         that:
@@ -133,9 +139,10 @@
           - wan_rule_line is search(' from ' ~ (wan_vip_rule_source | regex_escape) ~ ' ')
           - wan_rule_line is search(' to ' ~ (wan_vip_rule_destination | regex_escape) ~ ' ')
           - wan_rule_line is search(' icmp-type echoreq ')
-          - wan_rule_line is search('label "' ~ (wan_rule_label | regex_escape) ~ '"')
+          - wan_rule_line is search(wan_rule_label_re)
         fail_msg: >-
           {{ inventory_hostname }} has no single loaded pass rule for
           {{ wan_vip_rule_source }} -> {{ wan_vip_rule_destination }} ICMP echo
-          labelled "{{ wan_rule_label }}": {{ wan_rule_lines | default([]) | join(' | ') }}
+          labelled "{{ wan_vip_rule_name }}" (2.7 or 2.9.2 label form):
+          {{ wan_rule_lines | default([]) | join(' | ') }}
       when: not ansible_check_mode

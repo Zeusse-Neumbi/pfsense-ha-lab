@@ -135,7 +135,7 @@ s'exécute que si la règle a changé ou si elle manque sur fw2, donc une
 réexécution rapporte `changed=0`. Le playbook interroge la configuration de
 fw2 jusqu'à la règle synchronisée, puis vérifie sur les deux nœuds, via
 `pfctl -sr`, que la règle chargée est bien la règle pass attendue
-`USER_RULE: Connectivity cloud-tester to WAN VIP`.
+règle pass étiquetée `USER_RULE: Connectivity cloud-tester to WAN VIP` en 2.7.x ou `tags=user_rule`/`descr=Connectivity cloud-tester to WAN VIP` en 2.9.2.
 
     ansible-playbook -i inventory.ini -e @vault.yml --ask-vault-pass --check --diff playbooks/wan-vip-icmp.yml
     ansible-playbook -i inventory.ini -e @vault.yml --ask-vault-pass playbooks/wan-vip-icmp.yml

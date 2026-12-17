@@ -127,7 +127,7 @@ the XMLRPC configuration sync; `pfsense_rewrite_config` runs only when the
 rule changed or fw2 lacks it, so a rerun reports `changed=0`. The playbook
 polls fw2's configuration for the synced rule and then asserts on both nodes,
 from `pfctl -sr`, that the loaded rule is the expected
-`USER_RULE: Connectivity cloud-tester to WAN VIP` pass rule.
+pass rule labelled `USER_RULE: Connectivity cloud-tester to WAN VIP` on 2.7.x or `tags=user_rule`/`descr=Connectivity cloud-tester to WAN VIP` on 2.9.2.
 
     ansible-playbook -i inventory.ini -e @vault.yml --ask-vault-pass --check --diff playbooks/wan-vip-icmp.yml
     ansible-playbook -i inventory.ini -e @vault.yml --ask-vault-pass playbooks/wan-vip-icmp.yml
