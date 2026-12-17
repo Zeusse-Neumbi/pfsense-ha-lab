@@ -5,25 +5,20 @@
 # requires LAB_CONFIRM=YES), enabled by root-bootstrap.sh. The unit is what
 # makes this survive a reboot.
 #
-# NAT is NOT done here: it is enforced by the iptables-nft nat POSTROUTING
-# rules that cloud-nat-load.sh installs (RETURN for intra-lab and multicast
-# destinations, then explicit SNAT --to-source of the current uplink IPv4 for
-# 10.10.10.0/24; a NetworkManager dispatcher reloads it on uplink changes). A
-# native inet nat chain took precedence over that iptables-nft nat rule for
-# VM-originated egress: the nft rule's counter incremented while packets
-# still left the uplink untranslated, whereas the iptables-nft rule counter
-# stayed at zero (issue #108). Keeping a single NAT path avoids that
-# ambiguity.
+# NAT is NOT done here: it is enforced solely by the iptables-nft nat
+# POSTROUTING rules that cloud-nat-load.sh installs (RETURN for intra-lab and
+# multicast destinations, then explicit SNAT --to-source of the current
+# uplink IPv4 for 10.10.10.0/24; a NetworkManager dispatcher reloads it on
+# uplink changes). #108's root cause was br_netfilter traversing bridge and
+# routed passes: NAT bound on the bridged pass while the routed packet left
+# un-SNATed; cloud-nat-load.sh re-asserts the bridge-netfilter calls disabled.
+# Keeping a single NAT path avoids ambiguity.
 #
 # This table therefore handles forward accept and diagnostics only. Matching
 # is scoped by source subnet (10.10.10.0/24, the RFC1918 range this lab
-# controls) and non-lab destination, not by interface: VM-originated packets
-# reach the inet forward hook through a bridge/vnet netfilter path where
-# oifname did not evaluate to br-cloud (or was unset), so an oifname-based
-# exclusion silently skipped them while Docker/macvlan traffic on cloud-shim
-# kept working (issue #108). Intra-lab traffic (destination in 10.10.10.0/24)
-# is excluded from the outbound accept; return traffic for the virtual IP
-# 10.10.10.254 is matched by the established rule.
+# controls) and non-lab destination, not by interface. Intra-lab traffic
+# (destination in 10.10.10.0/24) is excluded from the outbound accept; return
+# traffic for the virtual IP 10.10.10.254 is matched by the established rule.
 #
 # This file only defines our own table: it never flushes or edits the
 # iptables-nft `filter` table or the Docker/libvirt chains, and the distro

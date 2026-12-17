@@ -1,5 +1,5 @@
 [Unit]
-Description=pfSense HA lab host NAT (nftables inet labnat + iptables-nft nat + FORWARD accepts)
+Description=pfSense HA lab host NAT (nftables inet labnat + iptables-nft nat + FORWARD accepts; bridge-nf off)
 Documentation=file:///etc/pfsense-ha-lab/cloud-nat.nft
 After=network-online.target docker.service
 Wants=network-online.target
@@ -7,7 +7,9 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-# The loader validates and transactionally loads cloud-nat.nft (table inet
+# The loader first re-asserts net.bridge.bridge-nf-call-{iptables,ip6tables,
+# arptables}=0 (br_netfilter double-traverses bridge->macvlan frames, #108),
+# then validates and transactionally loads cloud-nat.nft (table inet
 # labnat), then idempotently ensures the iptables-nft nat POSTROUTING rules
 # (RETURN intra-lab/multicast, then explicit SNAT to the current uplink IPv4)
 # and two FORWARD ACCEPT rules without flushing any chain. A

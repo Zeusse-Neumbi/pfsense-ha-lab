@@ -11,13 +11,22 @@
 #   sudo "/home/nkz/Projects/Projet SSR/pfsense-ha-lab/infra/kvm/root-bootstrap.sh"
 #
 # It installs missing host packages, applies the persistent lab network
-# via host-bridges.sh --apply, persists IP forwarding, installs/enables the
-# host NAT service via cloud-nat.sh --apply (nftables table inet labnat,
+# via host-bridges.sh --apply, persists IP forwarding and disables the
+# bridge-netfilter calls (br_netfilter double-traverses bridge->macvlan
+# cloud-shim frames, binding NAT to the bridged pass so VM egress leaves
+# un-SNATed, #108), installs/enables the host NAT service via
+# cloud-nat.sh --apply (nftables table inet labnat,
 # pfsense-ha-lab-nat.service), and verifies the result.
 set -euo pipefail
 
 LOG_FILE="/var/log/pfsense-ha-lab-bootstrap.log"
 SYSCTL_FILE="/etc/sysctl.d/99-pfsense-ha-lab.conf"
+MODULES_LOAD_FILE="/etc/modules-load.d/pfsense-ha-lab.conf"
+BRIDGE_NF_SYSCTLS=(
+  net.bridge.bridge-nf-call-iptables
+  net.bridge.bridge-nf-call-ip6tables
+  net.bridge.bridge-nf-call-arptables
+)
 
 PACKAGES=(
   qemu-system-x86
@@ -99,10 +108,23 @@ ensure_packages() {
 }
 
 apply_forwarding() {
-  printf 'net.ipv4.ip_forward=1\n' > "$SYSCTL_FILE"
+  local key
+  local -a sysctl_args=(net.ipv4.ip_forward=1)
+  {
+    printf 'net.ipv4.ip_forward=1\n'
+    for key in "${BRIDGE_NF_SYSCTLS[@]}"; do
+      printf '%s=0\n' "$key"
+    done
+  } > "$SYSCTL_FILE"
   chmod 0644 "$SYSCTL_FILE"
-  sysctl -w net.ipv4.ip_forward=1
-  echo "==> Persisted net.ipv4.ip_forward=1 in $SYSCTL_FILE"
+  printf 'br_netfilter\n' > "$MODULES_LOAD_FILE"
+  chmod 0644 "$MODULES_LOAD_FILE"
+  modprobe br_netfilter
+  for key in "${BRIDGE_NF_SYSCTLS[@]}"; do
+    sysctl_args+=("$key=0")
+  done
+  sysctl -w "${sysctl_args[@]}"
+  echo "==> Persisted net.ipv4.ip_forward=1 and bridge-netfilter disabled in $SYSCTL_FILE (+ $MODULES_LOAD_FILE)"
 }
 
 verify_network() {
@@ -139,12 +161,28 @@ verify_network() {
     echo "FAIL: persisted forwarding line missing in $SYSCTL_FILE" >&2
     failures=$((failures + 1))
   fi
+  for key in "${BRIDGE_NF_SYSCTLS[@]}"; do
+    value="$(sysctl -n "$key" 2>/dev/null || true)"
+    value="${value//[[:space:]]/}"
+    if [[ "$value" != "0" ]]; then
+      echo "FAIL: sysctl $key is not 0 (got: ${value:-missing})" >&2
+      failures=$((failures + 1))
+    fi
+    if ! grep -Fxq "$key=0" "$SYSCTL_FILE" 2>/dev/null; then
+      echo "FAIL: persisted '$key=0' line missing in $SYSCTL_FILE" >&2
+      failures=$((failures + 1))
+    fi
+  done
+  if ! grep -Fxq 'br_netfilter' "$MODULES_LOAD_FILE" 2>/dev/null; then
+    echo "FAIL: 'br_netfilter' line missing in $MODULES_LOAD_FILE" >&2
+    failures=$((failures + 1))
+  fi
 
   if [[ "$failures" -ne 0 ]]; then
     echo "Verification FAILED ($failures check(s))" >&2
     return 1
   fi
-  echo "==> Verification OK: bridges/shims present, br-sync address-free, forwarding on."
+  echo "==> Verification OK: bridges/shims present, br-sync address-free, forwarding on, bridge-netfilter calls off."
 }
 
 # Best-effort, bounded packet capture on the cloud shim and the Wi-Fi
@@ -195,9 +233,12 @@ diagnose_firewall() {
   ip route 2>&1 || true
   ip rule 2>&1 || true
 
-  echo "--- sysctl: forwarding and rp_filter ---"
+  echo "--- sysctl: forwarding, bridge-netfilter and rp_filter ---"
   for key in \
     net.ipv4.ip_forward \
+    net.bridge.bridge-nf-call-iptables \
+    net.bridge.bridge-nf-call-ip6tables \
+    net.bridge.bridge-nf-call-arptables \
     net.ipv4.conf.all.rp_filter \
     net.ipv4.conf.wlp0s20f3.rp_filter \
     net.ipv4.conf.cloud-shim.rp_filter \
@@ -248,7 +289,7 @@ main() {
   echo "==> Applying persistent lab network via host-bridges.sh --apply"
   LAB_CONFIRM=YES "$(dirname "$0")/host-bridges.sh" --apply
 
-  echo "==> Applying sysctl IP forwarding (already persisted by host-bridges.sh)"
+  echo "==> Applying sysctl IP forwarding and bridge-netfilter disable (already persisted by host-bridges.sh)"
   apply_forwarding
 
   echo "==> Verifying host network state"
@@ -265,7 +306,9 @@ main() {
   echo "  - Required host packages: present"
   echo "  - Persistent NetworkManager profiles: lab-br-lan, lab-br-sync,"
   echo "    lab-br-cloud, lab-lan-shim, lab-cloud-shim (autoconnect yes)"
-  echo "  - IP forwarding: enabled and persisted in $SYSCTL_FILE"
+  echo "  - IP forwarding: enabled; bridge-netfilter calls disabled, both"
+  echo "    persisted in $SYSCTL_FILE (br_netfilter in"
+  echo "    $MODULES_LOAD_FILE)"
   echo "  - Host NAT: 10.10.10.0/24 SNATed to the uplink IPv4 and persisted"
   echo "    by pfsense-ha-lab-nat.service (table inet labnat, cloud-nat.nft)"
   echo "    plus idempotent iptables FORWARD ACCEPT rules for cloud-shim;"
