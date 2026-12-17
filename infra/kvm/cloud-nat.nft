@@ -1,24 +1,27 @@
-# Host NAT for the lab cloud segment (M2, issue #13).
+# Host firewall rules for the lab cloud segment (M2, issue #13).
 #
 # Installed to /etc/pfsense-ha-lab/cloud-nat.nft and loaded persistently by
 # the pfsense-ha-lab-nat.service oneshot unit (see cloud-nat.sh --apply, which
 # requires LAB_CONFIRM=YES), enabled by root-bootstrap.sh. The unit is what
 # makes this survive a reboot.
 #
-# pfSense already NATs LAN -> WAN CARP VIP (10.10.10.254); this second,
-# host-level masquerade carries lab traffic out of the host's default route.
-# Return traffic is de-translated by conntrack back to the VIP on br-cloud,
-# where CARP MASTER (virtual MAC) answers ARP via the Linux bridge.
+# NAT masquerade is NOT done here: it is enforced by the iptables-nft nat
+# POSTROUTING rules that cloud-nat-load.sh installs (RETURN for intra-lab and
+# multicast destinations, then MASQUERADE for 10.10.10.0/24). A native inet
+# nat chain took precedence over that iptables-nft nat rule for VM-originated
+# egress: the nft rule's counter incremented while packets still left the
+# uplink untranslated, whereas the iptables-nft MASQUERADE counter stayed at
+# zero (issue #108). Keeping a single masquerade path avoids that ambiguity.
 #
-# Matching is scoped by source subnet (10.10.10.0/24, the RFC1918 range this
-# lab controls) and non-lab destination, not by interface: the egress
-# interface is deliberately not matched because VM-originated packets reach
-# the inet postrouting NAT hook through a bridge/vnet netfilter path where
+# This table therefore handles forward accept and diagnostics only. Matching
+# is scoped by source subnet (10.10.10.0/24, the RFC1918 range this lab
+# controls) and non-lab destination, not by interface: VM-originated packets
+# reach the inet forward hook through a bridge/vnet netfilter path where
 # oifname did not evaluate to br-cloud (or was unset), so an oifname-based
-# exclusion silently skipped the VM masquerade while Docker/macvlan traffic
-# on cloud-shim kept working (issue #108). Intra-lab traffic (destination in
-# 10.10.10.0/24) and link-local multicast (224.0.0.0/4) are excluded from
-# masquerade; everything else sourced from the lab subnet is translated.
+# exclusion silently skipped them while Docker/macvlan traffic on cloud-shim
+# kept working (issue #108). Intra-lab traffic (destination in 10.10.10.0/24)
+# is excluded from the outbound accept; return traffic for the virtual IP
+# 10.10.10.254 is matched by the established rule.
 #
 # This file only defines our own table: it never flushes or edits the
 # iptables-nft `filter` table or the Docker/libvirt chains, and the distro
@@ -33,14 +36,10 @@ add table inet labnat
 delete table inet labnat
 
 # Every rule carries a counter so `nft list table inet labnat` reports
-# packets/bytes per rule, which tells a matching-but-not-NATed packet apart
-# from one that never hits the rule (diagnosing M2 host NAT, issue #108).
+# packets/bytes per rule, which tells a matching packet apart from one that
+# never hits the rule (diagnosing M2 host NAT, issue #108).
 # Counters are diagnostic only: they do not change matching or verdicts.
 table inet labnat {
-    chain postrouting {
-        type nat hook postrouting priority srcnat; policy accept;
-        ip saddr 10.10.10.0/24 ip daddr != 10.10.10.0/24 ip daddr != 224.0.0.0/4 counter masquerade
-    }
     chain forward {
         type filter hook forward priority filter; policy accept;
         # Outbound from the lab subnet to a non-lab destination. The virtual
