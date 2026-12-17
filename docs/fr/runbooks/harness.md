@@ -73,7 +73,9 @@ HYPOTHESIS=H1 OPERATOR=... PFSENSE_VERSION='pfSense CE 2.9.2-RELEASE' \
   <artifact> [artifact...]
 ```
 
-Il valide les métadonnées contre `results/metadata.schema.json`, hache les
-copies mises en scène, refuse les répertoires de run existants et publie
-atomiquement. Ne jamais modifier un run existant : le remplacer par un
-nouveau run-id et référencer l'ancien.
+Les variables optionnelles `FAULT=<cellule>` (E05 : `lan-down`, `wan-down`,
+`sync-down`) et `CARP_PROFILE=<A|B|C>` (E08) ajoutent les champs optionnels
+correspondants dans `metadata.json`. Il valide les métadonnées contre
+`results/metadata.schema.json`, hache les copies mises en scène, refuse les
+répertoires de run existants et publie atomiquement. Ne jamais modifier un run
+existant : le remplacer par un nouveau run-id et référencer l'ancien.

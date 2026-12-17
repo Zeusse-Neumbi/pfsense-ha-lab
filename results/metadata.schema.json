@@ -69,6 +69,14 @@
     "notes": {
       "type": "string"
     },
+    "fault": {
+      "type": "string",
+      "description": "Optional E05 fault cell: lan-down, wan-down, or sync-down."
+    },
+    "carp_profile": {
+      "type": "string",
+      "description": "Optional E08 CARP timing profile: A, B, or C."
+    },
     "artifacts": {
       "type": "array",
       "description": "Every artifact must be present and readable under the run directory, except absent .pcap/.pcapng captures (case-insensitive), which may be absent.",
