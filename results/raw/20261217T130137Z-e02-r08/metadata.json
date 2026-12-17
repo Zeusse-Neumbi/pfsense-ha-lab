@@ -1,0 +1,37 @@
+{
+  "run_id": "20261217T130137Z-e02-r08",
+  "experiment_id": "E02",
+  "hypothesis": "H1",
+  "started_utc": "2026-12-17T13:01:37Z",
+  "operator": "nkz",
+  "git_commit": "952a1cc27bab010dad0fff62063c36cbe44f6a09",
+  "snapshot": "services-ready",
+  "pfsense_version": "pfSense CE 2.9.2-RELEASE",
+  "config_sha256": {
+    "fw1": "f986c2f263dc44645c90f1a6ee3a77945503cefaa7e01462447ad9b3d31777e7",
+    "fw2": "a042890cbddaba687ffe291b9343d44b9b3f2e7c261d6b89337723d1e32094f1"
+  },
+  "notes": "E02 repetition 8/10; planned CARP maintenance on FW1 then disablecarpmaint; failover outage_s=0.000 (lost 0), failback outage_s=0.000 (lost 0); web new-connection failures=0 (direct L2 to 10.10.20.10), VIP TCP/53 new-connection failures=0; final roles FW1 MASTER/FW2 BACKUP=True; passed=True.",
+  "artifacts": [
+    {
+      "path": "ping-lan.txt",
+      "sha256": "721f64998916cc794e5e4cfa42562f3e284109f4314fa5b7bc98ebba9aa2fbeb",
+      "bytes": 2132
+    },
+    {
+      "path": "probes.txt",
+      "sha256": "464465beddbd8a6b3bb739799461af6029df6b1f74f3b11d59ce01b686b4c16a",
+      "bytes": 211
+    },
+    {
+      "path": "transitions.txt",
+      "sha256": "eb20d9c01db59e867153e5b9981d0e3856ce2de90370e21453abbc8d06315e84",
+      "bytes": 1180
+    },
+    {
+      "path": "run-summary.txt",
+      "sha256": "a5eff903eaed9ac10e9b94bb4fb99833b6a0e3ae10c70f2c014a4adc6db53922",
+      "bytes": 359
+    }
+  ]
+}

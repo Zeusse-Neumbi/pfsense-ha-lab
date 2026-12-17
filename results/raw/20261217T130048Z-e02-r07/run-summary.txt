@@ -1,0 +1,9 @@
+run_id=20261217T130048Z-e02-r07
+steady_state=PASS checks_pass=17 checks_fail=0 status=steady-state: OK (all checks passed) duration_s=19.8
+failover_outage_s=0.000 lost_pings=0
+failback_outage_s=0.000 lost_pings=0
+fw2_takeover_after_trigger_s=1.542
+fw1_reclaim_after_trigger_s=1.903
+web_probe_failures=0 vip_tcp53_failures=0
+final_roles_valid=True
+passed=True
