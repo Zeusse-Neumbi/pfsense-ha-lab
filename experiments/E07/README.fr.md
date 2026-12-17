@@ -14,10 +14,13 @@ l'arrêt de FW1 après la transition CARP, parce que la VIP et l'état du NAT
 suivent le nouveau MASTER.
 
 ## Variables
-- Indépendante : FW1 démarré vs arrêt électrique (panne comme en E03),
-  durée 60 s.
+- Indépendante : FW1 démarré vs arrêt électrique (panne comme en E03), FW1
+  maintenu éteint pendant la bascule + 20 s de la Procédure (plus 20 s propre
+  après retour).
 - Contrôlées : snapshot `services-ready` + règle de port-forward E07 ajoutée
-  et snapshotée en `services-ready-e07` avant les runs.
+  et snapshotée en `services-ready-e07` avant les runs ; le contrôle négatif
+  part de `services-ready-e07` et relie la règle à l'IP WAN physique de FW1
+  avant la panne.
 - Dépendantes : taux de succès HTTP @1 req/s depuis cloud-tester, fenêtre
   d'interruption, identité de la réponse (page marqueur du web-root)
   prouvant le même backend.

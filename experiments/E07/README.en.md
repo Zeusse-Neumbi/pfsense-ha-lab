@@ -13,9 +13,12 @@ power-off after the CARP transition, because both the VIP and the
 outbound-NAT state follow the new MASTER.
 
 ## Variables
-- Independent: FW1 up vs power-off (fault as in E03), duration 60 s.
+- Independent: FW1 up vs power-off (fault as in E03), FW1 held off for the
+  failover + 20 s specified in the Procedure (plus 20 s clean after failback).
 - Controlled: snapshot `services-ready` + the E07 port-forward rule added and
-   snapshotted as `services-ready-e07` before runs.
+   snapshotted as `services-ready-e07` before runs; the negative control starts
+   from `services-ready-e07` and rebinds the rule to FW1's physical WAN IP
+   before the fault.
 - Dependent: HTTP success rate @1 req/s from cloud-tester, outage window,
   response identity (web-root marker page) proving the same backend.
 
