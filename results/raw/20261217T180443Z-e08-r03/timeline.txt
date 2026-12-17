@@ -1,0 +1,9 @@
+# E08 profile=B repetition=3 run=20261217T180443Z-e08-r03
+fault_trigger=2026-12-17T18:05:11.784Z poweroff_done=2026-12-17T18:05:12.129Z fw2_master=2026-12-17T18:05:16.572Z after_trigger_s=4.787
+fw2_roles_failover=vhid2=MASTER(b2/s101) vhid1=MASTER(b2/s101)
+fw1_start=2026-12-17T18:05:19.764Z fw1_ssh_up=2026-12-17T18:05:42.417Z boot_to_ssh_s=22.654
+fw1_master=2026-12-17T18:06:14.947Z boot_to_master_s=55.183
+fw1_roles_after=vhid2=MASTER(b2/s1) vhid1=MASTER(b2/s1) fw2_roles_after=vhid2=BACKUP(b2/s101) vhid1=BACKUP(b2/s101) demotion=0/0
+lan_failover_gap={"t_prev": 1797530711.746, "t_next": 1797530716.531, "gap_s": 4.785, "outage_s": 4.585, "lost_pings": 22, "window_start": 1797530711.285, "window_end": 1797530719.714}
+lan_failback_gap={"t_prev": 1797530719.858, "t_next": 1797530780.506, "gap_s": 0.0, "outage_s": 0.0, "lost_pings": 0, "window_start": 1797530719.714, "window_end": 1797530780.945, "note": "continuous (293 successes in window)"}
+final_roles_valid=True
