@@ -22,6 +22,7 @@ pfsensible.core 0.8.0, sudo 1.9.14p3, pfSense-pkg-sudo 0.3_8.
 | `playbooks/tasks/verify-carp.yml` | Read-only CARP runtime assertions shared by `ha-carp.yml` and `verify-ha.yml`: role (fw1 MASTER, fw2 BACKUP), advskew (1/101), vhid/address per interface, no INIT, and `carp.allow`/`demotion`/`preempt` |
 | `playbooks/verify-ha.yml` | Read-only: checks the hasync/pfsync baseline, the XMLRPC sync direction (target/credentials on fw1, passive fw2), the rule/VIP sync flags, the loaded SYNC rules, `pfsync0` interface/peer, peer reachability, the CARP VIP configuration and the CARP runtime state |
 | `playbooks/wan-vip-icmp.yml` | Applies the narrowly scoped WAN pass rule `Connectivity cloud-tester to WAN VIP` (ICMP echo-request `10.10.10.100` → `10.10.10.254`) on fw1, syncs it to fw2 by XMLRPC only when needed, then asserts from `pfctl -sr` on both nodes that the exact labelled rule is loaded |
+| `playbooks/harness-ssh-key.yml` | Installs the harness public key (`harness_ssh_pubkey`) in the admin `authorizedkeys` on both firewalls for non-interactive `ssh -o BatchMode=yes`; replaces only that field, idempotent |
 | `pfsense-packages.yml` | Offline mirror base and pinned sudo packages (file names, versions, sha256) |
 
 ## Offline sudo side-load
@@ -142,6 +143,53 @@ wedged (vCPU ~100%, SSH banner hung) and was recovered with
 (fw1 MASTER / fw2 BACKUP) and the idempotence rerun succeeded. Avoid
 concurrent GUI/Ansible writes on synced objects; reset recovery is documented
 in `docs/en/runbooks/snapshot-restore.md`.
+
+## Non-interactive SSH key for the harness (#18)
+
+`harness-ssh-key.yml` installs the harness public key in the `admin` user's
+`authorizedkeys` on both firewalls, so `ssh -o BatchMode=yes admin@...` works
+without a password prompt. It writes the base64-encoded field via a guarded
+`pfsense_phpshell` update plus `local_user_set()`, supporting every OpenSSH
+key type (ed25519, RSA, ECDSA, sk-*); the key body is validated with
+`ssh-keygen -l` before either firewall is changed. Only `authorizedkeys` is
+managed; the admin password and other user fields are untouched.
+
+Use the existing `~/.ssh/id_ed25519.pub`, or generate a dedicated key (the
+private key stays outside the repository and is never committed):
+
+    ssh-keygen -t ed25519 -f ~/.ssh/harness_ed25519 -C "harness@lab"
+
+Select the matching public key once; if you generated the dedicated key,
+make that identity the default for the lab SSH targets (or load it with
+`ssh-add ~/.ssh/harness_ed25519`) so verification, Ansible and
+`harness/inject_fault.sh` all use it without `-i`:
+
+    export SSH_PUBKEY="$HOME/.ssh/id_ed25519.pub"   # or ~/.ssh/harness_ed25519.pub
+    # dedicated key only:
+    cat >> ~/.ssh/config <<'EOF'
+    Host 10.10.20.252 10.10.20.253
+      IdentityFile ~/.ssh/harness_ed25519
+      IdentitiesOnly yes
+    EOF
+
+Apply, then rerun the same command to check idempotence (`changed=0`):
+
+    HARNESS_SSH_PUBKEY="$(cat "$SSH_PUBKEY")" \
+      ansible-playbook -i inventory.ini -e @vault.yml --ask-vault-pass \
+      playbooks/harness-ssh-key.yml
+
+Verify from the host, without a password:
+
+    ssh -o BatchMode=yes -o ConnectTimeout=5 admin@10.10.20.252 hostname
+    ssh -o BatchMode=yes -o ConnectTimeout=5 admin@10.10.20.253 hostname
+
+`harness/inject_fault.sh planned-fw1` uses this BatchMode SSH path;
+`LAB_SSH_USER` / `LAB_FW1` override its user and target. Verified live on
+2026-12-17 (pfSense CE 2.9.2, both nodes, default Ed25519 key): apply
+`changed=1` per node, rerun `changed=0`; `ssh -o BatchMode=yes ... hostname`
+returned `fw1.lab.local` / `fw2.lab.local` (uid 0) with no password prompt.
+Also verified live: a temporary ECDSA key was installed (changed=1 per node),
+BatchMode SSH succeeded with it, then the Ed25519 key was restored.
 
 Keep secrets in the git-ignored `vault.yml` only, never in `inventory.ini`
 or `inventory.example.ini`.

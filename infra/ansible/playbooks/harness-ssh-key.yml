@@ -1,0 +1,78 @@
+---
+# Non-interactive SSH for the harness (M4 issue #18).
+#
+# Installs the harness public key in the admin user's authorizedkeys on both
+# firewalls, so `ssh -o BatchMode=yes admin@...` works without a password
+# prompt. harness/inject_fault.sh planned-fw1 relies on that SSH path.
+#
+# The private key stays on the host running Ansible: never commit it.
+# Only authorizedkeys is managed: the admin password and the other user
+# fields are left untouched.
+#
+# Usage:
+#   HARNESS_SSH_PUBKEY="$(cat ~/.ssh/id_ed25519.pub)" \
+#     ansible-playbook -i inventory.ini -e @vault.yml --ask-vault-pass \
+#     playbooks/harness-ssh-key.yml
+#
+# Any OpenSSH public key type (ed25519, rsa, ecdsa, sk-*) is accepted; the key
+# body is validated with ssh-keygen before any firewall change. The field is
+# written via a guarded phpshell update (base64 + local_user_set), so the
+# pfsensible_user ECDSA bug does not apply.
+#
+# Idempotent: a second run must report changed=0.
+- name: Harness non-interactive SSH key
+  hosts: firewalls
+  gather_facts: false
+  become: true
+  vars:
+    # Extra var harness_ssh_pubkey wins; otherwise read HARNESS_SSH_PUBKEY from
+    # the environment so a key with spaces needs no shell/JSON quoting.
+    harness_key: >-
+      {{ (harness_ssh_pubkey | default(lookup('env', 'HARNESS_SSH_PUBKEY'), true))
+         | string | trim }}
+  tasks:
+    - name: Assert harness_ssh_pubkey is a valid OpenSSH public key
+      ansible.builtin.assert:
+        that:
+          - harness_key | length > 0
+          - harness_key is match('^(ssh-(ed25519|rsa|dss)|ecdsa-sha2-nistp(256|384|521)|sk-(ssh-ed25519|ecdsa-sha2-nistp256)@openssh\.com) ')
+        fail_msg: >-
+          HARNESS_SSH_PUBKEY (or -e harness_ssh_pubkey as JSON) must be a
+          non-empty OpenSSH public key such as "ssh-ed25519 AAAA... user@host".
+          The private key stays on this host and is never committed.
+        quiet: true
+
+    - name: Validate the OpenSSH public key body before changing any firewall
+      ansible.builtin.command:
+        cmd: ssh-keygen -l -f /dev/stdin
+        stdin: "{{ harness_key }}"
+      delegate_to: localhost
+      connection: local
+      become: false
+      changed_when: false
+      check_mode: false
+      run_once: true
+
+    # Both nodes get the same key and no rewrite_config runs. pfSense stores
+    # authorizedkeys base64-encoded; write it via phpshell + local_user_set so
+    # every key type (including ECDSA, which pfsensible_user 0.8.0 drops) works.
+    - name: Set the admin authorizedkeys to the harness key
+      pfsensible.core.pfsense_phpshell:
+        cmd: |
+          $dry_run = {{ ansible_check_mode | ternary('true', 'false') }};
+          $desired = '{{ harness_key | b64encode }}';
+          $users = config_get_path('system/user', []);
+          $found = -1;
+          foreach ($users as $i => $u) {
+              if (($u['name'] ?? '') === 'admin') { $found = $i; break; }
+          }
+          if ($found < 0) { fwrite(STDERR, "admin user not found in config\n"); exit(1); }
+          $current = $users[$found]['authorizedkeys'] ?? '';
+          $ansible_changed = ($current !== $desired);
+          if ($ansible_changed && !$dry_run) {
+              require_once('auth.inc');
+              $users[$found]['authorizedkeys'] = $desired;
+              config_set_path('system/user', $users);
+              write_config('ansible: set admin harness authorizedkeys');
+              local_user_set($users[$found]);
+          }

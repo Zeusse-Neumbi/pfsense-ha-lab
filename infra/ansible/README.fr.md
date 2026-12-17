@@ -23,6 +23,7 @@ pfsensible.core 0.8.0, sudo 1.9.14p3, pfSense-pkg-sudo 0.3_8.
 | `playbooks/tasks/verify-carp.yml` | Assertions CARP en lecture seule partagées par `ha-carp.yml` et `verify-ha.yml` : rôle (fw1 MASTER, fw2 BACKUP), advskew (1/101), vhid/adresse par interface, pas d'INIT, et `carp.allow`/`demotion`/`preempt` |
 | `playbooks/verify-ha.yml` | Lecture seule : vérifie la base hasync/pfsync, le sens de la synchro XMLRPC (cible/identifiants sur fw1, fw2 passive), les options de sync règles/VIP, les règles SYNC chargées, l'interface/pair `pfsync0`, la joignabilité du pair, la configuration des VIP CARP et l'état CARP à l'exécution |
 | `playbooks/wan-vip-icmp.yml` | Applique la règle WAN strictement limitée `Connectivity cloud-tester to WAN VIP` (ICMP echo-request `10.10.10.100` → `10.10.10.254`) sur fw1, la synchronise vers fw2 par XMLRPC seulement si nécessaire, puis vérifie via `pfctl -sr` sur les deux nœuds que la règle étiquetée exacte est chargée |
+| `playbooks/harness-ssh-key.yml` | Installe la clé publique du harness (`harness_ssh_pubkey`) dans `authorizedkeys` de l'admin sur les deux pare-feux pour un `ssh -o BatchMode=yes` non interactif ; ne remplace que ce champ, idempotent |
 | `pfsense-packages.yml` | Base du miroir hors ligne et paquets sudo épinglés (noms de fichiers, versions, sha256) |
 
 ## Installation hors ligne de sudo
@@ -151,6 +152,58 @@ la règle a persisté sur les deux nœuds, CARP a reconvergé (fw1 MASTER /
 fw2 BACKUP) et la réexécution idempotente a réussi. Éviter les écritures
 GUI/Ansible concurrentes sur des objets synchronisés ; la récupération par
 reset est documentée dans `docs/fr/runbooks/snapshot-restore.md`.
+
+## Clé SSH non interactive pour le harness (#18)
+
+`harness-ssh-key.yml` installe la clé publique du harness dans
+`authorizedkeys` de l'utilisateur `admin` sur les deux pare-feux, pour que
+`ssh -o BatchMode=yes admin@...` fonctionne sans invite de mot de passe. Le
+champ encodé en base64 est écrit par une mise à jour `pfsense_phpshell`
+protégée suivie de `local_user_set()`, ce qui prend en charge tous les types
+de clé OpenSSH (ed25519, RSA, ECDSA, sk-*) ; le corps de la clé est validé par
+`ssh-keygen -l` avant toute modification d'un pare-feu. Seul `authorizedkeys`
+est géré ; le mot de passe admin et les autres champs de l'utilisateur restent
+intacts.
+
+Utiliser la clé existante `~/.ssh/id_ed25519.pub`, ou générer une clé dédiée
+(la clé privée reste hors du dépôt et n'est jamais commitée) :
+
+    ssh-keygen -t ed25519 -f ~/.ssh/harness_ed25519 -C "harness@lab"
+
+Choisir une fois le fichier public correspondant ; en cas de clé dédiée,
+rendre cette identité par défaut pour les cibles SSH du labo (ou la charger
+avec `ssh-add ~/.ssh/harness_ed25519`) afin que vérification, Ansible et
+`harness/inject_fault.sh` l'utilisent tous sans `-i` :
+
+    export SSH_PUBKEY="$HOME/.ssh/id_ed25519.pub"   # ou ~/.ssh/harness_ed25519.pub
+    # clé dédiée uniquement :
+    cat >> ~/.ssh/config <<'EOF'
+    Host 10.10.20.252 10.10.20.253
+      IdentityFile ~/.ssh/harness_ed25519
+      IdentitiesOnly yes
+    EOF
+
+Appliquer, puis relancer la même commande pour vérifier l'idempotence
+(`changed=0`) :
+
+    HARNESS_SSH_PUBKEY="$(cat "$SSH_PUBKEY")" \
+      ansible-playbook -i inventory.ini -e @vault.yml --ask-vault-pass \
+      playbooks/harness-ssh-key.yml
+
+Vérifier depuis l'hôte, sans mot de passe :
+
+    ssh -o BatchMode=yes -o ConnectTimeout=5 admin@10.10.20.252 hostname
+    ssh -o BatchMode=yes -o ConnectTimeout=5 admin@10.10.20.253 hostname
+
+`harness/inject_fault.sh planned-fw1` emprunte ce chemin SSH BatchMode ;
+`LAB_SSH_USER` / `LAB_FW1` en changent l'utilisateur et la cible. Vérifié en
+conditions réelles le 2026-12-17 (pfSense CE 2.9.2, les deux nœuds, clé
+Ed25519 par défaut) : application `changed=1` par nœud, réexécution
+`changed=0` ; `ssh -o BatchMode=yes ... hostname` a renvoyé `fw1.lab.local` /
+`fw2.lab.local` (uid 0) sans invite de mot de passe.
+Vérifié aussi en conditions réelles : une clé ECDSA temporaire a été installée
+(`changed=1` par nœud), le SSH BatchMode a réussi avec elle, puis la clé
+Ed25519 a été restaurée.
 
 Les secrets restent uniquement dans `vault.yml` (ignoré par Git), jamais
 dans `inventory.ini` ni `inventory.example.ini`. Ne jamais lancer une
