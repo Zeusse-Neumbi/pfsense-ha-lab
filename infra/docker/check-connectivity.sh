@@ -31,7 +31,8 @@ core containers at their planned IPs, host<->LAN, containers<->web,
 containers<->services, cloud-tester<->WAN VIP and client<->Internet.
 
 Exit status is non-zero if any check fails. End-to-end DNS resolution and
-DHCP leases through the CARP VIP are pending #16 and are not checked.
+DHCP leases through the CARP VIP are verified separately by M3 #16
+(playbooks/verify-services.yml and snapshot services-ready).
 EOF
 }
 
@@ -155,7 +156,7 @@ check_wget lab-client https://example.com/
 
 echo
 printf 'Summary: %d passed, %d failed\n' "$PASSED" "$FAILED"
-echo "Note: end-to-end DNS resolution and DHCP leases through the CARP VIP are pending #16; not checked here."
+echo "Note: DNS resolution and DHCP leases through the CARP VIP are covered by M3 #16 (verify-services.yml; snapshot services-ready)."
 if (( FAILED > 0 )); then
   echo "Connectivity matrix: FAIL"
   exit 1

@@ -1,0 +1,270 @@
+---
+# M3 #16 "services-ready": Kea DHCP HA, DNS Resolver and outbound NAT to the
+# WAN CARP VIP on the HA pair, propagated by XMLRPC.
+#
+# fw1 (CARP MASTER) owns the writes. Once the hasync flags below are enabled,
+# every write_config on fw1 starts an XMLRPC sync, and the guarded
+# pfsense_rewrite_config at the end forces one final push when fw2 is missing
+# state. On the way to fw2, rc.filter_synchronize rewrites the Kea HA settings:
+# role primary->standby, localip/remoteip and localport/remoteport swapped,
+# remotename = fw1 localname, localname/tls/certificates dropped.
+#
+# Kea HA peers talk over TCP 8765 (kea_defaults('listenport') in
+# /usr/local/pfSense/include/www/services_dhcp.inc). pfSense does not add a
+# firewall rule for it, so the SYNC interface needs an explicit pass rule.
+#
+# Idempotence: a rerun on a settled pair reports changed=0. The phpshell tasks
+# run with check_mode: false but only write when their dry-run flag is false,
+# and pfsense_rewrite_config (always changed) is guarded.
+- name: Services on the primary - Kea HA, DNS and WAN VIP NAT
+  hosts: fw1
+  gather_facts: false
+  become: true
+  vars:
+    svc_lan_vip: 10.10.20.254
+    svc_wan_vip: 10.10.10.254
+    svc_dhcp_from: 10.10.20.150
+    svc_dhcp_to: 10.10.20.199
+    svc_kea_localip: 172.16.20.1
+    svc_kea_remoteip: 172.16.20.2
+    svc_kea_rule: HA Kea DHCP SYNC
+    svc_nat_descr: HA outbound NAT to WAN CARP VIP
+    svc_dns_host: web
+    svc_dns_domain: lab.local
+    svc_dns_ip: 10.10.20.10
+  tasks:
+    - name: Enable the DHCP, NAT and DNS Resolver synchronization
+      pfsensible.core.pfsense_hasync:
+        # Omitted options preserve the pfsync and XMLRPC settings of #15.
+        synchronizedhcpd: true
+        synchronizenat: true
+        synchronizednsforwarder: true
+      register: svc_hasync
+
+    - name: Allow Kea DHCP HA on the SYNC interface
+      pfsensible.core.pfsense_rule:
+        name: "{{ svc_kea_rule }}"
+        interface: opt1
+        action: pass
+        ipprotocol: inet
+        protocol: tcp
+        source: "NET:opt1"
+        destination: "IP:opt1"
+        destination_port: "8765"
+        state: present
+      register: svc_kea_rule_result
+
+    - name: Use the Kea DHCP backend
+      pfsensible.core.pfsense_phpshell:
+        # No module manages dhcpbackend (System > Advanced > Networking).
+        # The page saves it, then calls services_dhcpd_configure().
+        cmd: |
+          $dry_run = {{ ansible_check_mode | ternary('true', 'false') }};
+          $ansible_changed = (config_get_path('dhcpbackend', 'isc') !== 'kea');
+          if ($ansible_changed && !$dry_run) {
+              require_once('services.inc');
+              config_set_path('dhcpbackend', 'kea');
+              write_config('ansible: use the Kea DHCP backend');
+              services_dhcpd_configure();
+          }
+      check_mode: false
+      register: svc_kea_backend
+
+    - name: Configure the LAN DHCP pool, advertising the LAN CARP VIP
+      pfsensible.core.pfsense_dhcp_server:
+        interface: lan
+        enable: true
+        range_from: "{{ svc_dhcp_from }}"
+        range_to: "{{ svc_dhcp_to }}"
+        gateway: "{{ svc_lan_vip }}"
+        dnsserver:
+          - "{{ svc_lan_vip }}"
+      register: svc_dhcp
+
+    - name: Configure the Kea DHCPv4 HA pair on the primary
+      pfsensible.core.pfsense_dhcp_ha:
+        ipprotocol: inet
+        enable: true
+        role: primary
+        # Names are per node (the sync does not copy localname): use the
+        # hostnames so fw2's synced settings are consistent without a second
+        # write. Ports stay unset and default to 8765.
+        localname: fw1
+        remotename: fw2
+        localip: "{{ svc_kea_localip }}"
+        remoteip: "{{ svc_kea_remoteip }}"
+      register: svc_dhcp_ha
+
+    - name: Allow manual outbound NAT rules while keeping the automatic ones
+      pfsensible.core.pfsense_phpshell:
+        # pfsense_nat_outbound does not change nat/outbound/mode. Hybrid keeps
+        # the automatic rules and prepends the manual ones, so nothing else is
+        # disturbed.
+        cmd: |
+          $dry_run = {{ ansible_check_mode | ternary('true', 'false') }};
+          $ansible_changed = (config_get_path('nat/outbound/mode', 'automatic') !== 'hybrid');
+          if ($ansible_changed && !$dry_run) {
+              config_set_path('nat/outbound/mode', 'hybrid');
+              write_config('ansible: hybrid outbound NAT mode');
+          }
+      check_mode: false
+      register: svc_nat_mode
+
+    - name: Translate LAN traffic to the WAN CARP VIP
+      pfsensible.core.pfsense_nat_outbound:
+        descr: "{{ svc_nat_descr }}"
+        interface: wan
+        ipprotocol: inet
+        source: 10.10.20.0/24
+        destination: any
+        # The VIP address is resolved to its subnet entry, so the rule tracks
+        # the VIP instead of a hard-coded address.
+        address: "{{ svc_wan_vip }}"
+        state: present
+      register: svc_nat_rule
+
+    - name: Load the NAT changes
+      pfsensible.core.pfsense_phpshell:
+        # pfsense_nat_outbound only writes config.xml: apply like the page's
+        # Apply button does.
+        cmd: |
+          $dry_run = {{ ansible_check_mode | ternary('true', 'false') }};
+          if (!$dry_run) {
+              require_once('filter.inc');
+              filter_configure();
+          }
+      check_mode: false
+      when: (svc_nat_mode is changed) or (svc_nat_rule is changed)
+
+    - name: Serve DNS on the LAN CARP VIP and override the web host
+      pfsensible.core.pfsense_dns_resolver:
+        # preserve keeps the existing overrides while adding ours.
+        preserve: true
+        active_interface:
+          - "{{ svc_lan_vip }}"
+          # The module requires Localhost or All when pfSense uses the
+          # resolver itself (system/dnslocalhost is not remote).
+          - lo0
+        hosts:
+          - host: "{{ svc_dns_host }}"
+            domain: "{{ svc_dns_domain }}"
+            ip: "{{ svc_dns_ip }}"
+            descr: M3 services-ready web host
+      register: svc_resolver
+
+    - name: Read the state already present on the secondary
+      pfsensible.core.pfsense_config_info:
+        paths:
+          - kea/ha/role
+          - dhcpd/lan/range/from
+          - nat/outbound/rule
+          - unbound/hosts
+      delegate_to: fw2
+      register: svc_fw2_before
+
+    - name: Decide whether a configuration sync is needed
+      ansible.builtin.set_fact:
+        svc_sync_needed: >-
+          {{ (svc_hasync is changed) or (svc_kea_rule_result is changed) or
+             (svc_kea_backend is changed) or (svc_dhcp is changed) or
+             (svc_dhcp_ha is changed) or (svc_nat_mode is changed) or
+             (svc_nat_rule is changed) or (svc_resolver is changed) or
+             ((svc_fw2_before.config['kea/ha/role'] | default('', true) | string) != 'standby') or
+             ((svc_fw2_before.config['dhcpd/lan/range/from'] | default('', true) | string) != svc_dhcp_from) or
+             ((svc_fw2_before.config['nat/outbound/rule'] | default([], true)
+               | selectattr('descr', 'defined') | selectattr('descr', 'equalto', svc_nat_descr)
+               | list | length) == 0) or
+             ((svc_fw2_before.config['unbound/hosts'] | default([], true)
+               | selectattr('host', 'defined') | selectattr('host', 'equalto', svc_dns_host)
+               | list | length) == 0) }}
+
+    # write_config starts the XMLRPC sync on fw1; nothing is written in check mode.
+    - name: Trigger the XMLRPC configuration sync
+      pfsensible.core.pfsense_rewrite_config:
+      when: svc_sync_needed | bool
+
+    - name: Poll the synchronized Kea HA and LAN DHCP settings on fw2
+      pfsensible.core.pfsense_config_info:
+        paths:
+          - kea/ha/role
+          - kea/ha/localip
+          - kea/ha/remoteip
+          - dhcpd/lan/range/from
+          - dhcpd/lan/range/to
+      delegate_to: fw2
+      register: svc_fw2_after
+      until: >-
+        (svc_fw2_after.config['kea/ha/role'] | default('', true) | string) == 'standby' and
+        (svc_fw2_after.config['kea/ha/localip'] | default('', true) | string) == svc_kea_remoteip and
+        (svc_fw2_after.config['dhcpd/lan/range/from'] | default('', true) | string) == svc_dhcp_from
+      retries: 15
+      delay: 2
+      changed_when: false
+      failed_when: false
+      when: not ansible_check_mode
+
+    - name: Assert the secondary received the standby HA settings and the pool
+      ansible.builtin.assert:
+        that:
+          - (svc_fw2_after.config['kea/ha/role'] | default('', true) | string) == 'standby'
+          - (svc_fw2_after.config['kea/ha/localip'] | default('', true) | string) == svc_kea_remoteip
+          - (svc_fw2_after.config['kea/ha/remoteip'] | default('', true) | string) == svc_kea_localip
+          - (svc_fw2_after.config['dhcpd/lan/range/from'] | default('', true) | string) == svc_dhcp_from
+          - (svc_fw2_after.config['dhcpd/lan/range/to'] | default('', true) | string) == svc_dhcp_to
+        fail_msg: >-
+          fw2 did not receive the Kea HA standby settings or the LAN pool:
+          role={{ svc_fw2_after.config['kea/ha/role'] | default('') }},
+          localip={{ svc_fw2_after.config['kea/ha/localip'] | default('') }},
+          remoteip={{ svc_fw2_after.config['kea/ha/remoteip'] | default('') }},
+          range={{ svc_fw2_after.config['dhcpd/lan/range/from'] | default('') }}-{{ svc_fw2_after.config['dhcpd/lan/range/to'] | default('') }}.
+      when: not ansible_check_mode
+
+- name: Kea DHCP backend on the secondary
+  hosts: fw2
+  gather_facts: false
+  become: true
+  tasks:
+    # The fw1 rewrite_config triggers XMLRPC sync in the background; its
+    # arrival can overlap this node-local setting and overwrite it with the
+    # synced config (dhcpbackend is not synchronized). Wait once when a sync
+    # was actually triggered, then set the backend so it stays.
+    - name: Let a triggered XMLRPC sync finish before the node-local backend change
+      ansible.builtin.pause:
+        seconds: 6
+      when: hostvars['fw1']['svc_sync_needed'] | default(false) | bool
+
+    - name: Use the Kea DHCP backend
+      pfsensible.core.pfsense_phpshell:
+        # dhcpbackend is a node setting and is not synchronized. It runs after
+        # the sync above, so services_dhcpd_configure() loads the HA standby
+        # configuration fw2 just received.
+        cmd: |
+          $dry_run = {{ ansible_check_mode | ternary('true', 'false') }};
+          $ansible_changed = (config_get_path('dhcpbackend', 'isc') !== 'kea');
+          if ($ansible_changed && !$dry_run) {
+              require_once('services.inc');
+              config_set_path('dhcpbackend', 'kea');
+              write_config('ansible: use the Kea DHCP backend');
+              services_dhcpd_configure();
+          }
+      check_mode: false
+
+- name: Services configuration and runtime on both nodes
+  hosts: firewalls
+  gather_facts: false
+  become: true
+  vars:
+    svc_lan_vip: 10.10.20.254
+    svc_wan_vip: 10.10.10.254
+    svc_dhcp_from: 10.10.20.150
+    svc_dhcp_to: 10.10.20.199
+    svc_kea_rule: HA Kea DHCP SYNC
+    svc_nat_descr: HA outbound NAT to WAN CARP VIP
+    svc_dns_host: web
+    svc_dns_domain: lab.local
+    svc_dns_ip: 10.10.20.10
+  tasks:
+    - name: Verify the services configuration and runtime
+      ansible.builtin.include_tasks: tasks/verify-services.yml
+      # Runtime state is only asserted after a real apply, like ha-carp.yml.
+      when: not ansible_check_mode

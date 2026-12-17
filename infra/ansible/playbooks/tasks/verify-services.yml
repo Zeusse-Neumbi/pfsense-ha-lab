@@ -1,0 +1,172 @@
+---
+# Read-only service assertions, shared by services-ready.yml and
+# verify-services.yml. The caller sets the svc_* variables (see the playbooks).
+# No task writes configuration or restarts a service; every check is an
+# assertion with an explicit failure message.
+- name: Read the services configuration
+  pfsensible.core.pfsense_config_info:
+    paths:
+      - dhcpbackend
+      - kea/ha/enable
+      - kea/ha/role
+      - kea/ha/localip
+      - kea/ha/remoteip
+      - kea/ha/remotename
+      - dhcpd/lan/enable
+      - dhcpd/lan/range/from
+      - dhcpd/lan/range/to
+      - dhcpd/lan/gateway
+      - dhcpd/lan/dnsserver
+      - nat/outbound/mode
+      - nat/outbound/rule
+      - unbound/active_interface
+      - unbound/hosts
+      - hasync/synchronizedhcpd
+      - hasync/synchronizenat
+      - hasync/synchronizednsforwarder
+  register: svc_config
+
+- name: Assert the Kea backend, HA role and peer addresses
+  vars:
+    expected_role: "{{ 'primary' if inventory_hostname == 'fw1' else 'standby' }}"
+    expected_localip: "{{ '172.16.20.1' if inventory_hostname == 'fw1' else '172.16.20.2' }}"
+    expected_remoteip: "{{ '172.16.20.2' if inventory_hostname == 'fw1' else '172.16.20.1' }}"
+    expected_remotename: "{{ 'fw2' if inventory_hostname == 'fw1' else 'fw1' }}"
+  ansible.builtin.assert:
+    that:
+      - (svc_config.config.dhcpbackend | default('', true) | string) == 'kea'
+      # An empty element means enabled; a missing path gives null.
+      - svc_config.config['kea/ha/enable'] is not none
+      - (svc_config.config['kea/ha/role'] | default('', true) | string) == expected_role
+      - (svc_config.config['kea/ha/localip'] | default('', true) | string) == expected_localip
+      - (svc_config.config['kea/ha/remoteip'] | default('', true) | string) == expected_remoteip
+      - (svc_config.config['kea/ha/remotename'] | default('', true) | string) == expected_remotename
+    fail_msg: >-
+      Kea HA mismatch on {{ inventory_hostname }}:
+      backend={{ svc_config.config.dhcpbackend | default('') }},
+      role={{ svc_config.config['kea/ha/role'] | default('') }} (expected {{ expected_role }}),
+      localip={{ svc_config.config['kea/ha/localip'] | default('') }} (expected {{ expected_localip }}),
+      remoteip={{ svc_config.config['kea/ha/remoteip'] | default('') }} (expected {{ expected_remoteip }}),
+      remotename={{ svc_config.config['kea/ha/remotename'] | default('') }} (expected {{ expected_remotename }}).
+
+- name: Assert the LAN DHCP pool advertises the LAN CARP VIP
+  ansible.builtin.assert:
+    that:
+      - svc_config.config['dhcpd/lan/enable'] is not none
+      - (svc_config.config['dhcpd/lan/range/from'] | default('', true) | string) == svc_dhcp_from
+      - (svc_config.config['dhcpd/lan/range/to'] | default('', true) | string) == svc_dhcp_to
+      - (svc_config.config['dhcpd/lan/gateway'] | default('', true) | string) == svc_lan_vip
+      - svc_lan_vip in (svc_config.config['dhcpd/lan/dnsserver'] | default([], true))
+    fail_msg: >-
+      LAN DHCP scope mismatch on {{ inventory_hostname }}:
+      enable={{ svc_config.config['dhcpd/lan/enable'] is not none }},
+      range={{ svc_config.config['dhcpd/lan/range/from'] | default('') }}-{{ svc_config.config['dhcpd/lan/range/to'] | default('') }}
+      (expected {{ svc_dhcp_from }}-{{ svc_dhcp_to }}),
+      gateway={{ svc_config.config['dhcpd/lan/gateway'] | default('') }} (expected {{ svc_lan_vip }}),
+      dns={{ svc_config.config['dhcpd/lan/dnsserver'] | default([]) }}.
+
+- name: Assert the outbound NAT mode and the WAN CARP VIP rule
+  vars:
+    nat_rules: "{{ svc_config.config['nat/outbound/rule'] | default([], true) }}"
+    wan_vip_rules: >-
+      {{ nat_rules | selectattr('descr', 'defined')
+         | selectattr('descr', 'equalto', svc_nat_descr) | list }}
+    wan_vip_rule: "{{ wan_vip_rules[0] if wan_vip_rules | length == 1 else {} }}"
+  ansible.builtin.assert:
+    that:
+      - (svc_config.config['nat/outbound/mode'] | default('', true) | string) == 'hybrid'
+      - wan_vip_rules | length == 1
+      - (wan_vip_rule.interface | default('')) == 'wan'
+      - (wan_vip_rule.target | default('')) == svc_wan_vip
+      - (wan_vip_rule.source.network | default('')) == '10.10.20.0/24'
+      - wan_vip_rule.destination is defined
+    fail_msg: >-
+      Outbound NAT mismatch on {{ inventory_hostname }}:
+      mode={{ svc_config.config['nat/outbound/mode'] | default('') }} (expected hybrid),
+      {{ wan_vip_rules | length }} rule(s) "{{ svc_nat_descr }}" (expected 1),
+      target={{ wan_vip_rule.target | default('') }} (expected {{ svc_wan_vip }}).
+
+- name: Assert the DNS Resolver serves the LAN VIP and the host override
+  vars:
+    web_hosts: >-
+      {{ svc_config.config['unbound/hosts'] | default([], true)
+         | selectattr('host', 'defined') | selectattr('host', 'equalto', svc_dns_host) | list }}
+    web_host: "{{ web_hosts[0] if web_hosts | length == 1 else {} }}"
+  ansible.builtin.assert:
+    that:
+      - "'lo0' in (svc_config.config['unbound/active_interface'] | default('', true) | string)"
+      - web_hosts | length == 1
+      - (web_host.domain | default('')) == svc_dns_domain
+      - (web_host.ip | default('')) == svc_dns_ip
+    fail_msg: >-
+      DNS Resolver mismatch on {{ inventory_hostname }}:
+      active_interface={{ svc_config.config['unbound/active_interface'] | default('') }} (lo0 required),
+      {{ web_hosts | length }} override(s) for {{ svc_dns_host }}.{{ svc_dns_domain }}
+      (expected 1 to {{ svc_dns_ip }}).
+
+- name: Assert the DHCP, NAT and DNS Resolver sync flags on the primary
+  ansible.builtin.assert:
+    that:
+      - (svc_config.config['hasync/synchronizedhcpd'] | default('', true) | string) == 'on'
+      - (svc_config.config['hasync/synchronizenat'] | default('', true) | string) == 'on'
+      - (svc_config.config['hasync/synchronizednsforwarder'] | default('', true) | string) == 'on'
+    fail_msg: >-
+      hasync flags on fw1: dhcpd={{ svc_config.config['hasync/synchronizedhcpd'] | default('') }},
+      nat={{ svc_config.config['hasync/synchronizenat'] | default('') }},
+      dnsforwarder={{ svc_config.config['hasync/synchronizednsforwarder'] | default('') }}
+      (expected on/on/on).
+  when: inventory_hostname == 'fw1'
+
+- name: Collect the runtime state (read-only commands)
+  ansible.builtin.shell:
+    cmd: |
+      echo "== pf-sr"; pfctl -sr
+      echo "== pf-sn"; pfctl -sn
+      echo "== kea"; /usr/local/sbin/keactrl status
+      echo "== sockets"; sockstat -4l
+      echo "== unbound"; grep '^interface:' /var/unbound/unbound.conf
+      echo "== drill"; drill @{{ svc_lan_vip }} {{ svc_dns_host }}.{{ svc_dns_domain }} A
+  register: svc_runtime
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: not ansible_check_mode
+
+- name: Assert the loaded rules, the Kea HA listener and the DNS answers
+  vars:
+    # 2.7.x/8.x one-label form vs 2.9.2 tags=user_rule + descr form.
+    kea_rule_label_re: >-
+      {{ ['label "USER_RULE: ' ~ (svc_kea_rule | regex_escape) ~ '"',
+          'label "tags=user_rule" label "descr=' ~ (svc_kea_rule | regex_escape) ~ '"']
+         | join('|') }}
+    kea_rule_lines: >-
+      {{ svc_runtime.stdout_lines | default([])
+         | select('search', kea_rule_label_re) | list }}
+    kea_rule_line: "{{ kea_rule_lines[0] if kea_rule_lines | length > 0 else '' }}"
+    wan_vip_nat_lines: >-
+      {{ svc_runtime.stdout_lines | default([])
+         | select('search', '^nat on ') | select('search', '10\.10\.20\.0/24')
+         | select('search', '10\.10\.10\.254') | list }}
+  ansible.builtin.assert:
+    that:
+      - kea_rule_lines | length == 1
+      - kea_rule_line is search('^pass in ')
+      - kea_rule_line is search(' on (vtnet2|opt1) ')
+      - kea_rule_line is search(' inet proto tcp ')
+      - kea_rule_line is search(' port = 8765 ')
+      - kea_rule_line is search(kea_rule_label_re)
+      - wan_vip_nat_lines | length >= 1
+      - svc_runtime.stdout is search('DHCPv4 server:\\s+active')
+      - svc_runtime.stdout is search(':8765\s')
+      - svc_runtime.stdout is search('interface:\s*' ~ (svc_lan_vip | regex_escape))
+      - svc_runtime.stdout is search('interface:\s*127\.0\.0\.1')
+      - svc_runtime.stdout is search('IN\s+A\s+' ~ (svc_dns_ip | regex_escape))
+    fail_msg: >-
+      Runtime mismatch on {{ inventory_hostname }}:
+      {{ kea_rule_lines | length }} Kea SYNC rule(s) (expected 1),
+      {{ wan_vip_nat_lines | length }} WAN VIP NAT rule(s) (expected >=1),
+      Kea active={{ svc_runtime.stdout is search('DHCPv4 server:\\s+active') }},
+      TCP 8765 listener={{ svc_runtime.stdout is search(':8765\s') }},
+      Unbound on VIP={{ svc_runtime.stdout is search('interface: ' ~ (svc_lan_vip | regex_escape)) }},
+      {{ svc_dns_host }}.{{ svc_dns_domain }}={{ svc_dns_ip }} via drill={{ svc_runtime.stdout is search('IN\s+A\s+' ~ (svc_dns_ip | regex_escape)) }}.
+  when: not ansible_check_mode

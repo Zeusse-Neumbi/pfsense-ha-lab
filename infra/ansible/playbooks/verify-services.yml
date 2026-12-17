@@ -1,0 +1,21 @@
+---
+# Read-only verification of the services applied by services-ready.yml:
+# Kea DHCP HA, LAN pool, DNS Resolver and outbound NAT to the WAN CARP VIP.
+# This playbook never writes; run it after services-ready.yml (or on its own).
+- name: Services-ready - read-only verification
+  hosts: firewalls
+  gather_facts: false
+  become: true
+  vars:
+    svc_lan_vip: 10.10.20.254
+    svc_wan_vip: 10.10.10.254
+    svc_dhcp_from: 10.10.20.150
+    svc_dhcp_to: 10.10.20.199
+    svc_kea_rule: HA Kea DHCP SYNC
+    svc_nat_descr: HA outbound NAT to WAN CARP VIP
+    svc_dns_host: web
+    svc_dns_domain: lab.local
+    svc_dns_ip: 10.10.20.10
+  tasks:
+    - name: Verify the services configuration and runtime
+      ansible.builtin.include_tasks: tasks/verify-services.yml
