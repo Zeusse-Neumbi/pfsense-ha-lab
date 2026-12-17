@@ -109,8 +109,12 @@ What the bootstrap does, in order:
 3. (Re)writes and applies the persistent IP-forwarding sysctl.
 4. Runs `LAB_CONFIRM=YES cloud-nat.sh --apply`: validates the NAT
    source with `nft -c -f`, installs `cloud-nat.nft`, `cloud-nat-load.sh`
-   and `pfsense-ha-lab-nat.service` under `/etc`, then daemon-reloads,
-   enables and reload-or-restarts the unit (masquerade for `10.10.10.0/24`
+   and `pfsense-ha-lab-nat.service` under `/etc` only when they changed,
+   daemon-reloads only if the unit changed, enables the unit and
+   reload-or-restarts it only when something changed or it is inactive (an
+   unchanged active service is left alone, preserving live nft counters for
+   the diagnostic snapshot; force a reload after editing the sources with
+   `systemctl reload pfsense-ha-lab-nat.service`) (masquerade for `10.10.10.0/24`
    to non-lab destinations excluding multicast in table `inet labnat` and
    in iptables-nft nat POSTROUTING, plus the FORWARD accepts, persisted
    across reboots). The distro `nftables.service` stays disabled; only our
