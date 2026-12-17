@@ -1,0 +1,6 @@
+run_id=20261217T123100Z-e01-r01
+steady_state=PASS checks_pass=17 checks_fail=0 status=steady-state: OK (all checks passed) duration_s=19.9
+create_ok=True create_latency_s=1.609 create_polls=5
+remove_ok=True remove_latency_s=1.569 remove_polls=4
+carp_before=vhid2=MASTER(b1/s1) vhid1=MASTER(b1/s1) / vhid2=BACKUP(b1/s101) vhid1=BACKUP(b1/s101)
+carp_after=vhid2=MASTER(b1/s1) vhid1=MASTER(b1/s1) / vhid2=BACKUP(b1/s101) vhid1=BACKUP(b1/s101)

@@ -1,0 +1,18 @@
+# E01 CARP/pfsync/Kea state snapshot (run 20261217T123417Z-e01-r03)
+== before ==
+fw1 roles: vhid2=MASTER(b1/s1) vhid1=MASTER(b1/s1)
+fw1 pfsync_ids: 00000001 00000002
+fw1 kea: DHCPv4 server: active | DHCPv6 server: inactive | DHCP DDNS: inactive | 3
+fw2 roles: vhid2=BACKUP(b1/s101) vhid1=BACKUP(b1/s101)
+fw2 pfsync_ids: 00000001 00000002
+fw2 kea: DHCPv4 server: active | DHCPv6 server: inactive | DHCP DDNS: inactive | 3
+== after_create ==
+fw1 roles: vhid2=MASTER(b1/s1) vhid1=MASTER(b1/s1)
+fw2 roles: vhid2=BACKUP(b1/s101) vhid1=BACKUP(b1/s101)
+== after_remove ==
+fw1 roles: vhid2=MASTER(b1/s1) vhid1=MASTER(b1/s1)
+fw1 pfsync_ids: 00000001 00000002
+fw1 kea: DHCPv4 server: active | DHCPv6 server: inactive | DHCP DDNS: inactive | 3
+fw2 roles: vhid2=BACKUP(b1/s101) vhid1=BACKUP(b1/s101)
+fw2 pfsync_ids: 00000001 00000002
+fw2 kea: DHCPv4 server: active | DHCPv6 server: inactive | DHCP DDNS: inactive | 3
