@@ -162,7 +162,11 @@ diagnose_packet_sample() {
     return 0
   fi
   for iface in "${ifaces[@]}"; do
-    timeout 3 tcpdump -nn -l -i "$iface" -c 20 2>&1 &
+    # Prefix every line (packets and tcpdump stderr alike) with the
+    # interface name: both captures share stdout, and sed -u keeps the
+    # output unbuffered so nothing is held back until timeout exits.
+    timeout 3 tcpdump -nn -l -i "$iface" -c 20 2>&1 |
+      sed -u "s/^/[$iface] /" &
     pids+=("$!")
   done
   for pid in "${pids[@]}"; do
