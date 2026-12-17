@@ -52,6 +52,10 @@ Every run directory contains `metadata.json`, validated against
 | `notes` | free text; corrections reference the superseded run here |
 | `artifacts` | array of `{path, sha256}` objects (optional `bytes` integer): every artefact of the run with its SHA-256 |
 
+Optional experiment-scoped fields are set by the collector from environment
+variables when non-empty: `fault` (`FAULT=`, E05 cell: `lan-down`, `wan-down`,
+`sync-down`) and `carp_profile` (`CARP_PROFILE=`, E08 profile: `A`, `B`, `C`).
+
 Additional properties are allowed everywhere for forward compatibility (new
 fields must still be documented when the schema is next revised).
 
