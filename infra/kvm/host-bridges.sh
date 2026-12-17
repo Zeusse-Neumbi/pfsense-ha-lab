@@ -16,10 +16,26 @@
 # Apply (root only, normally via root-bootstrap.sh):
 #   LAB_CONFIRM=YES sudo ./host-bridges.sh --apply
 #
+# It also persists net.ipv4.ip_forward=1 and disables the bridge-netfilter
+# calls (net.bridge.bridge-nf-call-{iptables,ip6tables,arptables}=0) in
+# /etc/sysctl.d/99-pfsense-ha-lab.conf, and writes br_netfilter to
+# /etc/modules-load.d/pfsense-ha-lab.conf so those sysctls exist at boot
+# (systemd-modules-load runs before systemd-sysctl). With br_netfilter
+# loaded, a VM WAN frame from a vnet is traversed twice: a bridged pass
+# (iif br-cloud oif br-cloud) and the real routed pass (iif cloud-shim
+# oif <uplink>). Conntrack/NAT binds during the bridged pass, so the
+# routed packet leaves the uplink un-SNATed (#108).
+#
 # No firewall/NAT rules are configured here; that is M2 (#13).
 set -euo pipefail
 
 SYSCTL_FILE="/etc/sysctl.d/99-pfsense-ha-lab.conf"
+MODULES_LOAD_FILE="/etc/modules-load.d/pfsense-ha-lab.conf"
+BRIDGE_NF_SYSCTLS=(
+  net.bridge.bridge-nf-call-iptables
+  net.bridge.bridge-nf-call-ip6tables
+  net.bridge.bridge-nf-call-arptables
+)
 APPLY=0
 VERIFY_FAILURES=0
 
@@ -42,8 +58,15 @@ nothing (no root required).
                                    ipv4.method/ipv6.method disabled)
     lab-lan-shim  macvlan lan-shim on br-lan, mode bridge, 10.10.20.2/24
     lab-cloud-shim macvlan cloud-shim on br-cloud, mode bridge, 10.10.10.1/24
-  Also persists net.ipv4.ip_forward=1 in /etc/sysctl.d/99-pfsense-ha-lab.conf
-  and verifies afterwards, polling up to ~15s for NetworkManager to settle
+  Also persists net.ipv4.ip_forward=1 and
+  net.bridge.bridge-nf-call-{iptables,ip6tables,arptables}=0 in
+  /etc/sysctl.d/99-pfsense-ha-lab.conf, and br_netfilter in
+  /etc/modules-load.d/pfsense-ha-lab.conf so the bridge-netfilter sysctls
+  exist at boot (systemd-modules-load runs before systemd-sysctl).
+  Bridge-netfilter calls are disabled because br_netfilter traverses a
+  bridge->macvlan cloud-shim frame twice, binding conntrack/NAT to the
+  bridged pass so VM egress leaves un-SNATed (#108).
+  Verifies afterwards, polling up to ~15s for NetworkManager to settle
   and asserting persistent profile properties (bridge.stp/multicast-snooping
   no, macvlan parent/mode/tap, ipv4 addresses/methods, autoconnect yes)
   as well as live state (non-zero exit on mismatch).
@@ -200,14 +223,33 @@ ensure_macvlan() {
 }
 
 write_forwarding() {
+  local key
+  local -a sysctl_args=(net.ipv4.ip_forward=1)
+  for key in "${BRIDGE_NF_SYSCTLS[@]}"; do
+    sysctl_args+=("$key=0")
+  done
   if [[ "$APPLY" == "1" ]]; then
-    printf 'net.ipv4.ip_forward=1\n' > "$SYSCTL_FILE"
+    {
+      printf 'net.ipv4.ip_forward=1\n'
+      for key in "${BRIDGE_NF_SYSCTLS[@]}"; do
+        printf '%s=0\n' "$key"
+      done
+    } > "$SYSCTL_FILE"
     chmod 0644 "$SYSCTL_FILE"
-    printf 'Persisted forwarding in %s\n' "$SYSCTL_FILE"
+    printf 'br_netfilter\n' > "$MODULES_LOAD_FILE"
+    chmod 0644 "$MODULES_LOAD_FILE"
+    printf 'Persisted forwarding and bridge-netfilter disable in %s (+ %s)\n' \
+      "$SYSCTL_FILE" "$MODULES_LOAD_FILE"
   else
-    printf '[check] write "net.ipv4.ip_forward=1" to %s (chmod 0644)\n' "$SYSCTL_FILE"
+    printf '[check] write to %s (chmod 0644):\n' "$SYSCTL_FILE"
+    printf '  net.ipv4.ip_forward=1\n'
+    for key in "${BRIDGE_NF_SYSCTLS[@]}"; do
+      printf '  %s=0\n' "$key"
+    done
+    printf '[check] write "br_netfilter" to %s (chmod 0644)\n' "$MODULES_LOAD_FILE"
   fi
-  run sysctl -w net.ipv4.ip_forward=1
+  run modprobe br_netfilter
+  run sysctl -w "${sysctl_args[@]}"
 }
 
 VERIFY_MESSAGES=()
@@ -325,6 +367,19 @@ verify_once() {
   if ! grep -Fxq 'net.ipv4.ip_forward=1' "$SYSCTL_FILE" 2>/dev/null; then
     fail_verify "persisted forwarding line missing in $SYSCTL_FILE"
   fi
+  for name in "${BRIDGE_NF_SYSCTLS[@]}"; do
+    value="$(sysctl -n "$name" 2>/dev/null || true)"
+    value="${value//[[:space:]]/}"
+    if [[ "$value" != "0" ]]; then
+      fail_verify "sysctl $name is not 0 (got: ${value:-missing})"
+    fi
+    if ! grep -Fxq "$name=0" "$SYSCTL_FILE" 2>/dev/null; then
+      fail_verify "persisted '$name=0' line missing in $SYSCTL_FILE"
+    fi
+  done
+  if ! grep -Fxq 'br_netfilter' "$MODULES_LOAD_FILE" 2>/dev/null; then
+    fail_verify "'br_netfilter' line missing in $MODULES_LOAD_FILE"
+  fi
 
   if [[ "$VERIFY_FAILURES" -eq 0 ]]; then
     return 0
@@ -340,7 +395,7 @@ verify_all() {
   while :; do
     attempt=$((attempt + 1))
     if verify_once; then
-      echo "Verification OK: bridges, shims, NM profiles and forwarding are as expected. (settled after ${attempt} attempt(s))"
+      echo "Verification OK: bridges, shims, NM profiles, forwarding and bridge-netfilter disable are as expected. (settled after ${attempt} attempt(s))"
       return 0
     fi
     if [[ "$SECONDS" -ge "$deadline" ]]; then
@@ -386,7 +441,7 @@ if [[ "$APPLY" == "1" ]]; then
     echo "Refusing to apply without LAB_CONFIRM=YES" >&2
     exit 1
   fi
-  for cmd in nmcli ip sysctl flock sleep; do
+  for cmd in nmcli ip sysctl flock sleep modprobe; do
     if ! command -v "$cmd" >/dev/null 2>&1; then
       echo "Refusing to apply: required command not found: $cmd" >&2
       exit 1

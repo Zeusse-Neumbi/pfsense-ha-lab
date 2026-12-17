@@ -30,38 +30,39 @@ au démarrage.
 - Les NIC pfSense s’attachent aux ponts en type libvirt `bridge`
   (WAN→`br-cloud`, LAN→`br-lan`, SYNC→`br-sync` ; voir les modèles de
   domaine).
-- Le forwarding IP est persisté dans
-  `/etc/sysctl.d/99-pfsense-ha-lab.conf`
-  (`net.ipv4.ip_forward=1`).
+- Le même fichier sysctl persiste `net.ipv4.ip_forward=1` **et** désactive
+  les appels bridge-netfilter
+  (`net.bridge.bridge-nf-call-{iptables,ip6tables,arptables}=0`), et
+  `/etc/modules-load.d/pfsense-ha-lab.conf` charge `br_netfilter` au
+  démarrage (systemd-modules-load s’exécute avant systemd-sysctl, donc les
+  sysctls du pont existent pour être réglés). Les appels bridge-netfilter
+  sont désactivés car br_netfilter fait traverser netfilter deux fois à une
+  trame pont→macvlan cloud-shim — une passe pontée, puis la vraie passe
+  routée : conntrack/NAT se lie à la passe pontée et le paquet routé sort
+  de l’uplink sans SNAT (#108).
 - Ce runbook couvre la persistance des liens/adresses. Le NAT hôte du
   segment cloud est appliqué séparément par `pfsense-ha-lab-nat.service`
-  (`cloud-nat.nft` + `cloud-nat-load.sh`), que
-  `root-bootstrap.sh` installe et active via
-  `LAB_CONFIRM=YES cloud-nat.sh --apply`. Les règles sont limitées au
-  sous-réseau source du labo `10.10.10.0/24` et à une destination hors labo,
-  jamais à l’interface d’entrée/sortie : les paquets des VM peuvent arriver
-  par un chemin netfilter pont/vnet où `oifname` n’évaluait pas à
-  `br-cloud` (ou n’était pas défini), tandis que le trafic Docker/macvlan sur
-  `cloud-shim` continuait de fonctionner (#108). Les destinations intra-labo
-  (`10.10.10.0/24`) et le multicast (`224.0.0.0/4`) sont exclus du NAT
-  par iptables-nft nat POSTROUTING, unique chemin NAT : gardes RETURN,
-  puis SNAT explicite `--to-source` de l’IPv4 de l’uplink de la route par
-  défaut (`ip -4 route get 1.1.1.1`) pour `10.10.10.0/24`. MASQUERADE
-  n’est pas utilisée : sa sélection de source par route/interface échouait
-  sur le chemin d’entrée pont/vnet (son compteur augmentait alors que la
-  source sur le fil restait `10.10.10.11`), tandis que le SNAT explicite
-  force la réécriture. Le dispatcher NetworkManager
+  (`cloud-nat.nft` + `cloud-nat-load.sh`), que `root-bootstrap.sh` installe
+  et active via `LAB_CONFIRM=YES cloud-nat.sh --apply`. Les règles sont
+  limitées au sous-réseau source du labo `10.10.10.0/24` et à une
+  destination hors labo, jamais à l’interface d’entrée/sortie. Les
+  destinations intra-labo (`10.10.10.0/24`) et le multicast
+  (`224.0.0.0/4`) sont exclus du NAT par iptables-nft nat POSTROUTING,
+  unique chemin NAT : gardes RETURN, puis SNAT explicite `--to-source` de
+  l’IPv4 de l’uplink de la route par défaut (`ip -4 route get 1.1.1.1`)
+  pour `10.10.10.0/24`. Le dispatcher NetworkManager
   `90-pfsense-ha-lab-nat` recharge l’unité sur `up`, `dhcp4-change` ou
   `connectivity-change` de l’uplink, donc un nouveau bail DHCP remplace
-  l’ancienne source SNAT. Une chaîne postrouting native dans la table
-  `inet labnat` court-circuitait le chemin iptables-nft pour la sortie des
-  VM, donc la table nft ne fournit plus que les acceptations forward et
-  les compteurs de diagnostic (`nft list table inet labnat`, #108). Il
-  s’agit uniquement d’un sous-réseau RFC1918 contrôlé par le labo. L’unité garantit aussi, de façon idempotente, des règles
-  iptables ACCEPT dans FORWARD (sortie vers des destinations hors labo,
-  retour établi) fondées sur le même sous-réseau, donc le montage fonctionne
-  même si la politique FORWARD est DROP ; aucune chaîne n’est vidée ni
-  réécrite.
+  l’ancienne source SNAT. Le chargeur ré-affirme `bridge-nf-call-*=0` à
+  chaque chargement/rechargement, ce qui a été vérifié en direct comme
+  rétablissant la sortie des VM (ping, TCP et DNS depuis FW1/FW2). La
+  table nft ne fournit plus que les acceptations forward et les compteurs
+  de diagnostic (`nft list table inet labnat`, #108). Il s’agit uniquement
+  d’un sous-réseau RFC1918 contrôlé par le labo. L’unité garantit aussi, de
+  façon idempotente, des règles iptables ACCEPT dans FORWARD (sortie vers
+  des destinations hors labo, retour établi) fondées sur le même
+  sous-réseau, donc le montage fonctionne même si la politique FORWARD est
+  DROP ; aucune chaîne n’est vidée ni réécrite.
 
 ```
 fw1/fw2 virtio NICs ── br-cloud ── cloud-shim 10.10.10.1 (NAT hôte)
@@ -105,7 +106,7 @@ Compromis de sécurité, dit clairement :
   mot de passe. La parade est procédurale — le script est relu comme du
   code (via PR) avant de pouvoir changer, il est idempotent, il
   n’installe que les paquets listés, n’applique que les profils
-  NetworkManager et le réglage sysctl listés, puis vérifie. Si le
+  NetworkManager et les réglages sysctl listés, puis vérifie. Si le
   checkout devenait un jour inscriptible par des utilisateurs non
   fiables, cette entrée sudoers devrait être supprimée/re-délimitée.
 
@@ -121,7 +122,9 @@ Ce que fait le bootstrap, dans l’ordre :
    à jour les cinq profils NetworkManager s’ils manquent ou sont
    inactifs, puis les active ; les profils déjà actifs restent
    intacts).
-3. (Ré)écrit et applique le sysctl de forwarding IP persistant.
+3. (Ré)écrit et applique les sysctls persistants de forwarding IP et de
+   désactivation du bridge-netfilter, plus l’entrée `br_netfilter` dans
+   modules-load.d.
 4. Exécute `LAB_CONFIRM=YES cloud-nat.sh --apply` : valide la source
    NAT avec `nft -c -f`, installe `cloud-nat.nft`, `cloud-nat-load.sh`,
    `90-pfsense-ha-lab-nat` et `pfsense-ha-lab-nat.service` sous `/etc`
@@ -220,6 +223,9 @@ ip -4 addr show dev br-sync          # aucune ligne "inet", jamais
 cat /sys/class/net/br-lan/bridge/stp_state            # 0
 cat /sys/class/net/br-lan/bridge/multicast_snooping   # 0
 sysctl net.ipv4.ip_forward           # = 1
+sysctl net.bridge.bridge-nf-call-iptables net.bridge.bridge-nf-call-ip6tables \
+       net.bridge.bridge-nf-call-arptables           # tous = 0
+cat /etc/modules-load.d/pfsense-ha-lab.conf         # br_netfilter
 grep . /etc/sysctl.d/99-pfsense-ha-lab.conf
 
 # NAT hôte (M2 #13, #108) : iptables-nft assure le NAT ; notre table nft
@@ -274,12 +280,15 @@ cinq profils `lab-*` (stockés sous
 `/etc/NetworkManager/system-connections/`), recréant
 `br-lan`/`br-sync`/`br-cloud` et les deux shims macvlan avec leurs
 adresses (sous réserve de la remarque sur la porteuse ci-dessus),
-systemd applique `/etc/sysctl.d/99-pfsense-ha-lab.conf`, et
-`pfsense-ha-lab-nat.service` recharge la table `inet labnat` et ré-assure les
-règles iptables-nft nat/FORWARD. Relancer les commandes de
-vérification ci-dessus après chaque redémarrage, avant de démarrer les
-domaines. La persistance du *réseau* ne démarre pas les domaines
-libvirt eux-mêmes ; les démarrer explicitement comme d’habitude.
+`/etc/modules-load.d/pfsense-ha-lab.conf` charge `br_netfilter` avant que
+systemd n’applique `/etc/sysctl.d/99-pfsense-ha-lab.conf` (forwarding
+actif, appels bridge-netfilter désactivés), et
+`pfsense-ha-lab-nat.service` recharge la table `inet labnat` et ré-assure
+les règles iptables-nft nat/FORWARD (en ré-affirmant aussi les appels
+bridge-netfilter désactivés). Relancer les commandes de vérification
+ci-dessus après chaque redémarrage, avant de démarrer les domaines. La
+persistance du *réseau* ne démarre pas les domaines libvirt eux-mêmes ;
+les démarrer explicitement comme d’habitude.
 
 Statut : il s’agit encore d’une attente — depuis l’application des
 profils NetworkManager en M1, aucun test réel de persistance au
@@ -302,7 +311,8 @@ sudo systemctl daemon-reload
 sudo nft delete table inet labnat      # --cleanup l’a fait ; ignorer si absente
 sudo nmcli connection delete lab-lan-shim lab-cloud-shim \
   lab-br-lan lab-br-sync lab-br-cloud
-sudo rm /etc/sysctl.d/99-pfsense-ha-lab.conf
+sudo rm /etc/sysctl.d/99-pfsense-ha-lab.conf \
+  /etc/modules-load.d/pfsense-ha-lab.conf
 sudo sysctl -w net.ipv4.ip_forward=0   # seulement pour revenir au défaut
 ```
 

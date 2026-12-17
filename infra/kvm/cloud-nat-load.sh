@@ -6,30 +6,28 @@
 # pfsense-ha-lab-nat.service: ExecStart/ExecReload run it with no argument,
 # ExecStop runs it with --cleanup.
 #
-# NAT is enforced only by iptables-nft nat POSTROUTING: RETURN for intra-lab
-# and multicast destinations, then explicit SNAT --to-source <uplink IPv4>
-# for the lab source 10.10.10.0/24, never by interface. The uplink IPv4 is
-# the source of the current default route (ip -4 route get 1.1.1.1), derived
-# on every load/reload so a new DHCP lease replaces the old SNAT source; the
+# #108 root cause: with br_netfilter loaded, a VM WAN frame from a vnet is
+# traversed twice by netfilter: a bridged pass (iif/oif br-cloud, TTL 64)
+# and the real routed pass (iif cloud-shim, oif uplink, TTL 63).
+# Conntrack/NAT bound during the bridged pass, but the routed packet left
+# the uplink with source 10.10.10.11, un-SNATed. This loader therefore
+# re-asserts net.bridge.bridge-nf-call-{iptables,ip6tables,arptables}=0 on
+# every load/reload (host-bridges.sh/root-bootstrap.sh persist it).
+#
+# NAT is enforced solely by iptables-nft nat POSTROUTING: RETURN for
+# intra-lab and multicast destinations, then explicit SNAT --to-source
+# <uplink IPv4> for the lab source 10.10.10.0/24. The uplink IPv4 is the
+# source of the current default route (ip -4 route get 1.1.1.1), derived on
+# every load/reload so a new DHCP lease replaces the old SNAT source; the
 # NetworkManager dispatcher installed alongside this script reloads the
-# service when the uplink comes up or changes. MASQUERADE is deliberately
-# not used: its route/interface source selection failed on the bridge/vnet
-# ingress path, where its counter incremented for VM traffic while the wire
-# source stayed 10.10.10.11, whereas container/locally generated
-# 10.10.10.0/24 traffic was translated (issue #108). A native inet
-# postrouting chain in table inet labnat could also shadow iptables-nft for
-# VM egress; the nft table now provides forward accepts and diagnostic
-# counters only, and load refuses it if a postrouting chain reappears, so
-# there is one NAT path.
+# service when the uplink comes up or changes.
 #
 # It never flushes or rewrites Docker/libvirt/UFW chains. For the iptables
 # filter FORWARD chain (which may have policy DROP) it only checks (-C) and,
 # when absent, inserts (-I FORWARD 1) its own ACCEPT rules. The accepts are
 # scoped by the lab subnet 10.10.10.0/24 and destination, never by
-# ingress/egress interface: VM packets can reach the forward hook through a
-# bridge/vnet netfilter path whose interface names did not match (issue #108).
-# Outbound is lab source -> non-lab destination; return is lab destination
-# in conntrack state ESTABLISHED,RELATED.
+# interface. Outbound is lab source -> non-lab destination; return is lab
+# destination in conntrack state ESTABLISHED,RELATED.
 #
 # Rerun/reload after Docker, libvirt or UFW rewrites FORWARD or nat rules if
 # ours are lost.
@@ -41,6 +39,8 @@ NFT="${NFT:-/usr/sbin/nft}"
 IPTABLES="${IPTABLES:-/usr/sbin/iptables}"
 IP_BIN="${IP_BIN:-ip}"
 NFT_FILE="${NFT_FILE:-/etc/pfsense-ha-lab/cloud-nat.nft}"
+BRIDGE_NF_DIR="${BRIDGE_NF_DIR:-/proc/sys/net/bridge}"
+MODPROBE_BIN="${MODPROBE_BIN:-modprobe}"
 IPT_WAIT=5
 LAB_SUBNET="10.10.10.0/24"
 # Uplink IPv4 for SNAT --to-source. LAB_UPLINK_IP overrides the default-route
@@ -53,7 +53,9 @@ Usage: cloud-nat-load.sh [--cleanup | --help]
 
 No argument: validate and load /etc/pfsense-ha-lab/cloud-nat.nft
   (nftables table inet labnat: forward accepts/counters only, no NAT;
-  transactional), then ensure the iptables filter FORWARD ACCEPT rules
+  transactional) after re-asserting net.bridge.bridge-nf-call-*=0 (the
+  br_netfilter double pass is #108's root cause), then ensure the iptables
+  filter FORWARD ACCEPT rules
   for 10.10.10.0/24 lab traffic (outbound to non-lab destinations, and
   established return) and the iptables-nft nat POSTROUTING rules (RETURN
   for intra-lab and multicast destinations, then SNAT --to-source of the
@@ -72,6 +74,33 @@ ipt() {
 
 iptnat() {
   "$IPTABLES" -w "$IPT_WAIT" -t nat "$@"
+}
+
+# Re-assert that the bridge-netfilter calls stay disabled (#108): with
+# br_netfilter loaded a bridge->macvlan cloud-shim frame is traversed twice
+# (bridged pass, then routed pass), so conntrack/NAT binds to the bridged one
+# and the routed packet leaves un-SNATed. Best effort: a missing module or
+# sysctl file must never fail the NAT load.
+disable_bridge_netfilter() {
+  local key file value
+  if [[ ! -d "$BRIDGE_NF_DIR" ]] && command -v "$MODPROBE_BIN" >/dev/null 2>&1; then
+    "$MODPROBE_BIN" br_netfilter >/dev/null 2>&1 || true
+  fi
+  for key in bridge-nf-call-iptables bridge-nf-call-ip6tables bridge-nf-call-arptables; do
+    file="$BRIDGE_NF_DIR/$key"
+    if [[ ! -f "$file" ]]; then
+      echo "warning: $file not present; cannot disable $key" >&2
+      continue
+    fi
+    value="$(cat "$file" 2>/dev/null || true)"
+    if [[ "$value" != "0" ]]; then
+      if ! printf '0\n' > "$file" 2>/dev/null; then
+        echo "warning: cannot write $file" >&2
+        continue
+      fi
+      echo "bridge netfilter disabled: $key (was ${value:-unknown})"
+    fi
+  done
 }
 
 # Add RULE to FORWARD only when `iptables -C` says it is absent.
@@ -207,6 +236,7 @@ load() {
     echo "error: cannot read $NFT_FILE" >&2
     exit 1
   fi
+  disable_bridge_netfilter
   "$NFT" -c -f "$NFT_FILE"
   "$NFT" -f "$NFT_FILE"
   # NAT lives in iptables-nft only; a native postrouting chain here would

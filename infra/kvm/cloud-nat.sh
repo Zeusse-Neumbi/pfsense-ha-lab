@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Install and persist host NAT for the lab: nftables table inet labnat plus
 # two idempotent iptables FORWARD ACCEPT rules for cloud-shim traffic, and the
-# NetworkManager dispatcher that reloads the NAT when the uplink changes.
+# NetworkManager dispatcher that reloads the NAT when the uplink changes. The
+# loader it installs also re-asserts the bridge-netfilter calls disabled
+# (#108), so NAT is not bound to the bridged pass of VM frames.
 #
 # Installs cloud-nat.nft, cloud-nat-load.sh, the
 # 90-pfsense-ha-lab-nat dispatcher and the pfsense-ha-lab-nat.service oneshot
