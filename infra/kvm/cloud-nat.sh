@@ -4,8 +4,11 @@
 #
 # Installs cloud-nat.nft, cloud-nat-load.sh and the pfsense-ha-lab-nat.service
 # oneshot unit, then enables and reloads-or-starts the unit so the rules are
-# active now and at every boot. Normally invoked by root-bootstrap.sh
-# (preferred); this script is not a passwordless-sudo entrypoint on its own.
+# active now and at every boot. Apply is idempotent: files are only installed
+# when they differ from the installed copies, and an unchanged, already active
+# service is not reloaded, so live nft rule counters are preserved for
+# diagnosis. Normally invoked by root-bootstrap.sh (preferred); this script is
+# not a passwordless-sudo entrypoint on its own.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -24,9 +27,13 @@ Usage (root context; sudo resets the environment):
   # or: sudo -i; LAB_CONFIRM=YES /path/to/cloud-nat.sh --apply
 
 --apply: validate cloud-nat.nft, install it with cloud-nat-load.sh and the
-  pfsense-ha-lab-nat.service oneshot unit under /etc, then daemon-reload,
-  enable and reload-or-restart the unit so table inet labnat and the
-  FORWARD ACCEPT rules are active now and after every boot. Requires root
+  pfsense-ha-lab-nat.service oneshot unit under /etc (only files that
+  changed), then daemon-reload if the unit changed, enable the unit and
+  reload-or-restart it only when something changed or it is not active, so
+  table inet labnat and the FORWARD ACCEPT rules are active now and after
+  every boot. Re-running with unchanged files keeps the live nft counters
+  for diagnosis instead of resetting them; force a reload after editing the
+  sources with: systemctl reload pfsense-ha-lab-nat.service. Requires root
   (EUID 0) and LAB_CONFIRM=YES. Preferred entrypoint: root-bootstrap.sh.
 --help:  show this help.
 
@@ -35,7 +42,7 @@ EOF
 }
 
 main() {
-  local cmd src enabled active
+  local cmd src enabled active changed unit_changed
 
   if [[ "$EUID" -ne 0 ]]; then
     echo "error: --apply requires root (EUID 0); run via root-bootstrap.sh" >&2
@@ -47,7 +54,7 @@ main() {
     echo "  (plain 'sudo LAB_CONFIRM=YES ...' does not work: sudo resets the environment)" >&2
     exit 1
   fi
-  for cmd in install systemctl nft bash; do
+  for cmd in install systemctl nft bash cmp; do
     if ! command -v "$cmd" >/dev/null 2>&1; then
       echo "error: required command not found: $cmd" >&2
       exit 1
@@ -87,17 +94,39 @@ main() {
     exit 1
   fi
 
+  # Install only changed or missing files (cmp fails when the destination is
+  # absent), tracking whether anything needs to be (re)loaded.
+  changed=0
+  unit_changed=0
   install -d -m 0755 /etc/pfsense-ha-lab
-  install -m 0644 "$NFT_SRC" "$NFT_DEST"
-  install -m 0755 "$LOADER_SRC" "$LOADER_DEST"
-  install -m 0644 "$UNIT_SRC" "$UNIT_DEST"
+  if ! cmp -s "$NFT_SRC" "$NFT_DEST"; then
+    install -m 0644 "$NFT_SRC" "$NFT_DEST"
+    changed=1
+  fi
+  if ! cmp -s "$LOADER_SRC" "$LOADER_DEST"; then
+    install -m 0755 "$LOADER_SRC" "$LOADER_DEST"
+    changed=1
+  fi
+  if ! cmp -s "$UNIT_SRC" "$UNIT_DEST"; then
+    install -m 0644 "$UNIT_SRC" "$UNIT_DEST"
+    unit_changed=1
+    changed=1
+  fi
 
-  systemctl daemon-reload
+  if [[ "$unit_changed" -eq 1 ]]; then
+    systemctl daemon-reload
+  fi
   systemctl enable "$SERVICE"
   # reload-or-restart: once active this runs ExecReload (transactional nft
   # load, old table kept on failure) instead of stop+start, which would run
-  # ExecStop (cleanup) before the new rules are loaded.
-  systemctl reload-or-restart "$SERVICE"
+  # ExecStop (cleanup) before the new rules are loaded. Skip it when the
+  # installed files are unchanged and the service is already active, so the
+  # nft rule counters survive for the root-bootstrap diagnostic snapshot.
+  if [[ "$changed" -eq 1 ]] || ! systemctl is-active --quiet "$SERVICE"; then
+    systemctl reload-or-restart "$SERVICE"
+  else
+    echo "==> $SERVICE already active with installed files; skipping reload (counters preserved)"
+  fi
 
   echo "==> nft list table inet labnat"
   nft list table inet labnat
