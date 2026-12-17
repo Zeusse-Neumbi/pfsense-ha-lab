@@ -1,0 +1,8 @@
+run_id=20261217T172330Z-e07-r05 url=http://10.10.10.254:8080/
+steady_state=PASS checks_pass=17 checks_fail=0 status=steady-state: OK (all checks passed) duration_s=20.2
+baseline_ok=True marker_ok=True marker_hashes=['ba7faf1a2c401cac']
+outage_failover_s=3.227
+failures_during_fw1_off=1 successes_during_fw1_off=21
+failure_runs=[{"start":1797528234.702,"end":1797528234.702,"count":1,"duration_s":0.0}]
+tail_clean=True final_roles_valid=True
+passed=True
