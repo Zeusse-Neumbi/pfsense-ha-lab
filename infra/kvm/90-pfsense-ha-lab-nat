@@ -1,0 +1,20 @@
+#!/bin/sh
+# NetworkManager dispatcher: reload the lab NAT when the uplink changes.
+#
+# Installed to /etc/NetworkManager/dispatcher.d/90-pfsense-ha-lab-nat (0755)
+# by cloud-nat.sh --apply. cloud-nat-load.sh derives the SNAT source from the
+# current default-route uplink IPv4 (ip -4 route get 1.1.1.1), so a new DHCP
+# lease or a reconnect must reload pfsense-ha-lab-nat.service to replace the
+# explicit SNAT --to-source rule instead of keeping a stale one (issue #108).
+#
+# NetworkManager passes the interface name as $1 and the event as $2. Only
+# events that can change the uplink address or connectivity trigger a
+# reload; everything else is ignored. The reload is best effort: a non-zero
+# exit would only be logged by NetworkManager, so failures are swallowed.
+case "${2:-}" in
+  up | dhcp4-change | connectivity-change)
+    logger -t pfsense-ha-lab-nat "reloading NAT after ${1:-unknown} $2" 2>/dev/null || true
+    systemctl reload pfsense-ha-lab-nat.service >/dev/null 2>&1 || true
+    ;;
+esac
+exit 0
