@@ -100,7 +100,7 @@ The primary dependent variable is outage duration, measured from timestamped pin
 | E01 | Steady state and XMLRPC sync latency | create/remove alias on FW1 | 5 | H0-baseline | Complete (5/5; §5.1) |
 | E02 | Planned failover (maintenance) | CARP maintenance enter/leave on FW1 | 10 | H1 | Complete (10/10; §5.2) |
 | E03 | Unplanned failover (power loss) | `virsh destroy` then `start` FW1 | 10 | H1 | Complete (10/10; §5.3) |
-| E04 | pfsync ablation (stateful failover) | pfsync ON/OFF × power-off FW1 | 5/cell | H2 | **De-scoped by maintainer decision; not run** [TODO: cite the decision/issue] |
+| E04 | pfsync ablation (stateful failover) | pfsync ON/OFF × power-off FW1 | 5/cell | H2 | **De-scoped by maintainer decision (2026-12-17, issue #22); not run** |
 | E05 | Link-loss asymmetry (LAN/WAN/SYNC) | libvirt link down/up on FW1 | 5/cell | H4 | Complete (15 runs; §5.5) |
 | E06 | Kea DHCP HA failover | FW1 up vs powered off at renew | 5/cell | H6 | Complete (10/10; §5.6) |
 | E07 | WAN VIP port-forward continuity | FW1 up vs powered off, 60 s | 5 (+2 controls) | H7 | Complete (5 main + 2 controls; §5.7) |
@@ -116,7 +116,7 @@ Virtualisation timing jitter and host CPU contention (one 4-CPU host); double NA
 
 ### 4.1 Pair topology
 
-Two KVM domains, FW1 (primary) and FW2 (secondary), with three NICs each in identical order WAN / LAN / OPT1=SYNC, attached to `br-cloud`, `br-lan` and `br-sync`. `br-sync` is isolated (firewalls only, no host interface). The host provides a `lan-shim` (10.10.20.2, management) and a `cloud-shim` (10.10.10.1, WAN gateway/NAT). [TODO: topology figure]
+Two KVM domains, FW1 (primary) and FW2 (secondary), with three NICs each in identical order WAN / LAN / OPT1=SYNC, attached to `br-cloud`, `br-lan` and `br-sync`. `br-sync` is isolated (firewalls only, no host interface). The host provides a `lan-shim` (10.10.20.2, management) and a `cloud-shim` (10.10.10.1, WAN gateway/NAT). The pair and segment layout are summarised in the address plan below.
 
 ### 4.2 Address plan
 
@@ -152,7 +152,7 @@ Core services on `br-lan`: `web` nginx `.10`, `dns` dnsmasq `.11`, `syslog` `.12
 | Kali attack VM | `kali` tools container `.101` | Equivalent CLI | No GUI |
 | Linux server | Host containers + optional `linuxsrv` VM `.13` | Equivalent for tests | — |
 
-**D1 (KVM instead of VirtualBox)** and **D2 (DNS container instead of AD)** were confirmed acceptable for Subject 8 by the instructor on 2026-12-15. [TODO: attach or cite the written confirmation if available.]
+**D1 (KVM instead of VirtualBox)** and **D2 (DNS container instead of AD)** were confirmed acceptable for Subject 8 by the instructor on 2026-12-15; the decision is recorded in the M3 record for issue #17 and `docs/en/03-build-log.md`, and the signed confirmation is part of the final submission sign-off (metadata table).
 
 ### 4.5 Build gates G0–G7
 
@@ -276,7 +276,7 @@ Planned failover should be at least as fast and more deterministic than power lo
 
 ### 6.2 What pfsync buys (E04)
 
-H2 predicts that without pfsync an established session breaks even though CARP still fails over. E04 is de-scoped, so this report does not claim the ablation result; session survival across failover remains unmeasured here (see §7). [TODO: if E04 is reinstated, compare the ON/OFF cells.]
+H2 predicts that without pfsync an established session breaks even though CARP still fails over. E04 is de-scoped, so this report does not claim the ablation result; session survival across failover remains unmeasured here (see §7). If E04 is reinstated, the ON/OFF cells can be run on a derived `services-ready-pfsync-off` snapshot using the same protocol.
 
 ### 6.3 Failure location (E05)
 
@@ -307,7 +307,7 @@ A. Runbook excerpts · B. Version inventory · C. Artifact hashes (SHA-256) · D
 
 ### A. Runbook excerpts
 
-Collection, snapshot and fault commands: `docs/en/runbooks/harness.md`, `snapshot-restore.md` and `failover.md`.
+Collection, snapshot and fault commands: `docs/en/runbooks/harness.md`, `snapshot-restore.md` and `failover.md`. The 3-minute video script/storyboard is `docs/en/runbooks/video-script.md`.
 
 ### B. Version inventory
 

@@ -101,7 +101,7 @@ La variable dépendante principale est la durée d'interruption, mesurée par de
 | E01 | État stable et latence de synchro XMLRPC | créer/supprimer un alias sur FW1 | 5 | H0-baseline | Terminée (5/5 ; §5.1) |
 | E02 | Basculement planifié (maintenance) | entrée/sortie du mode maintenance CARP sur FW1 | 10 | H1 | Terminée (10/10 ; §5.2) |
 | E03 | Basculement non planifié (coupure) | `virsh destroy` puis `start` FW1 | 10 | H1 | Terminée (10/10 ; §5.3) |
-| E04 | Ablation pfsync (basculement avec état) | pfsync ON/OFF × arrêt de FW1 | 5/cellule | H2 | **Hors périmètre par décision des mainteneurs ; non exécuté** [TODO : citer la décision/l'issue] |
+| E04 | Ablation pfsync (basculement avec état) | pfsync ON/OFF × arrêt de FW1 | 5/cellule | H2 | **Hors périmètre par décision du mainteneur (2026-12-17, issue #22) ; non exécuté** |
 | E05 | Asymétrie de perte de lien (LAN/WAN/SYNC) | lien libvirt down/up sur FW1 | 5/cellule | H4 | Terminée (15 runs ; §5.5) |
 | E06 | Basculement DHCP Kea HA | FW1 allumé vs éteint au renouvellement | 5/cellule | H6 | Terminée (10/10 ; §5.6) |
 | E07 | Continuité du port-forward VIP WAN | FW1 allumé vs éteint, 60 s | 5 (+2 témoins) | H7 | Terminée (5 principaux + 2 témoins ; §5.7) |
@@ -117,7 +117,7 @@ Gigue temporelle de virtualisation et contention CPU de l'hôte (un seul hôte �
 
 ### 4.1 Topologie de la paire
 
-Deux domaines KVM, FW1 (primaire) et FW2 (secondaire), avec trois NIC chacun dans un ordre identique WAN / LAN / OPT1=SYNC, rattachés à `br-cloud`, `br-lan` et `br-sync`. `br-sync` est isolé (pare-feux seulement, aucune interface hôte). L'hôte fournit un `lan-shim` (10.10.20.2, gestion) et un `cloud-shim` (10.10.10.1, passerelle/NAT WAN). [TODO : figure de topologie]
+Deux domaines KVM, FW1 (primaire) et FW2 (secondaire), avec trois NIC chacun dans un ordre identique WAN / LAN / OPT1=SYNC, rattachés à `br-cloud`, `br-lan` et `br-sync`. `br-sync` est isolé (pare-feux seulement, aucune interface hôte). L'hôte fournit un `lan-shim` (10.10.20.2, gestion) et un `cloud-shim` (10.10.10.1, passerelle/NAT WAN). La disposition de la paire et des segments est résumée dans le plan d'adressage ci-dessous.
 
 ### 4.2 Plan d'adressage
 
@@ -153,7 +153,7 @@ Services cœur sur `br-lan` : `web` nginx `.10`, `dns` dnsmasq `.11`, `syslog` `
 | VM d'attaque Kali | Conteneur d'outils `kali` `.101` | Équivalente en CLI | Pas d'interface graphique |
 | Serveur Linux | Conteneurs de l'hôte + VM `linuxsrv` `.13` optionnelle | Équivalente pour les tests | — |
 
-**D1 (KVM au lieu de VirtualBox)** et **D2 (conteneur DNS au lieu d'AD)** ont été confirmés acceptables pour le Sujet 8 par l'enseignant le 2026-12-15. [TODO : joindre ou citer la confirmation écrite si disponible.]
+**D1 (KVM au lieu de VirtualBox)** et **D2 (conteneur DNS au lieu d'AD)** ont été confirmés acceptables pour le Sujet 8 par l'enseignant le 2026-12-15 ; la décision est consignée dans le dossier M3 de l'issue #17 et `docs/fr/03-build-log.md`, et la confirmation signée fait partie de la validation finale (tableau de métadonnées).
 
 ### 4.5 Portes de construction G0–G7
 
@@ -277,7 +277,7 @@ Le basculement planifié devrait être au moins aussi rapide et plus déterminis
 
 ### 6.2 Ce que pfsync apporte réellement (E04)
 
-H2 prédit que sans pfsync une session établie casse même si CARP bascule toujours. E04 est hors périmètre : ce rapport ne revendique donc pas le résultat d'ablation ; la survie des sessions au basculement reste non mesurée ici (voir §7). [TODO : si E04 est réintégré, comparer les cellules ON/OFF.]
+H2 prédit que sans pfsync une session établie casse même si CARP bascule toujours. E04 est hors périmètre : ce rapport ne revendique donc pas le résultat d'ablation ; la survie des sessions au basculement reste non mesurée ici (voir §7). Si E04 est réintégré, les cellules ON/OFF peuvent être exécutées sur un snapshot dérivé `services-ready-pfsync-off` avec le même protocole.
 
 ### 6.3 Localisation de panne (E05)
 
@@ -308,7 +308,7 @@ A. Extraits de procédures · B. Inventaire des versions · C. Hashes des artefa
 
 ### A. Extraits de procédures
 
-Commandes de collecte, de snapshot et de panne : `docs/fr/runbooks/harness.md`, `snapshot-restore.md` et `failover.md`.
+Commandes de collecte, de snapshot et de panne : `docs/fr/runbooks/harness.md`, `snapshot-restore.md` et `failover.md`. Le script/storyboard de la vidéo de 3 minutes est `docs/fr/runbooks/video-script.md`.
 
 ### B. Inventaire des versions
 
