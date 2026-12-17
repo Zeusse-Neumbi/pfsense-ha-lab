@@ -2,6 +2,7 @@
 # Evidence collector: publish ONE new run under results/raw/<run-id>/.
 # Usage: HYPOTHESIS=.. OPERATOR=.. PFSENSE_VERSION=.. CONFIG_SHA256_FW1=<64-hex> \
 #   CONFIG_SHA256_FW2=<64-hex> SNAPSHOT=.. [NOTES=..] [GIT_COMMIT=..] \
+#   [FAULT=..] [CARP_PROFILE=..] \
 #   collect_evidence.sh <E0X|M2> <run-id> <artifact> [artifact...]
 # Contract: run-id must be new (existing file/dir/symlink refused). Artifacts
 # are copied by basename to a private staging dir (0700, files 0600) on the
@@ -11,7 +12,7 @@ set -euo pipefail
 umask 077
 
 usage() {
-  echo "usage: HYPOTHESIS=.. OPERATOR=.. PFSENSE_VERSION=.. CONFIG_SHA256_FW1=.. CONFIG_SHA256_FW2=.. SNAPSHOT=.. collect_evidence.sh <E0X|M2> <run-id> <artifact> [artifact...]" >&2
+  echo "usage: HYPOTHESIS=.. OPERATOR=.. PFSENSE_VERSION=.. CONFIG_SHA256_FW1=.. CONFIG_SHA256_FW2=.. SNAPSHOT=.. [FAULT=..] [CARP_PROFILE=..] collect_evidence.sh <E0X|M2> <run-id> <artifact> [artifact...]" >&2
 }
 [[ $# -ge 3 ]] || { usage; exit 1; }
 EXP="$1"; RUN="$2"; shift 2
@@ -127,6 +128,10 @@ meta = {
     "config_sha256": {"fw1": os.environ["CONFIG_SHA256_FW1"], "fw2": os.environ["CONFIG_SHA256_FW2"]},
     "notes": os.environ.get("NOTES", ""), "artifacts": artifacts,
 }
+for env_name, meta_key in (("FAULT", "fault"), ("CARP_PROFILE", "carp_profile")):
+    value = os.environ.get(env_name, "").strip()
+    if value:
+        meta[meta_key] = value
 spec = importlib.util.spec_from_file_location("check_evidence", root / "tools" / "check_evidence.py")
 module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
 errors = module.validate_metadata(meta, run_dir_name=run)

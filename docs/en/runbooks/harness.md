@@ -69,6 +69,9 @@ HYPOTHESIS=H1 OPERATOR=... PFSENSE_VERSION='pfSense CE 2.9.2-RELEASE' \
   <artifact> [artifact...]
 ```
 
-It validates metadata against `results/metadata.schema.json`, hashes staged
-copies, refuses existing run directories, and publishes atomically. Never
-edit an existing run: supersede with a new run-id and reference the old one.
+Optional `FAULT=<cell>` (E05: `lan-down`, `wan-down`, `sync-down`) and
+`CARP_PROFILE=<A|B|C>` (E08) variables add the corresponding optional fields
+to `metadata.json`. It validates metadata against
+`results/metadata.schema.json`, hashes staged copies, refuses existing run
+directories, and publishes atomically. Never edit an existing run: supersede
+with a new run-id and reference the old one.
