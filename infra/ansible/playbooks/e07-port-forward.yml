@@ -1,0 +1,120 @@
+---
+# E07: WAN CARP VIP port forward (8080 -> web:80), propagated by XMLRPC.
+#
+# fw1 (CARP MASTER) owns the writes. This assumes the services-ready state,
+# where hasync synchronizes NAT and filter rules, so write_config on fw1
+# pushes the rule to fw2. pfsense_nat_port_forward creates the DNAT rule and,
+# with the default associated_rule=associated, its matching WAN pass rule
+# ("NAT <descr>"). The module also applies the running rules itself
+# (filter_configure via filter.inc); the XMLRPC sync applies them on fw2.
+#
+# Usage (never against the live pair from an unverified branch):
+#   main rule, bound to the WAN CARP VIP:
+#     ansible-playbook playbooks/e07-port-forward.yml
+#   negative control, bound to FW1's physical WAN IP:
+#     ansible-playbook playbooks/e07-port-forward.yml -e e07_destination=10.10.10.11
+#   cleanup (removes the NAT rule and its associated pass rule):
+#     ansible-playbook playbooks/e07-port-forward.yml -e e07_state=absent
+#
+# Idempotence: a rerun with the same variables reports changed=0. The fw2
+# read/rewrite/poll tasks are skipped once fw2 already matches the request.
+- name: E07 WAN VIP port forward on the primary
+  hosts: fw1
+  gather_facts: false
+  become: true
+  vars:
+    e07_descr: E07 WAN VIP 8080 to web
+    e07_destination: 10.10.10.254
+    e07_destination_port: "8080"
+    e07_target: 10.10.20.10
+    e07_target_port: "80"
+    e07_protocol: tcp
+    e07_state: present
+  tasks:
+    - name: Ensure the E07 port forward and its associated WAN pass rule
+      pfsensible.core.pfsense_nat_port_forward:
+        descr: "{{ e07_descr }}"
+        interface: wan
+        ipprotocol: inet
+        protocol: "{{ e07_protocol }}"
+        source: any
+        # The destination is the WAN CARP VIP (or the physical WAN IP for the
+        # negative control), never the interface token, so the rule tracks it.
+        destination: "{{ e07_destination }}"
+        destination_port: "{{ e07_destination_port }}"
+        target: "{{ e07_target }}:{{ e07_target_port }}"
+        associated_rule: associated
+        state: "{{ e07_state }}"
+      register: e07_rule
+
+    - name: Read the port forward rules already present on the secondary
+      pfsensible.core.pfsense_config_info:
+        paths:
+          - nat/rule
+      delegate_to: fw2
+      register: e07_fw2_before
+
+    - name: Decide whether a configuration sync is needed
+      vars:
+        e07_fw2_rules: >-
+          {{ (e07_fw2_before.config | default({}))['nat/rule'] | default([], true)
+             | selectattr('descr', 'defined')
+             | selectattr('descr', 'equalto', e07_descr) | list }}
+        e07_fw2_dests: >-
+          {{ e07_fw2_rules | map(attribute='destination.address', default='') | list }}
+      ansible.builtin.set_fact:
+        # Sync when fw1 changed, when fw2 has the wrong presence, or when fw2
+        # still points at another destination (the VIP/physical-IP switch).
+        e07_sync_needed: >-
+          {{ (e07_rule is changed) or
+             ((e07_fw2_rules | length > 0) != (e07_state == 'present')) or
+             (e07_state == 'present' and e07_destination not in e07_fw2_dests) }}
+
+    # write_config starts the XMLRPC sync on fw1; nothing is written in check mode.
+    - name: Trigger the XMLRPC configuration sync
+      pfsensible.core.pfsense_rewrite_config:
+      when: e07_sync_needed | bool
+
+    - name: Wait for the E07 port forward to match on the secondary
+      pfsensible.core.pfsense_config_info:
+        paths:
+          - nat/rule
+      delegate_to: fw2
+      register: e07_fw2_after
+      until: >-
+        ((e07_fw2_after.config | default({}))['nat/rule'] | default([], true)
+         | selectattr('descr', 'defined')
+         | selectattr('descr', 'equalto', e07_descr)
+         | map(attribute='destination.address', default='')
+         | select('equalto', e07_destination) | list | length == 1)
+        if e07_state == 'present' else
+        ((e07_fw2_after.config | default({}))['nat/rule'] | default([], true)
+         | selectattr('descr', 'defined')
+         | selectattr('descr', 'equalto', e07_descr) | list | length == 0)
+      retries: 15
+      delay: 2
+      changed_when: false
+      failed_when: false
+      when: not ansible_check_mode
+
+    - name: Record the E07 port forwards seen on the secondary
+      ansible.builtin.set_fact:
+        e07_fw2_after_rules: >-
+          {{ (e07_fw2_after.config | default({}))['nat/rule'] | default([], true)
+             | selectattr('descr', 'defined')
+             | selectattr('descr', 'equalto', e07_descr) | list }}
+      when: not ansible_check_mode
+
+    - name: Assert the secondary matches the requested E07 state
+      vars:
+        e07_fw2_after_dests: >-
+          {{ e07_fw2_after_rules | map(attribute='destination.address', default='') | list }}
+      ansible.builtin.assert:
+        that:
+          - (e07_state == 'present' and e07_fw2_after_rules | length == 1
+             and e07_destination in e07_fw2_after_dests)
+            or (e07_state == 'absent' and e07_fw2_after_rules | length == 0)
+        fail_msg: >-
+          fw2 does not match E07 state {{ e07_state }} for "{{ e07_descr }}":
+          {{ e07_fw2_after_rules | length }} rule(s), destinations {{ e07_fw2_after_dests }}.
+      when: not ansible_check_mode
