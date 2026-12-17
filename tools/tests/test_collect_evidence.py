@@ -75,6 +75,22 @@ class TestCollectEvidence(unittest.TestCase):
             check = subprocess.run(["python3", str(root / "tools/check_evidence.py"), str(root)], capture_output=True, text=True, check=False)
             self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
 
+    def test_optional_fault_and_carp_profile_fields(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, ping, env = self._workspace(Path(tmp))
+            run = "20261212T120000Z-e05-r01"
+            result = self._run(root, {**env, "FAULT": "lan-down", "CARP_PROFILE": "B"},
+                               "E05", run, str(ping))
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            meta = json.loads((root / "results/raw" / run / "metadata.json").read_text(encoding="utf-8"))
+            self.assertEqual((meta["fault"], meta["carp_profile"]), ("lan-down", "B"))
+            # No optional variables set -> fields are absent.
+            result = self._run(root, env, "E03", RUN, str(ping))
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            meta = json.loads((root / "results/raw" / RUN / "metadata.json").read_text(encoding="utf-8"))
+            self.assertNotIn("fault", meta)
+            self.assertNotIn("carp_profile", meta)
+
     def test_refuses_existing_run_and_symlink(self):
         with tempfile.TemporaryDirectory() as tmp:
             root, ping, env = self._workspace(Path(tmp))

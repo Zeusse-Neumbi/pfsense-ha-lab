@@ -54,6 +54,11 @@ Chaque répertoire de run contient un `metadata.json`, validé par rapport à
 | `notes` | texte libre ; les corrections référencent ici le run remplacé |
 | `artifacts` | tableau d'objets `{path, sha256}` (entier `bytes` optionnel) : chaque artefact du run avec son SHA-256 |
 
+Des champs optionnels propres à l'expérience sont ajoutés par le collecteur
+depuis des variables d'environnement non vides : `fault` (`FAULT=`, cellule
+E05 : `lan-down`, `wan-down`, `sync-down`) et `carp_profile` (`CARP_PROFILE=`,
+profil E08 : `A`, `B`, `C`).
+
 Des propriétés supplémentaires sont autorisées partout pour la
 compatibilité ascendante (tout nouveau champ doit être documenté lors de la
 prochaine révision du schéma).
