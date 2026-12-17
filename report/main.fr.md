@@ -163,10 +163,10 @@ Services cœur sur `br-lan` : `web` nginx `.10`, `dns` dnsmasq `.11`, `syslog` `
 | G1 ponts | `br-*` + shims persistants ; conteneurs joignables | Passée : persistance après reboot 2026-12-16, joignabilité conteneurs 2026-12-17 (26/26) |
 | G2 FW1/FW2 de référence | Installations fraîches ; ordre d'interfaces identique ; ping SYNC dans les deux sens | Passée 2026-12-15 |
 | G3 pfsync | Les deux Filter Host IDs dans le statut de synchronisation | Passée 2026-12-16 |
-| G4 XMLRPC | Un alias sur FW1 apparaît sur FW2 | Passée 2026-12-16 (sonde 3,753 s, rerun 3,5 s, limite 10 s) ; journal E01 à ajouter en section 5 |
+| G4 XMLRPC | Un alias sur FW1 apparaît sur FW2 | Passée 2026-12-16 (sonde 3,753 s, rerun 3,5 s, limite 10 s) ; E01 n=5 médiane 1,609 s création / 1,509 s suppression, max 1,740 s (§5.1) |
 | G5 CARP | FW1 MASTER / FW2 BACKUP ; ni INIT ni double-MASTER | Passée 2026-12-16 |
 | G6 services | Bail via la VIP ; Kea HA ; NAT via VIP WAN ; Internet + web | Passée 2026-12-17 |
-| G7 harnais | E01 s'exécute seule de bout en bout | Harnais vérifié 2026-12-17 (porte d'état stable, injecteur, clés SSH, collecteur) ; collecte des preuves E01–E08 en cours, rapportée en section 5 |
+| G7 harnais | E01 s'exécute seule de bout en bout | Harnais vérifié 2026-12-17 (porte d'état stable, injecteur, clés SSH, collecteur) ; E01 a ensuite tourné seule de bout en bout (n=5, §5.1), avec E02/E03/E05 rapportées en section 5 |
 
 ### 4.6 Versions et déploiement
 
@@ -178,14 +178,38 @@ Les deux nœuds tournent sous pfSense CE 2.9.2-RELEASE sur FreeBSD 16.0-CURRENT,
 
 | Exp. | Hypothèse | Runs (run-ids) | Métrique principale : médiane / IQR / min / max | Verdict |
 |---|---|---|---|---|
-| E01 | H0-baseline | [TODO] | Latence de synchro d'alias : [TODO] s | [TODO] |
-| E02 | H1 | [TODO] | Interruption (basculement / retour) : [TODO] s | [TODO] |
-| E03 | H1 | [TODO] | Interruption (coupure / retour) : [TODO] s | [TODO] |
+| E01 | H0-baseline | `20261217T123100Z-e01-r01` … `20261217T123735Z-e01-r05` | Synchro d'alias création / suppression : 1,609 / 0,010 / 1,592 / 1,740 s ; 1,509 / 0,113 / 1,439 / 1,611 s | Soutenue (5/5) |
+| E02 | H1 | `20261217T125547Z-e02-r01` … `20261217T130314Z-e02-r10` | Interruption ping basculement / retour : 0,000 / 0,000 / 0,000 / 0,000 s ; 0,000 / 0,000 / 0,000 / 0,000 s. FW2→MASTER 1,093 / 0,412 / 0,421 / 1,601 s ; FW1→MASTER 1,389 / 1,335 / 0,532 / 2,034 s | Soutenue (10/10) |
+| E03 | H1 | `20261217T130754Z-e03-r01` … `20261217T132159Z-e03-r10` | Interruption ping LAN / WAN : 2,920 / 0,364 / 2,505 / 3,336 s ; 3,025 / 0,364 / 2,503 / 3,336 s. Retour 0,000 s sur tous les runs. FW2→MASTER 3,066 / 0,475 / 2,722 / 3,449 s ; démarrage→MASTER 41,452 / 1,977 / 40,379 / 47,863 s | Soutenue (10/10) |
 | E04 | H2 | Hors périmètre — aucun run | — | Non mesuré |
-| E05 | H4 | [TODO] | Transitions par VIP, demotion : [TODO] | [TODO] |
+| E05 | H4 | 15 runs : lan-down `20261217T132500Z-e05-r01` … `20261217T133500Z-e05-r05` ; wan-down `20261217T133741Z-e05-r01` … `20261217T134714Z-e05-r05` ; sync-down `20261217T135236Z-e05-r01` … `20261217T140250Z-e05-r05` | LAN-down : FW2 MASTER sur les deux VIP 5/5, demotion FW1 240, interruption LAN 3,127 / 0,623 / 2,711 / 3,336 s. WAN-down : seule la VIP WAN bouge, demotion 0 (transitoire 240 d'1 s), interruption WAN 2,712 / 0,417 / 2,503 / 3,128 s. SYNC-down : aucune VIP ne bouge, demotion 0, aucune perte de ping | Partielle : H4 soutenue pour LAN et SYNC, infirmée pour WAN-down |
 | E06 | H6 | [TODO] | Temps de renouvellement, options offertes : [TODO] | [TODO] |
 | E07 | H7 | [TODO] | Taux de succès HTTP, interruption : [TODO] | [TODO] |
 | E08 | H8 | [TODO] (optionnel) | Interruption et cadence de battements par profil : [TODO] | [TODO] |
+
+### 5.1 E01 — État stable de base et synchro d'alias XMLRPC
+
+Hypothèse H0-baseline ; n=5 ; runs `20261217T123100Z-e01-r01` … `20261217T123735Z-e01-r05`. La création de l'alias `LAB_E01` sur FW1 a mis une médiane de 1,609 s à apparaître sur FW2 (IQR 0,010, min 1,592, max 1,740) ; sa suppression a pris 1,509 s (IQR 0,113, min 1,439, max 1,611). Les dix opérations restent bien sous la limite protocolaire de 10 s. Les rôles CARP sont inchangés à chaque run (FW1 MASTER / FW2 BACKUP sur VHID1 et VHID2 avant et après), pfsync affiche les Creator IDs 1 et 2 sur les deux nœuds et Kea reste actif : 5/5 réussis, aucune anomalie. La latence n'est pas instantanée : dans r01, l'application PHP locale a rendu la main après 0,245 s et FW2 n'a affiché l'alias que 1,365 s plus tard ; l'essentiel du délai se situe donc dans le chemin de synchronisation/application XMLRPC sur le secondaire.
+
+### 5.2 E02 — Basculement planifié (mode maintenance)
+
+Hypothèse H1 ; n=10 ; runs `20261217T125547Z-e02-r01` … `20261217T130314Z-e02-r10` ; pings horodatés du client vers la VIP LAN à 0,2 s. L'interruption ping vaut 0,000 s dans tous les runs, au basculement comme au retour (médiane/IQR/min/max à 0, aucun ping perdu). FW2 atteint MASTER après le déclenchement en une médiane de 1,093 s (IQR 0,412, min 0,421, max 1,601) et FW1 reprend MASTER en 1,389 s (IQR 1,335, min 0,532, max 2,034). Les sondes de nouvelle connexion web et TCP/53 vers la VIP n'ont aucun échec et les rôles finaux sont valides dans 10/10 runs : H1 est soutenue, 10/10 réussis. Le zéro perte est une affirmation à la résolution d'échantillonnage de 0,2 s, pas la preuve d'une interruption de durée nulle : aucun trou de plus d'un intervalle de ping n'a été observé, tandis que les temps de transition de rôle sont des temps de plan de contrôle mesurés depuis le déclenchement.
+
+### 5.3 E03 — Basculement non planifié (coupure d'alimentation)
+
+Hypothèse H1 ; n=10 ; runs `20261217T130754Z-e03-r01` … `20261217T132159Z-e03-r10` ; `virsh destroy fw1` puis `virsh start fw1`. L'interruption de la VIP LAN est d'une médiane de 2,920 s (IQR 0,364, min 2,505, max 3,336) et celle de la VIP WAN de 3,025 s (IQR 0,364, min 2,503, max 3,336), soit 12 à 16 pings perdus par direction ; le retour/préemption ne perd aucun ping (0,000 s). FW2 prend la relève après une médiane de 3,066 s (IQR 0,475, min 2,722, max 3,449), tandis que FW1 met une médiane de 41,452 s du démarrage à MASTER (IQR 1,977, min 40,379, max 47,863). La demotion est revenue à 0 sur les deux nœuds après le retour, aucun double-MASTER n'a été enregistré et 10/10 runs réussissent. Le protocole E03 accepte ≤5 s d'interruption à l'extinction et ≤3 s au retour ; les deux critères tiennent (retour à 0,000 s ; la médiane LAN de 2,920 s au basculement tient aussi dans 3 s). Contrairement au basculement planifié, la coupure provoque une vraie interruption d'environ 3 s, car le secours doit rater les annonces (advbase 1 s) avant de se promouvoir ; les ~41 s de démarrage→MASTER sont dominées par le démarrage FreeBSD et les services, pas par CARP.
+
+### 5.4 E04 — Ablation pfsync (hors périmètre)
+
+E04 est hors périmètre (voir §3.6 et §6.2). Aucun run n'a été exécuté, donc aucun résultat d'ablation n'est revendiqué ; la ligne du tableau ci-dessus est conservée pour la traçabilité.
+
+### 5.5 E05 — Localisation de panne (LAN / WAN / SYNC)
+
+Hypothèse H4 ; n=5 par cellule, 15 runs ; lien FW1 coupé 30 s puis rétabli, pings vers les deux VIP pendant toute la durée.
+
+- **LAN-down** (`20261217T132500Z-e05-r01` … `20261217T133500Z-e05-r05`) : FW2 était MASTER sur les deux VIP dans 5/5 runs et la demotion de FW1 a atteint 240. L'interruption de la VIP LAN est d'une médiane de 3,127 s (IQR 0,623, min 2,711, max 3,336), les pings WAN restent continus et l'interruption de récupération LAN est d'une médiane de 0,000 s (IQR 2,286, min 0, max 2,507 ; deux runs ont pris ~2,3–2,5 s). La moitié « toutes les VIP suivent » de H4 est soutenue (motif 5/5), mais l'instantané de rôles en fin de run n'est valide que dans 2/5 runs : trois runs se terminent avec FW1 MASTER sur VHID2 alors que VHID1 est encore BACKUP (re-convergence transitoire), et dans r04 le `syncok` pfsync de FW1 est tombé à 0 après le retour du LAN sans se rétablir (toujours 0 à la fin du run ; c'est resté >60 s et la paire a dû être restaurée depuis le snapshot avant le run suivant).
+- **WAN-down** (`20261217T133741Z-e05-r01` … `20261217T134714Z-e05-r05`) : H4 n'est pas soutenue. FW2 n'est devenu MASTER que pour WAN VHID2 ; FW1 est resté MASTER sur LAN VHID1 avec une demotion durable de 0. L'interruption de la VIP WAN est d'une médiane de 2,712 s (IQR 0,417, min 2,503, max 3,128) tandis que les pings de la VIP LAN restent continus. Les cinq runs rapportent `hypothesis_pattern=false` (et `passed=false`) : les mesures sont valides, mais la moitié « toutes les VIP suivent » de H4 est infirmée pour la cellule WAN-down. Les premiers échantillons de log après la panne montrent une transition brève dans plusieurs runs : FW1 à demotion 240 avec VHID1 BACKUP, puis reprenant VHID1 (demotion 0) en une seconde environ.
+- **SYNC-down** (`20261217T135236Z-e05-r01` … `20261217T140250Z-e05-r05`) : aucune VIP ne bouge — FW1 reste MASTER et FW2 BACKUP sur les deux VHID pendant toute la coupure, la demotion reste à 0 et les deux flux de ping VIP ne perdent rien (motif 5/5, rôles finaux valides 5/5). Un alias `LAB_E05` créé sur FW1 pendant la coupure n'atteint FW2 dans aucun run (0/5 dans la fenêtre de sondage de 5 s). Après le retour du lien, `syncok: 1` est vérifié sur les deux nœuds et la sauvegarde suivante de FW1 propage à FW2 l'alias manqué et un nouvel alias (sondage 1,25–1,36 s, 5/5) ; le nettoyage et la porte d'état stable après nettoyage sont OK. La moitié « aucune VIP ne bouge, réplication de configuration figée » de H4 est soutenue : la fenêtre de secours obsolète est réelle et se résorbe à la sauvegarde suivante après le retour du SYNC.
 
 Figures (partagées EN/FR ; légendes traduites) : [TODO : chronologie de synchro E01, distributions d'interruption E02/E03, chronologies d'état E05, chronologie de bail E06, chronologie HTTP E07, comparaison des profils E08].
 
@@ -195,7 +219,7 @@ Cadrage seulement ; les valeurs mesurées sont en section 5.
 
 ### 6.1 Basculement planifié vs non planifié (E02 vs E03)
 
-Le basculement planifié devrait être au moins aussi rapide et plus déterministe que la coupure : le mode maintenance rétrograde FW1 immédiatement, alors qu'une coupure doit attendre la perte des annonces. Les distributions de la section 5 testent cette attente : [TODO : verdict].
+Le basculement planifié devrait être au moins aussi rapide et plus déterministe que la coupure : le mode maintenance rétrograde FW1 immédiatement, alors qu'une coupure doit attendre la perte des annonces. Les distributions de la section 5 soutiennent cette attente sur le plan des données : E02 ne perd aucun ping, alors qu'E03 laisse la VIP injoignable une médiane de 2,920 s (LAN) / 3,025 s (WAN). La prise de relève par FW2 est plus rapide après maintenance (médiane 1,093 s) qu'après coupure (3,066 s), avec une dispersion voisine (IQR 0,412 vs 0,475 s). Le chemin de retour diffère structurellement : en maintenance, FW1 reprend MASTER en une médiane de 1,389 s (IQR 1,335 s), tandis qu'après un cycle d'alimentation l'interruption ping au retour est nulle mais FW1 a besoin d'une médiane de 41,452 s rien que pour redémarrer jusqu'à MASTER. E02 est donc plus rapide à la prise de relève ; les ~41 s d'E03 sont le coût du redémarrage, pas une interruption du plan de données (la VIP reste joignable via FW2).
 
 ### 6.2 Ce que pfsync apporte réellement (E04)
 
@@ -203,7 +227,7 @@ H2 prédit que sans pfsync une session établie casse même si CARP bascule touj
 
 ### 6.3 Localisation de panne (E05)
 
-H4 prédit que la perte LAN ou WAN rétrograde FW1 et déplace toutes les VIP, tandis que la perte SYNC laisse les VIP en place mais fige la réplication et crée un secours obsolète. Les transitions par VIP et les valeurs de demotion de la section 5 testent cette asymétrie : [TODO : verdict].
+H4 prédit que la perte LAN ou WAN rétrograde FW1 et déplace toutes les VIP, tandis que la perte SYNC laisse les VIP en place mais fige la réplication et crée un secours obsolète. Les transitions par VIP et les demotions de la section 5 donnent un verdict partagé. LAN-down se comporte comme prévu (FW2 MASTER sur les deux VIP 5/5, demotion FW1 240). WAN-down infirme la moitié « toutes les VIP suivent » : seule WAN VHID2 a bougé et FW1 a gardé LAN VHID1 avec une demotion durable de 0 après un transitoire d'environ 1 s à demotion 240. SYNC-down confirme la moitié « secours obsolète » : aucune VIP n'a bougé et la demotion est restée à 0, alors qu'un alias créé sur FW1 n'a jamais atteint FW2 pendant la coupure ; après le retour du lien, la sauvegarde FW1 suivante a propagé l'alias manqué et un nouveau, donc l'obsolescence ne se résorbe qu'à la prochaine écriture de configuration. Le comportement CARP/pfsync après récupération n'a pas toujours été propre (voir §5.5 et §7).
 
 ### 6.4 Économie du réglage temporel (E08)
 
@@ -214,7 +238,9 @@ H8 prédit que l'interruption croît avec advbase et que la cadence des battemen
 - **Validité interne :** un seul hôte KVM, temporisation virtuelle, petits échantillons (n=5/10), granularité de ping de 0,2 s et pannes déclenchées par l'opérateur. Mitigations : porte d'état stable, protocole pré-enregistré, remise à snapshot et rapport de distributions.
 - **Validité externe :** ponts KVM/libvirt plutôt que VirtualBox, satellites conteneurisés plutôt que VM Windows/AD/Elastic (écarts acceptés D1/D2), double NAT sur le chemin WAN et absence de switch physique, de FAI ou de coupure réelle. Les conclusions valent pour cette topologie et ce couple de versions.
 - **Validité de construit :** le ping vers la VIP LAN mesure l'accessibilité, pas le succès applicatif ; la question de survie des sessions d'E04 étant hors périmètre, la persistance d'état n'est pas mesurée directement dans ce rapport.
-- [TODO : ajouter les limites révélées par les données de la section 5.]
+- **Résolution d'échantillonnage :** des pings à 0,2 s ne voient pas les trous infra-intervalle ; le zéro perte d'E02 est donc une borne supérieure (<0,2 s), pas la preuve d'une interruption de durée nulle ; les chronologies de rôle mêlent des transitions du logger à 1 s et des sondages d'état périodiques, et les rôles finaux sont un seul instantané, si bien que les transitions brèves (p. ex. la rétrogradation/reprise VHID1 en WAN-down) n'apparaissent que sur des échantillons isolés.
+- **Anomalies après récupération :** dans LAN-down r04, le `syncok` pfsync de FW1 est resté à 0 après le retour du lien (persisté >60 s ; la paire a été restaurée depuis le snapshot avant le run suivant), et l'instantané de rôles final n'était valide que dans 2/5 runs LAN-down car CARP re-convergeait encore. La récupération ne se fait donc pas toujours seule dans la fenêtre du run.
+- **Attente infirmée :** WAN-down n'a pas déplacé la VIP LAN (demotion durable 0) ; la moitié « toutes les VIP suivent en cas de perte LAN ou WAN » de H4 ne vaut que pour la perte LAN ; la VIP WAN a bien bougé (interruption médiane 2,712 s).
 
 ## 8. Conclusion
 
