@@ -4,37 +4,237 @@
      captions/axis labels are translated per version. Fill from run artifacts
      in results/raw/<run-id>/ — never from memory. -->
 
+| Field | Value |
+|---|---|
+| Course | [TODO: course code and title] |
+| Instructor | [TODO: instructor name] |
+| Group members (name — matricule) | [TODO: one line per contributing member] |
+| Submission date | [TODO: YYYY-MM-DD] |
+| Lab under test | pfSense CE 2.9.2-RELEASE (FreeBSD 16.0-CURRENT), two-node HA pair on KVM/libvirt |
+| Video (3 min max) | [TODO: URL] |
+| Instructor sign-off | [TODO: equivalence deviations D1/D2 and final submission] |
+
 ## Abstract
-_TODO after E01–E08._
+
+This report documents a two-node pfSense high-availability laboratory built for Subject 8. The pair runs as KVM/libvirt virtual machines with three segments (WAN/cloud, LAN, and an isolated SYNC link) and implements CARP virtual IPs, pfsync state synchronisation, XMLRPC configuration synchronisation and Kea DHCP high availability; web, DNS, syslog, client and attacker services run as macvlan containers on the same L2 segments. The work follows a protocol fixed before measurement: a 30 s steady-state gate, snapshot restore before every run, single-variable fault injection, n=5 screening and n=10 for the timing experiments, and append-only evidence with per-run metadata and SHA-256 hashes. Experiments E01–E08 cover baseline synchronisation, planned and unplanned failover, pfsync ablation (de-scoped), link-loss asymmetry, DHCP HA, WAN-VIP port forwarding and CARP timing. Quantitative results are reported in Section 5 from the raw evidence under `results/raw/`; [TODO: one-sentence headline finding once Section 5 is complete].
 
 ## 1. Introduction and research questions
-From `docs/en/01-research-protocol.md`.
+
+### 1.1 Context
+
+High availability for a stateful firewall is not just "a second box": the shared address must move (CARP), the connection state must follow (pfsync), and the configuration must stay identical (XMLRPC). The assignment requires the base topology (virtual switch, Windows client, Kali, web server, AD/DNS server, Elastic monitoring and Linux server) plus a second firewall in parallel, both connected to the virtual switch and to the cloud. This lab keeps the firewall core at full fidelity and replaces the satellite machines with containers on the same segments (§4.4).
+
+### 1.2 Research question
+
+> Can a two-node pfSense cluster (CARP + pfsync + XMLRPC + VIPs + Kea DHCP HA) on a single modest KVM host provide **stateful, measurable failover** — quantified outage duration and survival of established sessions — under planned maintenance, unplanned power loss, and single-link failures?
+
+### 1.3 Hypotheses (fixed before results)
+
+- **H1 (CARP timing).** With advbase 1 and primary skew 1, planned (maintenance mode) and unplanned (power-off) failover complete with a median ping outage ≤ 3 s at a 0.2 s ping interval.
+- **H2 (statefulness).** With pfsync enabled, an established SSH session and an iperf3 TCP stream survive FW1 power-off; with pfsync disabled (ablation) they break. CARP alone does not preserve sessions. (E04 is de-scoped; see §3.6.)
+- **H3 (NAT/VIP).** Outbound NAT to the WAN CARP VIP keeps return traffic flowing after failover; NAT to the physical WAN IP would strand it.
+- **H4 (failure location).** Losing the LAN or WAN link demotes FW1 (all VIPs follow); losing only SYNC does not move VIPs but freezes state and configuration replication (stale-backup risk).
+
+### 1.4 Contributions
+
+1. A reproducible, documented two-node HA lab on commodity KVM hardware.
+2. A bilingual evidence contract: every reported number traces to an immutable run directory.
+3. A protocolised experiment set E01–E08 with explicit hypotheses and distribution statistics.
 
 ## 2. Background
-CARP/VHID, pfsync, XMLRPC sync, VIP types, Kea DHCP HA; VirtualBox vs KVM
-bridges; macvlan containers; reproducibility in experimental networking.
+
+### 2.1 CARP, VHID and VIPs
+
+CARP (Common Address Redundancy Protocol) lets a group of hosts share a virtual IP (VIP). Each CARP group has a virtual host ID (VHID); the node advertising the lowest effective interval becomes MASTER and owns the VIP, the others are BACKUP. `advbase` (seconds between advertisements) and `advskew` (preference offset, in 1/256 s) set the timing: the primary uses advbase 1 / skew 1, the secondary derives ≈101, so the primary is preferred but the backup can detect its loss within a few advertisements.
+
+### 2.2 pfsync
+
+pfsync replicates pf's state table and state changes over a dedicated interface, so the backup can take over established TCP sessions, NAT mappings and other states without resetting them. CARP moves the address; pfsync moves the state behind it. Without pfsync, sessions that arrive at the new MASTER are unknown and are dropped or reset.
+
+### 2.3 XMLRPC configuration synchronisation
+
+pfSense copies configuration (aliases, firewall rules, VIPs, NAT, DHCP settings, …) from the primary to the secondary over XMLRPC; this lab synchronises only from FW1. pfsync handles runtime state, XMLRPC handles configuration. A node that is up but no longer receives configuration is a stale backup even while it still shows BACKUP.
+
+### 2.4 Kea DHCP HA
+
+Kea DHCPv4 with the HA hook runs in hot standby: the primary serves leases, the standby follows over a dedicated HA connection (TCP 8765 over the SYNC link here), and a client can still obtain a lease from the remaining node after partner-down detection. The LAN scope advertises the CARP VIP as gateway and DNS server, so clients keep the same configuration across a failover.
+
+### 2.5 KVM/libvirt vs VirtualBox
+
+The assignment prescribes VirtualBox. This lab uses KVM/libvirt instead (deviation D1): Linux host bridges (`br-lan`, `br-cloud`, `br-sync`) carry the VM NICs, CARP multicast traverses them, and snapshots are scriptable. macvtap is avoided precisely because it breaks the L2 communication CARP needs between the two VMs. The pfSense configuration steps are identical; the hypervisor is not.
+
+### 2.6 macvlan containers
+
+Satellite services run as Docker containers on macvlan networks attached to the same bridges. Each container gets a fixed IP on the segment and is a peer to the firewalls; host shim interfaces provide the management path. macvlan has a documented host-communication limitation, hence the shim workaround.
+
+### 2.7 Reproducibility
+
+The protocol uses ACM terminology: repeatability (same team, same setup), replicability (different team, same setup) and reproducibility (different team, different setup). The artefacts target replicability: pinned versions, snapshot states, hashed evidence and bilingual runbooks, following Bajpai et al. (*Dagstuhl Beginners Guide to Reproducibility for Experimental Networking Research*, arXiv:1902.02165).
 
 ## 3. Methodology
-Steady-state definition, snapshot discipline, fault injection, metrics,
-repetitions, statistics (median/IQR/min/max), threats to validity.
+
+### 3.1 Steady-state gate
+
+A run starts only after `harness/check_steady_state.sh` passes: both domains running; FW1 MASTER / FW2 BACKUP on WAN VHID2 and LAN VHID1 (no INIT, no double-MASTER); pfsync creator IDs 1 and 2 with crossed peers, `syncdev: vtnet2` and `syncok: 1` on both; Kea DHCPv4 active with a TCP 8765 listener and an established HA peer session on both; and a clean 20-ping window to the LAN VIP. The gate is read-only and fails closed.
+
+### 3.2 Snapshot discipline
+
+Before every run both nodes are restored to the pair checkpoint `services-ready` (CE 2.9.2), a disk-only checkpoint with both VMs shut off, taken after the services gate. E04 would have used a derived `services-ready-pfsync-off`. `ha-working` is kept only as the pre-upgrade 2.7.2 rollback. Pair checkpoints are reverted on both nodes or not at all.
+
+### 3.3 Fault injection
+
+`harness/inject_fault.sh` is safe by default (dry run); `--apply` requires `LAB_CONFIRM=YES` and uses only the documented actions: CARP maintenance mode (planned failover), `virsh destroy` (unplanned power loss) and libvirt `domif-setlink` (LAN/WAN/SYNC cable pull). Every action has a documented restore path, and the harness needs no root on the host.
+
+### 3.4 Evidence policy and append-only runs
+
+Each run is a directory `results/raw/<run-id>/` named `YYYYMMDDTHHMMSSZ-e0X-rNN`, with a `metadata.json` validated against a JSON Schema: UTC start, operator, versions, per-node config SHA-256, snapshot name, git commit, optional fault/profile fields, and the SHA-256 of every artefact. Existing runs are immutable; a correction is a new run-id. Large pcaps stay on the host, with hash and size recorded. CI enforces the schema and the append-only rule.
+
+### 3.5 Metrics and statistics
+
+The primary dependent variable is outage duration, measured from timestamped pings at 0.2 s (lost-ping count × interval, first-to-last loss). Other metrics: CARP role transitions, demotion values, pfsync/state-table counts, XMLRPC alias propagation delay, DHCP lease time and advertised options, and HTTP success rate. Each condition is summarised as median, IQR, min and max over its repetitions, never as a single run.
+
+### 3.6 Experiment protocol summary (E01–E08)
+
+| Exp. | Question | Independent variable / fault | n | Hyp. | Status |
+|---|---|---|---|---|---|
+| E01 | Steady state and XMLRPC sync latency | create/remove alias on FW1 | 5 | H0-baseline | Protocolised; evidence collection in progress |
+| E02 | Planned failover (maintenance) | CARP maintenance enter/leave on FW1 | 10 | H1 | Evidence collection in progress |
+| E03 | Unplanned failover (power loss) | `virsh destroy` then `start` FW1 | 10 | H1 | Evidence collection in progress |
+| E04 | pfsync ablation (stateful failover) | pfsync ON/OFF × power-off FW1 | 5/cell | H2 | **De-scoped by maintainer decision; not run** [TODO: cite the decision/issue] |
+| E05 | Link-loss asymmetry (LAN/WAN/SYNC) | libvirt link down/up on FW1 | 5/cell | H4 | Evidence collection in progress |
+| E06 | Kea DHCP HA failover | FW1 up vs powered off at renew | 5/cell | H6 | Evidence collection in progress |
+| E07 | WAN VIP port-forward continuity | FW1 up vs powered off, 60 s | 5 (+1 control) | H7 | Evidence collection in progress |
+| E08 | CARP timing sensitivity | profiles A/B (C one-off) | 10/10/5 | H8 | **Stretch (P2)**, included only if E01–E07 complete or de-scoped |
+
+E04's protocol is kept in `experiments/E04/README.en.md` for traceability; it is not part of this report's measured results. E08 is a stretch study and never displaces a required experiment.
+
+### 3.7 Threats to validity
+
+Virtualisation timing jitter and host CPU contention (one 4-CPU host); double NAT on the WAN path (pfSense VIP NAT, then host masquerade); no physical switch, ISP or power failure; small samples; 0.2 s ping granularity; KVM bridge behaviour and container satellites differ from a physical or VirtualBox deployment (external validity). Results generalise to this lab's configuration and version pair, not to every pfSense deployment.
 
 ## 4. Architecture and implementation
-Address plan (`docs/en/02-address-plan.md`), equivalence matrix
-(`docs/en/04-equivalence-matrix.md`), build gates G0–G7.
+
+### 4.1 Pair topology
+
+Two KVM domains, FW1 (primary) and FW2 (secondary), with three NICs each in identical order WAN / LAN / OPT1=SYNC, attached to `br-cloud`, `br-lan` and `br-sync`. `br-sync` is isolated (firewalls only, no host interface). The host provides a `lan-shim` (10.10.20.2, management) and a `cloud-shim` (10.10.10.1, WAN gateway/NAT). [TODO: topology figure]
+
+### 4.2 Address plan
+
+| Network | Subnet | Host bridge | Gateway | DHCP |
+|---|---|---|---|---|
+| CLOUD (WAN side) | `10.10.10.0/24` | `br-cloud` | `10.10.10.1` (cloud-shim, host NAT) | off |
+| LAN | `10.10.20.0/24` | `br-lan` | `10.10.20.254` (CARP VIP) | pfSense Kea HA, pool `10.10.20.150-199` |
+| SYNC | `172.16.20.0/30` | `br-sync` | none | off |
+
+| Device | WAN | LAN | SYNC | Interface order |
+|---|---|---|---|---|
+| FW1 (primary) | `10.10.10.11/24` | `10.10.20.252/24` | `172.16.20.1/30` | wan, lan, opt1=SYNC |
+| FW2 (secondary) | `10.10.10.12/24` | `10.10.20.253/24` | `172.16.20.2/30` | wan, lan, opt1=SYNC |
+| LAN CARP VIP | — | `10.10.20.254/24` VHID 1 | — | gateway + DNS for LAN clients |
+| WAN CARP VIP | `10.10.10.254/24` VHID 2 | — | — | outbound NAT translation address |
+
+CARP advertising: base 1 s, skew 1 on FW1 (XMLRPC derives ≈101 on FW2). Filter Host IDs: FW1=1, FW2=2. pfsync peers are crossed (FW1→`.2`, FW2→`.1`); the XMLRPC sync target exists only on FW1. The LAN VIP is the `.254` address the assignment prescribes for the firewall.
+
+### 4.3 Satellite containers
+
+Core services on `br-lan`: `web` nginx `.10`, `dns` dnsmasq `.11`, `syslog` `.12`, `client` Alpine `.100`; `kali` `.101` is profile `attack`; `cloud-tester` `10.10.10.100` sits on `br-cloud`. Optional, off by default: `linuxsrv` VM `.13` and `elasticsearch` `.14` (profile `elastic`). Images are digest-pinned; six containers run at their fixed IPs with RestartCount 0, and the connectivity matrix reports 26/26 PASS.
+
+### 4.4 Equivalence matrix and accepted deviations
+
+| Assignment item | Hybrid replacement | Fidelity | Known limit |
+|---|---|---|---|
+| pfSense NGFW (×2 in HA) | 2 pfSense KVM VMs | Full | KVM, not VirtualBox (D1) |
+| Virtual switch | Linux bridges `br-lan`/`br-cloud`/`br-sync` | Equivalent L2 | Managed by the host, not VirtualBox |
+| Web server | `web` nginx container `.10` | Equivalent for HTTP | — |
+| AD/DNS server | `dns` dnsmasq container `.11` | Partial | No Active Directory/Kerberos (D2) |
+| Elastic monitoring | `syslog` `.12` (+ optional Elastic profile) | Partial by default | Full Elastic only on demand |
+| Windows 10 client | Alpine `client` `.100` (+ optional Win10 VM) | Partial | No Windows stack unless the VM boots |
+| Kali attack VM | `kali` tools container `.101` | Equivalent CLI | No GUI |
+| Linux server | Host containers + optional `linuxsrv` VM `.13` | Equivalent for tests | — |
+
+**D1 (KVM instead of VirtualBox)** and **D2 (DNS container instead of AD)** were confirmed acceptable for Subject 8 by the instructor on 2026-12-15. [TODO: attach or cite the written confirmation if available.]
+
+### 4.5 Build gates G0–G7
+
+| Gate | Criterion | Status |
+|---|---|---|
+| G0 host | KVM/libvirt present; inventory; disk headroom | Passed 2026-12-15 |
+| G1 bridges | `br-*` + shims persist; containers reachable | Passed: reboot persistence 2026-12-16, container reachability 2026-12-17 (26/26) |
+| G2 golden FW1/FW2 | Fresh installs; identical interface order; SYNC ping both ways | Passed 2026-12-15 |
+| G3 pfsync | Both Filter Host IDs in state-sync status | Passed 2026-12-16 |
+| G4 XMLRPC | Alias on FW1 appears on FW2 | Passed 2026-12-16 (probe 3.753 s, rerun 3.5 s, limit 10 s); E01 poll log to be added in Section 5 |
+| G5 CARP | FW1 MASTER / FW2 BACKUP; no INIT/double-MASTER | Passed 2026-12-16 |
+| G6 services | Lease via VIP; Kea HA; NAT via WAN VIP; Internet + web | Passed 2026-12-17 |
+| G7 harness | E01 executes unaided end-to-end | Harness verified 2026-12-17 (steady-state gate, fault injector, SSH keys, collector); E01–E08 evidence collection in progress, reported in Section 5 |
+
+### 4.6 Versions and deployment
+
+Both nodes run pfSense CE 2.9.2-RELEASE on FreeBSD 16.0-CURRENT, with Kea DHCPv4 HA and Unbound on the LAN VIP. The host runs Ubuntu 24.04.5, libvirt 10.0.0, Docker 29.10.1, ansible-core 2.22.1 and pfsensible.core 0.8.0. The pair was upgraded in place from 2.7.2 (FW2 first, then FW1 under CARP maintenance); `ha-working` is the 2.7.2 rollback checkpoint and `services-ready` the 2.9.2 reference used by all runs. Appendix B lists the inventory.
 
 ## 5. Results
-One subsection per experiment E01–E08: hypothesis, distribution table,
-annotated time-series figure, verdict.
+
+> Skeleton: fill each row only from `results/raw/<run-id>/` artefacts (`metadata.json`, logs, pcaps) and list the run-ids. Never copy numbers from memory or from another run. E04 is de-scoped; E08 only if run.
+
+| Exp. | Hypothesis | Runs (run-ids) | Main metric: median / IQR / min / max | Verdict |
+|---|---|---|---|---|
+| E01 | H0-baseline | [TODO] | Alias sync latency: [TODO] s | [TODO] |
+| E02 | H1 | [TODO] | Outage (failover / failback): [TODO] s | [TODO] |
+| E03 | H1 | [TODO] | Outage (power-off / return): [TODO] s | [TODO] |
+| E04 | H2 | De-scoped — no runs | — | Not measured |
+| E05 | H4 | [TODO] | Per-VIP transitions, demotion: [TODO] | [TODO] |
+| E06 | H6 | [TODO] | Renew time, offered options: [TODO] | [TODO] |
+| E07 | H7 | [TODO] | HTTP success rate, outage: [TODO] | [TODO] |
+| E08 | H8 | [TODO] (stretch) | Outage and heartbeat rate per profile: [TODO] | [TODO] |
+
+Figures (shared between EN/FR; captions translated): [TODO: E01 sync timeline, E02/E03 outage distributions, E05 state timelines, E06 lease timeline, E07 HTTP timeline, E08 profile comparison].
 
 ## 6. Discussion
-Planned vs unplanned failover; what pfsync actually buys (E04); failure
-location asymmetries (E05); timing knob economics (E08).
+
+Framing only; the measured values are in Section 5.
+
+### 6.1 Planned vs unplanned failover (E02 vs E03)
+
+Planned failover should be at least as fast and more deterministic than power loss: maintenance mode demotes FW1 immediately, whereas power-off must wait for advertisement loss. The distributions in Section 5 test that expectation: [TODO: verdict].
+
+### 6.2 What pfsync buys (E04)
+
+H2 predicts that without pfsync an established session breaks even though CARP still fails over. E04 is de-scoped, so this report does not claim the ablation result; session survival across failover remains unmeasured here (see §7). [TODO: if E04 is reinstated, compare the ON/OFF cells.]
+
+### 6.3 Failure location (E05)
+
+H4 predicts that LAN or WAN loss demotes FW1 so all VIPs move, while SYNC loss leaves the VIPs in place but freezes replication and creates a stale backup. The per-VIP transitions and demotion values in Section 5 test that asymmetry: [TODO: verdict].
+
+### 6.4 Timing knob economics (E08)
+
+H8 predicts that outage scales with advbase and that heartbeat chatter halves from profile A to B, while skew on the primary mainly controls preemption rather than backup detection. E08 is a stretch study: [TODO: verdict if evidenced].
 
 ## 7. Limitations and validity
-Virtualisation jitter, double NAT, no physical plant, small n.
+
+- **Internal validity:** single KVM host, virtual timing, small samples (n=5/10), 0.2 s ping granularity, and operator-timed faults. Mitigations: the steady-state gate, a pre-registered protocol, snapshot resets and distribution reporting.
+- **External validity:** KVM/libvirt bridges rather than VirtualBox, container satellites rather than Windows/AD/Elastic VMs (accepted deviations D1/D2), double NAT on the WAN path, and no physical switch, ISP or power failure. Conclusions apply to this topology and version pair.
+- **Construct validity:** the LAN-VIP ping measures reachability, not application success; E04's session-survival question is de-scoped, so statefulness is not directly measured in this report.
+- [TODO: add limitations revealed by the Section 5 data.]
 
 ## 8. Conclusion
 
+[TODO: one paragraph restating the question, the evidence-backed findings from Section 5, and whether H1–H4 were supported.] The laboratory itself is complete and reproducible: the pair runs CE 2.9.2 with CARP, pfsync, XMLRPC and Kea HA, and the harness enforces steady state and append-only evidence.
+
 ## Appendices
-A. Runbook excerpts · B. Version inventory · C. Artifact hashes (SHA-256) ·
-D. Glossary (EN/FR)
+
+A. Runbook excerpts · B. Version inventory · C. Artifact hashes (SHA-256) · D. Glossary (EN/FR)
+
+### A. Runbook excerpts
+
+Collection, snapshot and fault commands: `docs/en/runbooks/harness.md`, `snapshot-restore.md` and `failover.md`.
+
+### B. Version inventory
+
+pfSense CE 2.9.2-RELEASE / FreeBSD 16.0-CURRENT; Kea DHCPv4 HA; Unbound; libvirt 10.0.0; Ubuntu 24.04.5; Docker 29.10.1; ansible-core 2.22.1; pfsensible.core 0.8.0. [TODO: exact VM vCPU/RAM/disk settings from the domain XML.]
+
+### C. Artifact hashes (SHA-256)
+
+Per-run hashes are recorded in `results/raw/<run-id>/metadata.json`; configuration hashes are recorded in the build log, never `config.xml`. [TODO: summary table of run-ids and metadata hashes.]
+
+### D. Glossary (EN/FR)
+
+See `docs/en/glossary.md` / `docs/fr/glossary.md`: failover = basculement, VIP = adresse IP virtuelle, state table = table d'états, split-brain = cerveau coupé en deux, steady state = état stable.
