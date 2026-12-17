@@ -40,10 +40,16 @@ mechanism. `host-bridges.sh` creates/updates them with
   Intra-lab destinations (`10.10.10.0/24`) and multicast
   (`224.0.0.0/4`) are excluded from masquerade; this is a lab-controlled
   RFC1918 subnet only. Each rule carries a counter
-  (`nft list table inet labnat`) for diagnosis. The unit also idempotently
-  ensures iptables FORWARD ACCEPT rules (outbound to non-lab destinations,
-  established return) keyed on the same subnet, so the design works even
-  when the FORWARD policy is DROP; no chain is flushed or rewritten.
+  (`nft list table inet labnat`) for diagnosis. NAT is enforced both there
+  and in iptables-nft nat POSTROUTING (RETURN for intra-lab and multicast
+  destinations, then MASQUERADE for `10.10.10.0/24`): the bridge/vnet path
+  honours the iptables-nft nat table for VM egress, while the nft table
+  stays as complement and for its counters. Both use the same masquerade
+  address and NAT is first-match, so there is no double translation. The
+  unit also idempotently ensures iptables FORWARD ACCEPT rules (outbound to
+  non-lab destinations, established return) keyed on the same subnet, so
+  the design works even when the FORWARD policy is DROP; no chain is
+  flushed or rewritten.
 
 ```
 fw1/fw2 virtio NICs ── br-cloud ── cloud-shim 10.10.10.1 (host NAT)
@@ -105,11 +111,12 @@ What the bootstrap does, in order:
    source with `nft -c -f`, installs `cloud-nat.nft`, `cloud-nat-load.sh`
    and `pfsense-ha-lab-nat.service` under `/etc`, then daemon-reloads,
    enables and reload-or-restarts the unit (masquerade for `10.10.10.0/24`
-   to non-lab destinations excluding multicast, plus the FORWARD accepts,
-   persisted across reboots). The distro `nftables.service` stays disabled; only our
-   table `inet labnat` is loaded. The nft file is transactional, so a
-   reload replaces the table atomically and a bad file leaves the previous
-   one in place.
+   to non-lab destinations excluding multicast in table `inet labnat` and
+   in iptables-nft nat POSTROUTING, plus the FORWARD accepts, persisted
+   across reboots). The distro `nftables.service` stays disabled; only our
+   table `inet labnat` is loaded by nft, alongside our own iptables-nft
+   nat/FORWARD rules. The nft file is transactional, so a reload replaces
+   the table atomically and a bad file leaves the previous one in place.
 5. Verifies the live state, snapshots firewall diagnostics (including
    the loaded `labnat` table and `iptables-save`, a conntrack sample
    when the `conntrack` tool is present, and a concurrent 3 s /
@@ -190,6 +197,7 @@ sudo nft list table inet labnat
 systemctl status pfsense-ha-lab-nat.service
 systemctl is-enabled pfsense-ha-lab-nat.service   # enabled
 sudo iptables -S FORWARD | grep 10.10.10.0/24  # ACCEPT rules (outbound + return)
+sudo iptables -t nat -S POSTROUTING | grep 10.10.10.0/24  # RETURN lab/multicast + MASQUERADE
 # If Docker/UFW later rewrites FORWARD rules, re-ensure the accepts:
 sudo systemctl reload pfsense-ha-lab-nat.service
 
@@ -232,7 +240,8 @@ After a reboot, NetworkManager autoconnects the five `lab-*` profiles
 `br-lan`/`br-sync`/`br-cloud` and the two macvlan shims with their
 addresses (subject to the carrier note above), systemd applies
 `/etc/sysctl.d/99-pfsense-ha-lab.conf`, and `pfsense-ha-lab-nat.service`
-reloads table `inet labnat`. Re-run the verification commands
+reloads table `inet labnat` and re-ensures the iptables-nft nat/FORWARD
+rules. Re-run the verification commands
 above after every reboot before starting the domains. Persistence of
 the *network* does not autostart the libvirt domains themselves; start
 them explicitly as usual.
@@ -249,7 +258,7 @@ shim→bridge order:
 
 ```bash
 virsh -c qemu:///system shutdown fw1   # and fw2; or destroy if stuck
-sudo systemctl disable --now pfsense-ha-lab-nat.service   # ExecStop: --cleanup
+sudo systemctl disable --now pfsense-ha-lab-nat.service   # ExecStop: --cleanup (rules + table)
 sudo rm /etc/systemd/system/pfsense-ha-lab-nat.service \
   /etc/pfsense-ha-lab/cloud-nat.nft /etc/pfsense-ha-lab/cloud-nat-load.sh
 sudo systemctl daemon-reload

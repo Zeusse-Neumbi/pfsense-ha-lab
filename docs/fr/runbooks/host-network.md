@@ -46,7 +46,13 @@ au démarrage.
   (`10.10.10.0/24`) et le multicast (`224.0.0.0/4`) sont exclus du
   masquerade ; il s’agit uniquement d’un sous-réseau RFC1918 contrôlé par le
   labo. Chaque règle porte un compteur (`nft list table inet labnat`) pour le
-  diagnostic. L’unité garantit aussi, de façon idempotente, des règles
+  diagnostic. Le NAT est appliqué à la fois là et dans iptables-nft nat
+  POSTROUTING (RETURN pour les destinations intra-labo et multicast, puis
+  MASQUERADE pour `10.10.10.0/24`) : le chemin pont/vnet honore la table nat
+  iptables-nft pour la sortie des VM, tandis que la table nft reste en
+  complément et pour ses compteurs. Les deux utilisent la même adresse de
+  masquerade et le NAT s’applique au premier match, donc pas de double
+  traduction. L’unité garantit aussi, de façon idempotente, des règles
   iptables ACCEPT dans FORWARD (sortie vers des destinations hors labo,
   retour établi) fondées sur le même sous-réseau, donc le montage fonctionne
   même si la politique FORWARD est DROP ; aucune chaîne n’est vidée ni
@@ -115,10 +121,12 @@ Ce que fait le bootstrap, dans l’ordre :
    NAT avec `nft -c -f`, installe `cloud-nat.nft`, `cloud-nat-load.sh`
    et `pfsense-ha-lab-nat.service` sous `/etc`, puis fait un
    daemon-reload, active et recharge-ou-redémarre l’unité (masquerade de
-   `10.10.10.0/24` vers des destinations hors labo hors multicast, plus les
+   `10.10.10.0/24` vers des destinations hors labo hors multicast dans la
+   table `inet labnat` et dans iptables-nft nat POSTROUTING, plus les
    ACCEPT FORWARD, persistants aux redémarrages). Le `nftables.service` de la
    distribution reste désactivé ; seule notre table `inet labnat` est
-   chargée. Le fichier nft est transactionnel : un rechargement remplace
+   chargée par nft, à côté de nos propres règles iptables-nft nat/FORWARD. Le
+   fichier nft est transactionnel : un rechargement remplace
    la table de façon atomique et un fichier invalide laisse l’ancienne
    en place.
 5. Vérifie l’état réel, capture le diagnostic firewall (dont la table
@@ -208,6 +216,7 @@ sudo nft list table inet labnat
 systemctl status pfsense-ha-lab-nat.service
 systemctl is-enabled pfsense-ha-lab-nat.service   # enabled
 sudo iptables -S FORWARD | grep 10.10.10.0/24  # règles ACCEPT (sortie + retour)
+sudo iptables -t nat -S POSTROUTING | grep 10.10.10.0/24  # RETURN labo/multicast + MASQUERADE
 # Si Docker/UFW réécrit ensuite les règles FORWARD, les ré-assurer :
 sudo systemctl reload pfsense-ha-lab-nat.service
 
@@ -251,7 +260,8 @@ cinq profils `lab-*` (stockés sous
 `br-lan`/`br-sync`/`br-cloud` et les deux shims macvlan avec leurs
 adresses (sous réserve de la remarque sur la porteuse ci-dessus),
 systemd applique `/etc/sysctl.d/99-pfsense-ha-lab.conf`, et
-`pfsense-ha-lab-nat.service` recharge la table `inet labnat`. Relancer les commandes de
+`pfsense-ha-lab-nat.service` recharge la table `inet labnat` et ré-assure les
+règles iptables-nft nat/FORWARD. Relancer les commandes de
 vérification ci-dessus après chaque redémarrage, avant de démarrer les
 domaines. La persistance du *réseau* ne démarre pas les domaines
 libvirt eux-mêmes ; les démarrer explicitement comme d’habitude.
@@ -269,7 +279,7 @@ l’ordre shim→pont :
 
 ```bash
 virsh -c qemu:///system shutdown fw1   # et fw2 ; ou destroy si bloqué
-sudo systemctl disable --now pfsense-ha-lab-nat.service   # ExecStop : --cleanup
+sudo systemctl disable --now pfsense-ha-lab-nat.service   # ExecStop : --cleanup (règles + table)
 sudo rm /etc/systemd/system/pfsense-ha-lab-nat.service \
   /etc/pfsense-ha-lab/cloud-nat.nft /etc/pfsense-ha-lab/cloud-nat-load.sh
 sudo systemctl daemon-reload

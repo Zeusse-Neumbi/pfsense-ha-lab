@@ -6,6 +6,15 @@
 # pfsense-ha-lab-nat.service: ExecStart/ExecReload run it with no argument,
 # ExecStop runs it with --cleanup.
 #
+# NAT is enforced in two places, both scoped to the lab source subnet
+# 10.10.10.0/24 and never by interface: the native nft table inet labnat
+# (cloud-nat.nft, with diagnostic counters) and iptables-nft nat POSTROUTING
+# (RETURN for intra-lab and multicast destinations, then MASQUERADE). The
+# bridge/vnet forwarding path honours the iptables-nft nat table for
+# VM-originated egress, while the nft table stays as complement and for its
+# counters (issue #108). Both use the same masquerade address and NAT is
+# first-match, so a packet is never translated twice.
+#
 # It never flushes or rewrites Docker/libvirt/UFW chains. For the iptables
 # filter FORWARD chain (which may have policy DROP) it only checks (-C) and,
 # when absent, inserts (-I FORWARD 1) its own ACCEPT rules. The accepts are
@@ -15,8 +24,8 @@
 # Outbound is lab source -> non-lab destination; return is lab destination
 # in conntrack state ESTABLISHED,RELATED.
 #
-# Rerun/reload after Docker, libvirt or UFW rewrites FORWARD rules if the
-# accepts are lost.
+# Rerun/reload after Docker, libvirt or UFW rewrites FORWARD or nat rules if
+# ours are lost.
 set -euo pipefail
 
 # Paths are fixed in production; the environment overrides exist only so the
@@ -33,9 +42,11 @@ Usage: cloud-nat-load.sh [--cleanup | --help]
 No argument: validate and load /etc/pfsense-ha-lab/cloud-nat.nft
   (nftables table inet labnat, transactional), then ensure the
   iptables filter FORWARD ACCEPT rules for 10.10.10.0/24 lab traffic
-  (outbound to non-lab destinations, and established return).
---cleanup: delete exactly those FORWARD rules (every copy) and
-  table inet labnat.
+  (outbound to non-lab destinations, and established return) and the
+  iptables-nft nat POSTROUTING rules (RETURN for intra-lab and
+  multicast destinations, then MASQUERADE for the lab source).
+--cleanup: delete exactly those FORWARD and nat rules (every copy)
+  and table inet labnat.
 --help:    show this help.
 Run as root; the pfsense-ha-lab-nat.service unit is the normal caller.
 EOF
@@ -43,6 +54,10 @@ EOF
 
 ipt() {
   "$IPTABLES" -w "$IPT_WAIT" "$@"
+}
+
+iptnat() {
+  "$IPTABLES" -w "$IPT_WAIT" -t nat "$@"
 }
 
 # Add RULE to FORWARD only when `iptables -C` says it is absent.
@@ -71,6 +86,56 @@ each_forward_rule() {
   "$action" -d 10.10.10.0/24 -m conntrack --ctstate "ESTABLISHED,RELATED" -j ACCEPT
 }
 
+# Add RULE to nat POSTROUTING only when `iptables -t nat -C` says it is absent.
+ensure_nat_rule() {
+  local -a rule=("$@")
+  if iptnat -C POSTROUTING "${rule[@]}" 2>/dev/null; then
+    echo "iptables nat POSTROUTING rule already present: ${rule[*]}"
+  else
+    iptnat -I POSTROUTING 1 "${rule[@]}"
+    echo "iptables nat POSTROUTING rule inserted: ${rule[*]}"
+  fi
+}
+
+# Remove every copy of RULE from nat POSTROUTING (duplicates included).
+remove_nat_rule() {
+  local -a rule=("$@")
+  while iptnat -C POSTROUTING "${rule[@]}" 2>/dev/null; do
+    iptnat -D POSTROUTING "${rule[@]}"
+  done
+}
+
+# Apply ACTION (ensure_nat_rule/remove_nat_rule) to every lab nat rule.
+# Removal order does not matter; the ensure order is handled below.
+each_nat_rule() {
+  local action="$1"
+  "$action" -s 10.10.10.0/24 -d 10.10.10.0/24 -j RETURN
+  "$action" -s 10.10.10.0/24 -d 224.0.0.0/4 -j RETURN
+  "$action" -s 10.10.10.0/24 -j MASQUERADE
+}
+
+# Ensure the nat POSTROUTING rules with both RETURN rules above MASQUERADE.
+# The MASQUERADE is inserted first at position 1, then the multicast RETURN,
+# then the intra-lab RETURN, so a fresh insertion ends up as
+# intra-lab RETURN, multicast RETURN, MASQUERADE, <pre-existing rules>.
+# When the MASQUERADE is missing but a RETURN survives from an older run, the
+# RETURNs are removed first so the re-inserted MASQUERADE cannot land above
+# them. Rules later inserted manually at position 1 would sit above ours:
+# re-run the loader (systemctl reload) if that matters.
+ensure_nat_rules() {
+  local -a masq=(-s 10.10.10.0/24 -j MASQUERADE)
+  local -a mcast_return=(-s 10.10.10.0/24 -d 224.0.0.0/4 -j RETURN)
+  local -a lab_return=(-s 10.10.10.0/24 -d 10.10.10.0/24 -j RETURN)
+
+  if ! iptnat -C POSTROUTING "${masq[@]}" 2>/dev/null; then
+    remove_nat_rule "${mcast_return[@]}"
+    remove_nat_rule "${lab_return[@]}"
+  fi
+  ensure_nat_rule "${masq[@]}"
+  ensure_nat_rule "${mcast_return[@]}"
+  ensure_nat_rule "${lab_return[@]}"
+}
+
 load() {
   if [[ ! -r "$NFT_FILE" ]]; then
     echo "error: cannot read $NFT_FILE" >&2
@@ -78,10 +143,12 @@ load() {
   fi
   "$NFT" -c -f "$NFT_FILE"
   "$NFT" -f "$NFT_FILE"
+  ensure_nat_rules
   each_forward_rule ensure_rule
 }
 
 cleanup() {
+  each_nat_rule remove_nat_rule
   each_forward_rule remove_rule
   if "$NFT" list table inet labnat >/dev/null 2>&1; then
     "$NFT" delete table inet labnat

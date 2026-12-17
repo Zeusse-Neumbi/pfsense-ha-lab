@@ -1,5 +1,5 @@
 [Unit]
-Description=pfSense HA lab host NAT (nftables table inet labnat + FORWARD accepts)
+Description=pfSense HA lab host NAT (nftables inet labnat + iptables-nft nat + FORWARD accepts)
 Documentation=file:///etc/pfsense-ha-lab/cloud-nat.nft
 After=network-online.target docker.service
 Wants=network-online.target
@@ -8,8 +8,10 @@ Wants=network-online.target
 Type=oneshot
 RemainAfterExit=yes
 # The loader validates and transactionally loads cloud-nat.nft (table inet
-# labnat), then idempotently ensures two iptables FORWARD ACCEPT rules without
-# flushing any chain. --cleanup removes exactly those rules and the table.
+# labnat), then idempotently ensures the iptables-nft nat POSTROUTING rules
+# (RETURN intra-lab/multicast, MASQUERADE) and two FORWARD ACCEPT rules
+# without flushing any chain. --cleanup removes exactly those rules and the
+# table.
 ExecStart=/etc/pfsense-ha-lab/cloud-nat-load.sh
 ExecReload=/etc/pfsense-ha-lab/cloud-nat-load.sh
 ExecStop=-/bin/bash /etc/pfsense-ha-lab/cloud-nat-load.sh --cleanup
