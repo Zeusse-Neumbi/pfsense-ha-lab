@@ -1,0 +1,463 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2.15cm,top=2.35cm,bottom=2.2cm]{geometry}
+\usepackage{fontspec}
+\usepackage{polyglossia}
+\setmainlanguage{french}
+\setmainfont{DejaVu Serif}
+\setsansfont{DejaVu Sans}
+\setmonofont{DejaVu Sans Mono}[Scale=0.82]
+\usepackage{booktabs,longtable,array,ragged2e,graphicx,float}
+\usepackage{enumitem,xcolor,microtype,seqsplit,titlesec}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage{fancyhdr}
+\graphicspath{{figures/}}
+\usepackage[hidelinks]{hyperref}
+\hypersetup{colorlinks=true,linkcolor=blue!45!black,urlcolor=blue!45!black,bookmarksnumbered=true}
+\setlength{\emergencystretch}{3em}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.45em plus 0.15em minus 0.1em}
+\renewcommand{\arraystretch}{1.15}
+\setlist[itemize]{label=\textbullet}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\itshape Lab pfSense HA --- rapport}
+\fancyhead[R]{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\headheight}{14pt}
+\titleformat{\section}{\Large\bfseries\color{blue!45!black}}{\thesection}{0.65em}{}[\vspace{2pt}]
+\titleformat{\subsection}{\large\bfseries}{\thesubsection}{0.55em}{}[\vspace{1pt}]
+\titlespacing*{\section}{0pt}{2.2ex plus 0.6ex minus 0.2ex}{1.2ex}
+\titlespacing*{\subsection}{0pt}{1.8ex plus 0.4ex minus 0.1ex}{0.8ex}
+\begin{document}
+\thispagestyle{empty}
+\begin{center}
+{\LARGE\bfseries Sujet 8 --- Haute disponibilité pfSense (CARP / pfsync / VIP)\par}
+\vspace{0.6em}
+{\large\itshape Rapport de laboratoire\par}
+\end{center}
+\vspace{0.4em}
+
+\begingroup\small\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}%
+\begin{longtable}{@{}>{\RaggedRight\arraybackslash}p{0.354\linewidth}>{\RaggedRight\arraybackslash}p{0.618\linewidth}@{}}
+\toprule
+\textbf{Champ} & \textbf{Valeur} \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+Cours & [TODO : code et intitulé du cours] \\
+Enseignant & [TODO : nom de l'enseignant] \\
+Membres du groupe (nom --- matricule) & [TODO : une ligne par membre ayant contribué] \\
+Date de remise & [TODO : AAAA-MM-JJ] \\
+Lab testé & pfSense CE 2.9.2-RELEASE (FreeBSD 16.0-CURRENT), paire HA à deux nœuds sur KVM/libvirt \\
+Vidéo (3 min max) & [TODO : URL] \\
+Validation de l'enseignant & [TODO : écarts d'équivalence D1/D2 et remise finale] \\
+\end{longtable}\endgroup
+
+\section*{Résumé}
+
+Ce rapport documente un laboratoire de haute disponibilité pfSense à deux nœuds construit pour le Sujet 8. La paire tourne en machines virtuelles KVM/libvirt avec trois segments (WAN/cloud, LAN et un lien SYNC isolé) et met en œuvre des VIP CARP, la synchronisation d'état pfsync, la synchronisation de configuration XMLRPC et la haute disponibilité DHCP Kea ; les services web, DNS, syslog, client et attaque tournent en conteneurs macvlan sur les mêmes segments L2. Le travail suit un protocole fixé avant la mesure : porte d'état stable de 30 s, restauration de snapshot avant chaque run, injection de panne à variable unique, n=5 en exploration et n=10 pour les expériences de temporisation, et preuves append-only avec métadonnées et hachages SHA-256 par run. Les expériences E01--E08 couvrent la synchronisation de base, le basculement planifié et non planifié, l'ablation pfsync (hors périmètre), l'asymétrie de perte de lien, la HA DHCP, le port-forwarding sur la VIP WAN et la temporisation CARP. Les résultats quantitatifs sont rapportés en section 5 à partir des preuves brutes sous \texttt{results/\allowbreak{}raw/\allowbreak{}}. Résultat principal : le basculement planifié n'a perdu aucun ping, tandis que la coupure d'alimentation a coûté une médiane de 2,920 s (LAN) ; la perte du lien WAN a infirmé l'attente de H4 \guillemotleft{} toutes les VIP suivent \guillemotright{}, la HA DHCP Kea a quand même accordé un bail après l'attente partner-down d'environ 60 s, le port-forwarding sur la VIP WAN a survécu au basculement et le doublement d'advbase a presque doublé l'interruption CARP (2,817 s $\rightarrow$ 5,207 s), l'ablation pfsync (E04) restant hors périmètre et la survie des sessions non mesurée.
+
+\section{Introduction et questions de recherche}
+
+\subsection{Contexte}
+
+La haute disponibilité d'un pare-feu à états n'est pas seulement \guillemotleft{} une deuxième machine \guillemotright{} : l'adresse partagée doit suivre (CARP), l'état des connexions doit suivre (pfsync) et la configuration doit rester identique (XMLRPC). L'énoncé impose la topologie de base (switch virtuel, client Windows, Kali, serveur web, serveur AD/DNS, monitoring Elastic et serveur Linux) plus un second pare-feu en parallèle, tous deux connectés au switch virtuel et au cloud. Ce lab conserve le cœur pare-feu en pleine fidélité et remplace les machines satellites par des conteneurs sur les mêmes segments (\S{}4.4).
+
+\subsection{Question de recherche}
+
+\begin{quote}
+Un cluster pfSense à deux nœuds (CARP + pfsync + XMLRPC + VIP + Kea DHCP HA) sur un seul hôte KVM modeste peut-il offrir un \textbf{basculement avec état et mesurable} --- durée d'interruption quantifiée et survie des sessions établies --- lors d'une maintenance planifiée, d'une coupure électrique non planifiée et de pannes de liens uniques ?
+\end{quote}
+
+\subsection{Hypothèses (fixées avant les résultats)}
+
+\begin{itemize}[leftmargin=1.4em,itemsep=0.2ex,topsep=0.4ex]
+\item \textbf{H1 (temporisation CARP).} Avec advbase 1 et skew primaire 1, le basculement planifié (mode maintenance) comme non planifié (arrêt électrique) se termine avec une interruption ping médiane $\leq$ 3 s à un intervalle de ping de 0,2 s.
+\item \textbf{H2 (persistance d'état).} Avec pfsync activé, une session SSH établie et un flux TCP iperf3 survivent à l'arrêt de FW1 ; avec pfsync désactivé (ablation), ils cassent. CARP seul ne préserve pas les sessions. (E04 est hors périmètre ; voir \S{}3.6.)
+\item \textbf{H3 (NAT/VIP).} Le NAT sortant vers la VIP CARP WAN maintient le trafic de retour après basculement ; un NAT vers l'IP WAN physique le bloquerait.
+\item \textbf{H4 (localisation de panne).} Perdre le lien LAN ou WAN rétrograde FW1 (toutes les VIP suivent) ; perdre uniquement SYNC ne déplace pas les VIP mais fige la réplication d'état et de configuration (risque de secondaire obsolète).
+\end{itemize}
+
+\subsection{Contributions}
+
+\begin{enumerate}[leftmargin=1.5em,itemsep=0.2ex,topsep=0.4ex]
+\item Un lab HA à deux nœuds reproductible et documenté sur du matériel KVM courant.
+\item Un contrat de preuve bilingue : chaque chiffre rapporté remonte à un répertoire de run immuable.
+\item Un ensemble d'expériences protocolisées E01--E08 avec hypothèses explicites et statistiques de distribution.
+\end{enumerate}
+
+\section{Contexte}
+
+\subsection{CARP, VHID et VIP}
+
+CARP (Common Address Redundancy Protocol) permet à un groupe d'hôtes de partager une adresse IP virtuelle (VIP). Chaque groupe CARP a un identifiant d'hôte virtuel (VHID) ; le nœud qui annonce l'intervalle effectif le plus court devient MASTER et possède la VIP, les autres sont BACKUP. \texttt{advbase} (secondes entre annonces) et \texttt{advskew} (décalage de préférence, en 1/256 s) règlent la temporisation : le primaire utilise advbase 1 / skew 1, le secondaire dérive $\approx$101, si bien que le primaire est préféré mais que le secours détecte sa perte en quelques annonces.
+
+\subsection{pfsync}
+
+pfsync réplique la table d'états de pf et ses changements sur une interface dédiée, afin que le secours reprenne les sessions TCP établies, les mappings NAT et les autres états sans les réinitialiser. CARP déplace l'adresse ; pfsync déplace l'état derrière elle. Sans pfsync, les sessions qui arrivent sur le nouveau MASTER sont inconnues et sont abandonnées ou réinitialisées.
+
+\subsection{Synchronisation de configuration XMLRPC}
+
+pfSense copie la configuration (alias, règles de pare-feu, VIP, NAT, DHCP, \ldots{}) du primaire vers le secondaire via XMLRPC ; ce lab ne synchronise que depuis FW1. pfsync gère l'état d'exécution, XMLRPC la configuration. Un nœud allumé mais qui ne reçoit plus la configuration est un secours obsolète, même s'il affiche encore BACKUP.
+
+\subsection{HA DHCP Kea}
+
+Kea DHCPv4 avec le hook HA fonctionne en hot-standby : le primaire sert les baux, le standby suit via une connexion HA dédiée (TCP 8765 sur le lien SYNC ici), et un client peut encore obtenir un bail du nœud restant après détection de partner-down. L'étendue LAN annonce la VIP CARP comme passerelle et serveur DNS, si bien que les clients gardent la même configuration après basculement.
+
+\subsection{KVM/libvirt vs VirtualBox}
+
+L'énoncé prescrit VirtualBox. Ce lab utilise KVM/libvirt à la place (écart D1) : des ponts Linux hôte (\texttt{br-\allowbreak{}lan}, \texttt{br-\allowbreak{}cloud}, \texttt{br-\allowbreak{}sync}) portent les NIC des VM, le multicast CARP les traverse et les snapshots sont scriptables. macvtap est évité précisément parce qu'il casse la communication L2 dont CARP a besoin entre les deux VM. Les étapes de configuration pfSense sont identiques ; l'hyperviseur ne l'est pas.
+
+\subsection{Conteneurs macvlan}
+
+Les services satellites tournent en conteneurs Docker sur des réseaux macvlan rattachés aux mêmes ponts. Chaque conteneur reçoit une IP fixe sur le segment et est un pair des pare-feux ; des interfaces relais (shim) de l'hôte fournissent le chemin de gestion. macvlan a une limite documentée de communication avec l'hôte, d'où le contournement par shim.
+
+\subsection{Reproductibilité}
+
+Le protocole reprend la terminologie ACM : répétabilité (même équipe, même setup), réplicabilité (équipe différente, même setup) et reproductibilité (équipe différente, setup différent). Les artefacts visent la réplicabilité : versions figées, états snapshotés, preuves hachées et procédures bilingues, selon Bajpai et al. (\emph{Dagstuhl Beginners Guide to Reproducibility for Experimental Networking Research}, arXiv:1902.02165).
+
+\section{Méthodologie}
+
+\subsection{Porte d'état stable}
+
+Un run ne démarre qu'après le succès de \texttt{harness/\allowbreak{}check\_\allowbreak{}steady\_\allowbreak{}state.sh} : les deux domaines en marche ; FW1 MASTER / FW2 BACKUP sur WAN VHID2 et LAN VHID1 (ni INIT ni double-MASTER) ; Creator IDs pfsync 1 et 2 avec peers croisés, \texttt{syncdev:\allowbreak{} vtnet2} et \texttt{syncok:\allowbreak{} 1} des deux côtés ; Kea DHCPv4 actif avec écouteur TCP 8765 et session HA établie des deux côtés ; et une fenêtre de 20 pings propre vers la VIP LAN. La porte est en lecture seule et échoue fermée (fail-closed).
+
+\subsection{Discipline de snapshots}
+
+Avant chaque run, les deux nœuds sont restaurés au point de paire \texttt{services-\allowbreak{}ready} (CE 2.9.2), un checkpoint disque uniquement, VM éteintes, pris après la porte de services. E04 aurait utilisé un snapshot dérivé \texttt{services-\allowbreak{}ready-\allowbreak{}pfsync-\allowbreak{}off}. \texttt{ha-\allowbreak{}working} n'est conservé que comme point de retour 2.7.2 avant mise à niveau. Les points de paire se restaurent sur les deux nœuds ou pas du tout.
+
+\subsection{Injection de panne}
+
+\texttt{harness/\allowbreak{}inject\_\allowbreak{}fault.sh} est sûr par défaut (dry-run) ; \texttt{-\allowbreak{}-\allowbreak{}apply} exige \texttt{LAB\_\allowbreak{}CONFIRM=YES} et n'utilise que les actions documentées : mode maintenance CARP (basculement planifié), \texttt{virsh destroy} (perte de courant non planifiée) et \texttt{domif-\allowbreak{}setlink} de libvirt (arrachage des câbles LAN/WAN/SYNC). Chaque action a un chemin de restauration documenté, et le harnais ne demande aucun root sur l'hôte.
+
+\subsection{Politique de preuve et runs append-only}
+
+Chaque run est un répertoire \texttt{results/\allowbreak{}raw/\allowbreak{}<run-\allowbreak{}id>/\allowbreak{}} nommé \texttt{YYYYMMDDTHHMMSSZ-\allowbreak{}e0X-\allowbreak{}rNN}, avec un \texttt{metadata.json} validé par un schéma JSON : début UTC, opérateur, versions, SHA-256 de la configuration par nœud, nom du snapshot, commit git, champs optionnels panne/profil et SHA-256 de chaque artefact. Les runs existants sont immuables ; une correction est un nouveau run-id. Les grosses captures pcap restent sur l'hôte, hachage et taille enregistrés. La CI applique le schéma et la règle append-only.
+
+\subsection{Métriques et statistiques}
+
+La variable dépendante principale est la durée d'interruption, mesurée par des pings horodatés à 0,2 s (nombre de pings perdus $\times$ intervalle, de la première à la dernière perte). Autres métriques : transitions de rôle CARP, valeurs de demotion, compteurs pfsync/table d'états, délai de propagation d'un alias XMLRPC, temps de bail DHCP et options annoncées, et taux de succès HTTP. Chaque condition est résumée par médiane, IQR, min et max sur ses répétitions, jamais par un run unique.
+
+\subsection{Synthèse des protocoles d'expérience (E01--E08)}
+
+\begingroup\scriptsize\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}%
+\begin{longtable}{@{}>{\RaggedRight\arraybackslash}p{0.060\linewidth}>{\RaggedRight\arraybackslash}p{0.190\linewidth}>{\RaggedRight\arraybackslash}p{0.204\linewidth}>{\RaggedRight\arraybackslash}p{0.098\linewidth}>{\RaggedRight\arraybackslash}p{0.084\linewidth}>{\RaggedRight\arraybackslash}p{0.285\linewidth}@{}}
+\toprule
+\textbf{Exp.} & \textbf{Question} & \textbf{Variable indépendante / panne} & \textbf{n} & \textbf{Hyp.} & \textbf{Statut} \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+E01 & État stable et latence de synchro XMLRPC & créer/supprimer un alias sur FW1 & 5 & H0-baseline & Terminée (5/5 ; \S{}5.1) \\
+E02 & Basculement planifié (maintenance) & entrée/sortie du mode maintenance CARP sur FW1 & 10 & H1 & Terminée (10/10 ; \S{}5.2) \\
+E03 & Basculement non planifié (coupure) & \texttt{virsh destroy} puis \texttt{start} FW1 & 10 & H1 & Terminée (10/10 ; \S{}5.3) \\
+E04 & Ablation pfsync (basculement avec état) & pfsync ON/OFF $\times$ arrêt de FW1 & 5/cellule & H2 & \textbf{Hors périmètre par décision du mainteneur (2026-12-17, issue \#22) ; non exécuté} \\
+E05 & Asymétrie de perte de lien (LAN/WAN/SYNC) & lien libvirt down/up sur FW1 & 5/cellule & H4 & Terminée (15 runs ; \S{}5.5) \\
+E06 & Basculement DHCP Kea HA & FW1 allumé vs éteint au renouvellement & 5/cellule & H6 & Terminée (10/10 ; \S{}5.6) \\
+E07 & Continuité du port-forward VIP WAN & FW1 allumé vs éteint, 60 s & 5 (+2 témoins) & H7 & Terminée (5 principaux + 2 témoins ; \S{}5.7) \\
+E08 & Sensibilité à la temporisation CARP & profils A/B/C & 10/10/5 & H8 & Terminée, optionnelle (25 runs ; \S{}5.8) \\
+\end{longtable}\endgroup
+
+Le protocole d'E04 reste dans \texttt{experiments/\allowbreak{}E04/\allowbreak{}README.fr.md} pour la traçabilité ; il ne fait pas partie des résultats mesurés de ce rapport. E08 est une étude optionnelle et ne remplace jamais une expérience requise.
+
+\subsection{Menaces pour la validité}
+
+Gigue temporelle de virtualisation et contention CPU de l'hôte (un seul hôte à 4 CPU) ; double NAT sur le chemin WAN (NAT VIP pfSense, puis masquerade hôte) ; absence de switch physique, de FAI ou de coupure réelle ; petits échantillons ; granularité de ping de 0,2 s ; comportement des ponts KVM et satellites conteneurisés différent d'un déploiement physique ou VirtualBox (validité externe). Les résultats valent pour la configuration et le couple de versions de ce lab, pas pour tout déploiement pfSense.
+
+\section{Architecture et implémentation}
+
+\subsection{Topologie de la paire}
+
+Deux domaines KVM, FW1 (primaire) et FW2 (secondaire), avec trois NIC chacun dans un ordre identique WAN / LAN / OPT1=SYNC, rattachés à \texttt{br-\allowbreak{}cloud}, \texttt{br-\allowbreak{}lan} et \texttt{br-\allowbreak{}sync}. \texttt{br-\allowbreak{}sync} est isolé (pare-feux seulement, aucune interface hôte). L'hôte fournit un \texttt{lan-\allowbreak{}shim} (10.10.20.2, gestion) et un \texttt{cloud-\allowbreak{}shim} (10.10.10.1, passerelle/NAT WAN). La disposition de la paire et des segments est résumée dans le plan d'adressage ci-dessous.
+
+\subsection{Plan d'adressage}
+
+\begingroup\scriptsize\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}%
+\begin{longtable}{@{}>{\RaggedRight\arraybackslash}p{0.158\linewidth}>{\RaggedRight\arraybackslash}p{0.146\linewidth}>{\RaggedRight\arraybackslash}p{0.111\linewidth}>{\RaggedRight\arraybackslash}p{0.248\linewidth}>{\RaggedRight\arraybackslash}p{0.271\linewidth}@{}}
+\toprule
+\textbf{Réseau} & \textbf{Sous-réseau} & \textbf{Pont hôte} & \textbf{Passerelle} & \textbf{DHCP} \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+CLOUD (côté WAN) & \texttt{10.10.10.0/\allowbreak{}24} & \texttt{br-\allowbreak{}cloud} & \texttt{10.10.10.1} (cloud-shim, NAT hôte) & désactivé \\
+LAN & \texttt{10.10.20.0/\allowbreak{}24} & \texttt{br-\allowbreak{}lan} & \texttt{10.10.20.254} (VIP CARP) & pfSense Kea HA, plage \texttt{10.10.20.150-\allowbreak{}199} \\
+SYNC & \texttt{172.16.20.0/\allowbreak{}30} & \texttt{br-\allowbreak{}sync} & aucune & désactivé \\
+\end{longtable}\endgroup
+
+\begingroup\scriptsize\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}%
+\begin{longtable}{@{}>{\RaggedRight\arraybackslash}p{0.155\linewidth}>{\RaggedRight\arraybackslash}p{0.189\linewidth}>{\RaggedRight\arraybackslash}p{0.189\linewidth}>{\RaggedRight\arraybackslash}p{0.143\linewidth}>{\RaggedRight\arraybackslash}p{0.257\linewidth}@{}}
+\toprule
+\textbf{Équipement} & \textbf{WAN} & \textbf{LAN} & \textbf{SYNC} & \textbf{Ordre d'interfaces} \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+FW1 (primaire) & \texttt{10.10.10.11/\allowbreak{}24} & \texttt{10.10.20.252/\allowbreak{}24} & \texttt{172.16.20.1/\allowbreak{}30} & wan, lan, opt1=SYNC \\
+FW2 (secondaire) & \texttt{10.10.10.12/\allowbreak{}24} & \texttt{10.10.20.253/\allowbreak{}24} & \texttt{172.16.20.2/\allowbreak{}30} & wan, lan, opt1=SYNC \\
+VIP CARP LAN & --- & \texttt{10.10.20.254/\allowbreak{}24} VHID 1 & --- & passerelle + DNS des clients LAN \\
+VIP CARP WAN & \texttt{10.10.10.254/\allowbreak{}24} VHID 2 & --- & --- & adresse de traduction du NAT sortant \\
+\end{longtable}\endgroup
+
+Annonces CARP : base 1 s, skew 1 sur FW1 (XMLRPC dérive $\approx$101 sur FW2). Filter Host IDs : FW1=1, FW2=2. Les peers pfsync sont croisés (FW1$\rightarrow$\texttt{.2}, FW2$\rightarrow$\texttt{.1}) ; la cible de synchronisation XMLRPC n'existe que sur FW1. La VIP LAN est l'adresse \texttt{.254} prescrite par l'énoncé pour le pare-feu.
+
+\subsection{Conteneurs satellites}
+
+Services cœur sur \texttt{br-\allowbreak{}lan} : \texttt{web} nginx \texttt{.10}, \texttt{dns} dnsmasq \texttt{.11}, \texttt{syslog} \texttt{.12}, \texttt{client} Alpine \texttt{.100} ; \texttt{kali} \texttt{.101} relève du profil \texttt{attack} ; \texttt{cloud-\allowbreak{}tester} \texttt{10.10.10.100} est sur \texttt{br-\allowbreak{}cloud}. Optionnels, éteints par défaut : VM \texttt{linuxsrv} \texttt{.13} et \texttt{elasticsearch} \texttt{.14} (profil \texttt{elastic}). Les images sont figées par digest ; six conteneurs tournent à leurs IP fixes avec RestartCount 0, et la matrice de connectivité rapporte 26/26 PASS.
+
+\subsection{Matrice d'équivalence et écarts acceptés}
+
+\begingroup\footnotesize\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}%
+\begin{longtable}{@{}>{\RaggedRight\arraybackslash}p{0.185\linewidth}>{\RaggedRight\arraybackslash}p{0.299\linewidth}>{\RaggedRight\arraybackslash}p{0.199\linewidth}>{\RaggedRight\arraybackslash}p{0.264\linewidth}@{}}
+\toprule
+\textbf{Élément de l'énoncé} & \textbf{Remplacement hybride} & \textbf{Fidélité} & \textbf{Limite connue} \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+NGFW pfSense ($\times$2 en HA) & 2 VM pfSense KVM & Totale & KVM, pas VirtualBox (D1) \\
+Switch virtuel & Ponts Linux \texttt{br-\allowbreak{}lan}/\texttt{br-\allowbreak{}cloud}/\texttt{br-\allowbreak{}sync} & Équivalent L2 & Géré par l'hôte, pas VirtualBox \\
+Serveur web & Conteneur \texttt{web} nginx \texttt{.10} & Équivalente pour HTTP & --- \\
+Serveur AD/DNS & Conteneur \texttt{dns} dnsmasq \texttt{.11} & Partielle & Pas d'Active Directory/Kerberos (D2) \\
+Monitoring Elastic & \texttt{syslog} \texttt{.12} (+ profil Elastic optionnel) & Partielle par défaut & Elastic complet seulement à la demande \\
+Cliente Windows 10 & \texttt{client} Alpine \texttt{.100} (+ VM Win10 optionnelle) & Partielle & Pas de pile Windows sauf si la VM démarre \\
+VM d'attaque Kali & Conteneur d'outils \texttt{kali} \texttt{.101} & Équivalente en CLI & Pas d'interface graphique \\
+Serveur Linux & Conteneurs de l'hôte + VM \texttt{linuxsrv} \texttt{.13} optionnelle & Équivalente pour les tests & --- \\
+\end{longtable}\endgroup
+
+\textbf{D1 (KVM au lieu de VirtualBox)} et \textbf{D2 (conteneur DNS au lieu d'AD)} ont été confirmés acceptables pour le Sujet 8 par l'enseignant le 2026-12-15 ; la décision est consignée dans le dossier M3 de l'issue \#17 et \texttt{docs/\allowbreak{}fr/\allowbreak{}03-\allowbreak{}build-\allowbreak{}log.md}, et la confirmation signée fait partie de la validation finale (tableau de métadonnées).
+
+\subsection{Portes de construction G0--G7}
+
+\begingroup\footnotesize\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}%
+\begin{longtable}{@{}>{\RaggedRight\arraybackslash}p{0.125\linewidth}>{\RaggedRight\arraybackslash}p{0.279\linewidth}>{\RaggedRight\arraybackslash}p{0.556\linewidth}@{}}
+\toprule
+\textbf{Porte} & \textbf{Critère} & \textbf{Statut} \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+G0 hôte & KVM/libvirt présents ; inventaire ; espace disque & Passée 2026-12-15 \\
+G1 ponts & \texttt{br-\allowbreak{}*} + shims persistants ; conteneurs joignables & Passée : persistance après reboot 2026-12-16, joignabilité conteneurs 2026-12-17 (26/26) \\
+G2 FW1/FW2 de référence & Installations fraîches ; ordre d'interfaces identique ; ping SYNC dans les deux sens & Passée 2026-12-15 \\
+G3 pfsync & Les deux Filter Host IDs dans le statut de synchronisation & Passée 2026-12-16 \\
+G4 XMLRPC & Un alias sur FW1 apparaît sur FW2 & Passée 2026-12-16 (sonde 3,753 s, rerun 3,5 s, limite 10 s) ; E01 n=5 médiane 1,609 s création / 1,509 s suppression, max 1,740 s (\S{}5.1) \\
+G5 CARP & FW1 MASTER / FW2 BACKUP ; ni INIT ni double-MASTER & Passée 2026-12-16 \\
+G6 services & Bail via la VIP ; Kea HA ; NAT via VIP WAN ; Internet + web & Passée 2026-12-17 \\
+G7 harnais & E01 s'exécute seule de bout en bout & Harnais vérifié 2026-12-17 (porte d'état stable, injecteur, clés SSH, collecteur) ; E01 a tourné seule de bout en bout (n=5, \S{}5.1) puis l'ensemble E01--E08 a tourné à travers lui (E04 hors périmètre ; E08 optionnelle), tous les résultats étant en section 5 \\
+\end{longtable}\endgroup
+
+\subsection{Versions et déploiement}
+
+Les deux nœuds tournent sous pfSense CE 2.9.2-RELEASE sur FreeBSD 16.0-CURRENT, avec Kea DHCPv4 HA et Unbound sur la VIP LAN. L'hôte tourne sous Ubuntu 24.04.5, libvirt 10.0.0, Docker 29.10.1, ansible-core 2.22.1 et pfsensible.core 0.8.0. La paire a été mise à niveau sur place depuis 2.7.2 (FW2 d'abord, puis FW1 en maintenance CARP) ; \texttt{ha-\allowbreak{}working} est le point de retour 2.7.2 et \texttt{services-\allowbreak{}ready} la référence 2.9.2 de tous les runs. L'inventaire complet est en annexe B.
+
+\section{Résultats}
+
+\begin{quote}
+Tous les chiffres proviennent des artefacts de \texttt{results/\allowbreak{}raw/\allowbreak{}<run-\allowbreak{}id>/\allowbreak{}} (\texttt{metadata.json}, journaux, pcap), et chaque ligne liste ses run-ids. E04 est hors périmètre ; E08 est l'étude optionnelle, exécutée en dernier.
+\end{quote}
+
+\begingroup\scriptsize\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}%
+\begin{longtable}{@{}>{\RaggedRight\arraybackslash}p{0.060\linewidth}>{\RaggedRight\arraybackslash}p{0.099\linewidth}>{\RaggedRight\arraybackslash}p{0.264\linewidth}>{\RaggedRight\arraybackslash}p{0.341\linewidth}>{\RaggedRight\arraybackslash}p{0.170\linewidth}@{}}
+\toprule
+\textbf{Exp.} & \textbf{Hypothèse} & \textbf{Runs (run-ids)} & \textbf{Métrique principale : médiane / IQR / min / max} & \textbf{Verdict} \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+E01 & H0-baseline & \texttt{20261217T123100Z-\allowbreak{}e01-\allowbreak{}r01} \ldots{} \texttt{20261217T123735Z-\allowbreak{}e01-\allowbreak{}r05} & Synchro d'alias création / suppression : 1,609 / 0,010 / 1,592 / 1,740 s ; 1,509 / 0,113 / 1,439 / 1,611 s & Soutenue (5/5) \\
+E02 & H1 & \texttt{20261217T125547Z-\allowbreak{}e02-\allowbreak{}r01} \ldots{} \texttt{20261217T130314Z-\allowbreak{}e02-\allowbreak{}r10} & Interruption ping basculement / retour : 0,000 / 0,000 / 0,000 / 0,000 s ; 0,000 / 0,000 / 0,000 / 0,000 s. FW2$\rightarrow$MASTER 1,093 / 0,412 / 0,421 / 1,601 s ; FW1$\rightarrow$MASTER 1,389 / 1,335 / 0,532 / 2,034 s & Soutenue (10/10) \\
+E03 & H1 & \texttt{20261217T130754Z-\allowbreak{}e03-\allowbreak{}r01} \ldots{} \texttt{20261217T132159Z-\allowbreak{}e03-\allowbreak{}r10} & Interruption ping LAN / WAN : 2,920 / 0,364 / 2,505 / 3,336 s ; 3,025 / 0,364 / 2,503 / 3,336 s. Retour 0,000 s sur tous les runs. FW2$\rightarrow$MASTER 3,066 / 0,475 / 2,722 / 3,449 s ; démarrage$\rightarrow$MASTER 41,452 / 1,977 / 40,379 / 47,863 s & Soutenue (10/10) \\
+E04 & H2 & Hors périmètre --- aucun run & --- & Non mesuré \\
+E05 & H4 & 15 runs : lan-down \texttt{20261217T132500Z-\allowbreak{}e05-\allowbreak{}r01} \ldots{} \texttt{20261217T133500Z-\allowbreak{}e05-\allowbreak{}r05} ; wan-down \texttt{20261217T133741Z-\allowbreak{}e05-\allowbreak{}r01} \ldots{} \texttt{20261217T134714Z-\allowbreak{}e05-\allowbreak{}r05} ; sync-down \texttt{20261217T135236Z-\allowbreak{}e05-\allowbreak{}r01} \ldots{} \texttt{20261217T140250Z-\allowbreak{}e05-\allowbreak{}r05} & LAN-down : FW2 MASTER sur les deux VIP 5/5, demotion FW1 240, interruption LAN 3,127 / 0,623 / 2,711 / 3,336 s. WAN-down : seule la VIP WAN bouge, demotion 0 (transitoire 240 d'1 s), interruption WAN 2,712 / 0,417 / 2,503 / 3,128 s. SYNC-down : aucune VIP ne bouge, demotion 0, aucune perte de ping & Partielle : H4 soutenue pour LAN et SYNC, infirmée pour WAN-down \\
+E06 & H6 & 10 runs : contrôle \texttt{20261217T141337Z-\allowbreak{}e06-\allowbreak{}r01} \ldots{} \texttt{20261217T141958Z-\allowbreak{}e06-\allowbreak{}r05} ; panne \texttt{20261217T142134Z-\allowbreak{}e06-\allowbreak{}r01} \ldots{} \texttt{20261217T143626Z-\allowbreak{}e06-\allowbreak{}r05} & Temps de bail contrôle 0,575 / 0,029 / 0,571 / 1,177 s ; temps depuis l'extinction en panne 62,253 / 1,231 / 61,058 / 63,092 s (21--24 tentatives de sonde) & Soutenue (10/10) \\
+E07 & H7 & 7 runs : principal \texttt{20261217T171511Z-\allowbreak{}e07-\allowbreak{}r01} \ldots{} \texttt{20261217T172330Z-\allowbreak{}e07-\allowbreak{}r05} ; témoins négatifs \texttt{20261217T173216Z-\allowbreak{}e07-\allowbreak{}r06} (supplanté) et \texttt{20261217T182812Z-\allowbreak{}e07-\allowbreak{}r07} & Interruption HTTP de la VIP au basculement 3,155 / 0,038 / 3,078 / 3,227 s ; 21 succès + 1 échec pendant l'arrêt de FW1 (5/5) ; témoin négatif r07 : URL IP physique 0 succès / 21 échecs pendant l'arrêt & Soutenue (5/5 principal ; témoin négatif conforme) \\
+E08 & H8 & 25 runs : A \texttt{20261217T174409Z-\allowbreak{}e08-\allowbreak{}r01} \ldots{} \texttt{20261217T175725Z-\allowbreak{}e08-\allowbreak{}r10} ; B \texttt{20261217T180140Z-\allowbreak{}e08-\allowbreak{}r01} \ldots{} \texttt{20261217T181545Z-\allowbreak{}e08-\allowbreak{}r10} ; C \texttt{20261217T181954Z-\allowbreak{}e08-\allowbreak{}r01} \ldots{} \texttt{20261217T182536Z-\allowbreak{}e08-\allowbreak{}r05} & Interruption au basculement A/B/C : 2,817 / 0,416 / 2,504 / 3,336 s ; 5,207 / 0,394 / 4,375 / 5,832 s ; 3,336 / 0,207 / 3,128 / 3,752 s. Cadence des battements A/B/C : 0,967 / 0,500 / 0,717 par s & Soutenue pour l'échelle A$\rightarrow$B et la division des battements ; C quantifié (prise de relève +0,30 s) \\
+\end{longtable}\endgroup
+
+\subsection{E01 --- État stable de base et synchro d'alias XMLRPC}
+
+Hypothèse H0-baseline ; n=5 ; runs \texttt{20261217T123100Z-\allowbreak{}e01-\allowbreak{}r01} \ldots{} \texttt{20261217T123735Z-\allowbreak{}e01-\allowbreak{}r05}. La création de l'alias \texttt{LAB\_\allowbreak{}E01} sur FW1 a mis une médiane de 1,609 s à apparaître sur FW2 (IQR 0,010, min 1,592, max 1,740) ; sa suppression a pris 1,509 s (IQR 0,113, min 1,439, max 1,611). Les dix opérations restent bien sous la limite protocolaire de 10 s. Les rôles CARP sont inchangés à chaque run (FW1 MASTER / FW2 BACKUP sur VHID1 et VHID2 avant et après), pfsync affiche les Creator IDs 1 et 2 sur les deux nœuds et Kea reste actif : 5/5 réussis, aucune anomalie. La latence n'est pas instantanée : dans r01, l'application PHP locale a rendu la main après 0,245 s et FW2 n'a affiché l'alias que 1,365 s plus tard ; l'essentiel du délai se situe donc dans le chemin de synchronisation/application XMLRPC sur le secondaire.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.92\linewidth]{e01_sync_latency.png}
+\caption{E01 : latence de création/suppression d'alias XMLRPC par run (n=5).}
+\end{figure}
+
+\subsection{E02 --- Basculement planifié (mode maintenance)}
+
+Hypothèse H1 ; n=10 ; runs \texttt{20261217T125547Z-\allowbreak{}e02-\allowbreak{}r01} \ldots{} \texttt{20261217T130314Z-\allowbreak{}e02-\allowbreak{}r10} ; pings horodatés du client vers la VIP LAN à 0,2 s. L'interruption ping vaut 0,000 s dans tous les runs, au basculement comme au retour (médiane/IQR/min/max à 0, aucun ping perdu). FW2 atteint MASTER après le déclenchement en une médiane de 1,093 s (IQR 0,412, min 0,421, max 1,601) et FW1 reprend MASTER en 1,389 s (IQR 1,335, min 0,532, max 2,034). Les sondes de nouvelle connexion web et TCP/53 vers la VIP n'ont aucun échec et les rôles finaux sont valides dans 10/10 runs : H1 est soutenue, 10/10 réussis. Le zéro perte est une affirmation à la résolution d'échantillonnage de 0,2 s, pas la preuve d'une interruption de durée nulle : aucun trou de plus d'un intervalle de ping n'a été observé, tandis que les temps de transition de rôle sont des temps de plan de contrôle mesurés depuis le déclenchement.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.92\linewidth]{e02_failover_outage.png}
+\caption{E02 : interruption ping au basculement/retour et temps de transition CARP pour le basculement planifié (n=10).}
+\end{figure}
+
+\subsection{E03 --- Basculement non planifié (coupure d'alimentation)}
+
+Hypothèse H1 ; n=10 ; runs \texttt{20261217T130754Z-\allowbreak{}e03-\allowbreak{}r01} \ldots{} \texttt{20261217T132159Z-\allowbreak{}e03-\allowbreak{}r10} ; \texttt{virsh destroy fw1} puis \texttt{virsh start fw1}. L'interruption de la VIP LAN est d'une médiane de 2,920 s (IQR 0,364, min 2,505, max 3,336) et celle de la VIP WAN de 3,025 s (IQR 0,364, min 2,503, max 3,336), soit 12 à 16 pings perdus par direction ; le retour/préemption ne perd aucun ping (0,000 s). FW2 prend la relève après une médiane de 3,066 s (IQR 0,475, min 2,722, max 3,449), tandis que FW1 met une médiane de 41,452 s du démarrage à MASTER (IQR 1,977, min 40,379, max 47,863). La demotion est revenue à 0 sur les deux nœuds après le retour, aucun double-MASTER n'a été enregistré et 10/10 runs réussissent. Le protocole E03 accepte $\leq$5 s d'interruption à l'extinction et $\leq$3 s au retour ; les deux critères tiennent (retour à 0,000 s ; la médiane LAN de 2,920 s au basculement tient aussi dans 3 s). Contrairement au basculement planifié, la coupure provoque une vraie interruption d'environ 3 s, car le secours doit rater les annonces (advbase 1 s) avant de se promouvoir ; les \textasciitilde{}41 s de démarrage$\rightarrow$MASTER sont dominées par le démarrage FreeBSD et les services, pas par CARP.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.92\linewidth]{e03_failover_outage.png}
+\caption{E03 : interruption ping LAN/WAN et temporisation CARP pour le basculement par coupure (n=10).}
+\end{figure}
+
+\subsection{E04 --- Ablation pfsync (hors périmètre)}
+
+E04 est hors périmètre (voir \S{}3.6 et \S{}6.2). Aucun run n'a été exécuté, donc aucun résultat d'ablation n'est revendiqué ; la ligne du tableau ci-dessus est conservée pour la traçabilité.
+
+\subsection{E05 --- Localisation de panne (LAN / WAN / SYNC)}
+
+Hypothèse H4 ; n=5 par cellule, 15 runs ; lien FW1 coupé 30 s puis rétabli, pings vers les deux VIP pendant toute la durée.
+
+\begin{itemize}[leftmargin=1.4em,itemsep=0.2ex,topsep=0.4ex]
+\item \textbf{LAN-down} (\texttt{20261217T132500Z-\allowbreak{}e05-\allowbreak{}r01} \ldots{} \texttt{20261217T133500Z-\allowbreak{}e05-\allowbreak{}r05}) : FW2 était MASTER sur les deux VIP dans 5/5 runs et la demotion de FW1 a atteint 240. L'interruption de la VIP LAN est d'une médiane de 3,127 s (IQR 0,623, min 2,711, max 3,336), les pings WAN restent continus et l'interruption de récupération LAN est d'une médiane de 0,000 s (IQR 2,286, min 0, max 2,507 ; deux runs ont pris \textasciitilde{}2,3--2,5 s). La moitié \guillemotleft{} toutes les VIP suivent \guillemotright{} de H4 est soutenue (motif 5/5), mais l'instantané de rôles en fin de run n'est valide que dans 2/5 runs : trois runs se terminent avec FW1 MASTER sur VHID2 alors que VHID1 est encore BACKUP (re-convergence transitoire), et dans r04 le \texttt{syncok} pfsync de FW1 est tombé à 0 après le retour du LAN sans se rétablir (toujours 0 à la fin du run ; c'est resté >60 s et la paire a dû être restaurée depuis le snapshot avant le run suivant).
+\item \textbf{WAN-down} (\texttt{20261217T133741Z-\allowbreak{}e05-\allowbreak{}r01} \ldots{} \texttt{20261217T134714Z-\allowbreak{}e05-\allowbreak{}r05}) : H4 n'est pas soutenue. FW2 n'est devenu MASTER que pour WAN VHID2 ; FW1 est resté MASTER sur LAN VHID1 avec une demotion durable de 0. L'interruption de la VIP WAN est d'une médiane de 2,712 s (IQR 0,417, min 2,503, max 3,128) tandis que les pings de la VIP LAN restent continus. Les cinq runs rapportent \texttt{hypothesis\_\allowbreak{}pattern=false} (et \texttt{passed=false}) : les mesures sont valides, mais la moitié \guillemotleft{} toutes les VIP suivent \guillemotright{} de H4 est infirmée pour la cellule WAN-down. Les premiers échantillons de log après la panne montrent une transition brève dans plusieurs runs : FW1 à demotion 240 avec VHID1 BACKUP, puis reprenant VHID1 (demotion 0) en une seconde environ.
+\item \textbf{SYNC-down} (\texttt{20261217T135236Z-\allowbreak{}e05-\allowbreak{}r01} \ldots{} \texttt{20261217T140250Z-\allowbreak{}e05-\allowbreak{}r05}) : aucune VIP ne bouge --- FW1 reste MASTER et FW2 BACKUP sur les deux VHID pendant toute la coupure, la demotion reste à 0 et les deux flux de ping VIP ne perdent rien (motif 5/5, rôles finaux valides 5/5). Un alias \texttt{LAB\_\allowbreak{}E05} créé sur FW1 pendant la coupure n'atteint FW2 dans aucun run (0/5 dans la fenêtre de sondage de 5 s). Après le retour du lien, \texttt{syncok:\allowbreak{} 1} est vérifié sur les deux nœuds et la sauvegarde suivante de FW1 propage à FW2 l'alias manqué et un nouvel alias (sondage 1,25--1,36 s, 5/5) ; le nettoyage et la porte d'état stable après nettoyage sont OK. La moitié \guillemotleft{} aucune VIP ne bouge, réplication de configuration figée \guillemotright{} de H4 est soutenue : la fenêtre de secours obsolète est réelle et se résorbe à la sauvegarde suivante après le retour du SYNC.
+\end{itemize}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.92\linewidth]{e05_link_loss.png}
+\caption{E05 : interruption ping des VIP LAN/WAN pendant chaque cellule de perte de lien et après rétablissement (n=5 par cellule).}
+\end{figure}
+
+\subsection{E06 --- Basculement DHCP Kea HA}
+
+Hypothèse H6 ; n=5 par cellule, 10 runs. Une macvlan temporaire dans le conteneur client, avec une MAC de sonde fixe, demande un bail via busybox udhcpc (une tentative par essai, sans DHCPRELEASE), d'abord avec FW1 allumé, puis avec FW1 détruit (\texttt{virsh destroy}) et redémarré après l'obtention du bail.
+
+\begin{itemize}[leftmargin=1.4em,itemsep=0.2ex,topsep=0.4ex]
+\item \textbf{Contrôle} (\texttt{20261217T141337Z-\allowbreak{}e06-\allowbreak{}r01} \ldots{} \texttt{20261217T141958Z-\allowbreak{}e06-\allowbreak{}r05}) : chaque sonde reçoit \texttt{10.10.20.150} du server-id \texttt{10.10.20.252} (FW1) avec passerelle et DNS \texttt{10.10.20.254} (la VIP LAN) ; le temps de bail a une médiane de 0,575 s (IQR 0,029, min 0,571, max 1,177). Le même bail actif (même adresse, MAC et expiration) est visible sur les deux nœuds, aucune adresse ni MAC active n'est dupliquée, les sessions HA de Kea sont en ligne et 5/5 runs réussissent.
+\item \textbf{Panne} (\texttt{20261217T142134Z-\allowbreak{}e06-\allowbreak{}r01} \ldots{} \texttt{20261217T143626Z-\allowbreak{}e06-\allowbreak{}r05}) : pendant l'arrêt de FW1, FW2 reprend CARP en 2,706--3,129 s et Kea reste actif sur FW2 avec la session pair absente (\texttt{ha\_\allowbreak{}peer\_\allowbreak{}session=none} tant que FW1 est injoignable). Les sondes répétées à tentative unique (21--24 tentatives) échouent jusqu'à ce que FW2 accorde \texttt{10.10.20.150} avec le server-id \texttt{10.10.20.253} et la passerelle/DNS VIP ; le temps entre l'extinction et le bail a une médiane de 62,253 s (IQR 1,231, min 61,058, max 63,092), cohérent avec le \texttt{max-\allowbreak{}response-\allowbreak{}delay} configuré à 60 s : la fenêtre partner-down, pas CARP, domine. Le bail est visible sur FW2 pendant la panne, et après redémarrage de FW1 le même bail actif (même expiration) est présent sur les deux nœuds sans doublon ; les sessions pair sont de nouveau en ligne et 5/5 runs réussissent.
+\end{itemize}
+
+H6 est soutenue : un client obtient quand même un bail valide avec les options VIP depuis FW2, au prix d'attendre la fenêtre partner-down.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.92\linewidth]{e06_dhcp_failover.png}
+\caption{E06 : temps de bail DHCP et tentatives de sonde, FW1 allumé vs éteint (n=5 par cellule).}
+\end{figure}
+
+\subsection{E07 --- Continuité du port-forward sur la VIP WAN}
+
+Hypothèse H7 ; 7 runs (5 principaux + 2 témoins négatifs). Une redirection de port WAN TCP 8080 vers web \texttt{10.10.20.10:\allowbreak{}80} est échantillonnée par \texttt{curl} depuis \texttt{cloud-\allowbreak{}tester} à \textasciitilde{}1/s, et chaque réponse doit renvoyer la page marqueur.
+
+\begin{itemize}[leftmargin=1.4em,itemsep=0.2ex,topsep=0.4ex]
+\item \textbf{Principal} (\texttt{20261217T171511Z-\allowbreak{}e07-\allowbreak{}r01} \ldots{} \texttt{20261217T172330Z-\allowbreak{}e07-\allowbreak{}r05}) : la règle est liée à la VIP CARP WAN \texttt{10.10.10.254:\allowbreak{}8080}. La page marqueur est renvoyée avec un seul hash de marqueur par run. Après extinction de FW1, FW2 devient MASTER en 2,665--3,041 s et la fenêtre d'interruption HTTP a une médiane de 3,155 s (IQR 0,038, min 3,078, max 3,227). Un seul échantillon échoue par run tandis que 21 requêtes réussissent pendant l'arrêt de FW1 ; la queue après retour est propre sur 20 s et 5/5 runs réussissent. H7 est soutenue pour la règle liée à la VIP : le service survit sur la VIP au basculement, l'interruption étant résolue à l'échantillonnage \textasciitilde{}1 s de curl.
+\item \textbf{Témoin négatif} (\texttt{20261217T182812Z-\allowbreak{}e07-\allowbreak{}r07}, supplantant \texttt{20261217T173216Z-\allowbreak{}e07-\allowbreak{}r06}) : la même redirection est liée à l'adresse WAN physique de FW1 \texttt{10.10.10.11:\allowbreak{}8080}, à partir du snapshot documenté \texttt{services-\allowbreak{}ready-\allowbreak{}e07}, avec des boucles curl parallèles à 1 req/s. L'URL sur l'IP physique répond avec le marqueur avant la panne (4 succès de base ; intervalle de base médian et max 1,0 s), puis cumule 0 succès et 21 échecs pendant tout l'arrêt de FW1, avec une queue propre après redémarrage ; l'URL VIP ne répond jamais (0 succès de base), comme attendu tant que la règle est liée à l'IP physique. Le run passe en tant que témoin négatif : une liaison à l'IP WAN physique ne suit pas le basculement, exactement le contraste que prédit H7. r06 (\texttt{20261217T173216Z-\allowbreak{}e07-\allowbreak{}r06}) est conservé inchangé dans le jeu de preuves mais supplanté par r07 (lignée de snapshot documentée, cadence de 1 s) ; ce n'est pas la preuve négative finale.
+\end{itemize}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.92\linewidth]{e07_wan_vip_forward.png}
+\caption{E07 : interruption HTTP de la VIP WAN au basculement (principal) et succès/échecs du témoin négatif sur l'URL physique pendant l'arrêt de FW1.}
+\end{figure}
+
+\subsection{E08 --- Sensibilité à la temporisation CARP (profils A/B/C)}
+
+Hypothèse H8 ; 25 runs (A n=10, B n=10, C n=5) ; panne \texttt{virsh destroy fw1} comme en E03, pings à 0,2 s, chaque profil restauré depuis son snapshot dérivé vérifié au démarrage \texttt{services-\allowbreak{}ready-\allowbreak{}timingA/\allowbreak{}B/\allowbreak{}C} (\S{}3.2). Le profil A est la référence (advbase 1, skew FW1 1 / FW2 101), B double advbase (2 ; skew 1/101), et C garde advbase 1 mais augmente le skew (FW1 100 / FW2 200). Runs : A \texttt{20261217T174409Z-\allowbreak{}e08-\allowbreak{}r01} \ldots{} \texttt{20261217T175725Z-\allowbreak{}e08-\allowbreak{}r10} ; B \texttt{20261217T180140Z-\allowbreak{}e08-\allowbreak{}r01} \ldots{} \texttt{20261217T181545Z-\allowbreak{}e08-\allowbreak{}r10} ; C \texttt{20261217T181954Z-\allowbreak{}e08-\allowbreak{}r01} \ldots{} \texttt{20261217T182536Z-\allowbreak{}e08-\allowbreak{}r05}.
+
+\begingroup\tiny\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}%
+\begin{longtable}{@{}>{\RaggedRight\arraybackslash}p{0.066\linewidth}>{\raggedleft\arraybackslash}p{0.106\linewidth}>{\raggedleft\arraybackslash}p{0.060\linewidth}>{\RaggedRight\arraybackslash}p{0.186\linewidth}>{\RaggedRight\arraybackslash}p{0.151\linewidth}>{\RaggedRight\arraybackslash}p{0.115\linewidth}>{\raggedleft\arraybackslash}p{0.103\linewidth}>{\raggedleft\arraybackslash}p{0.110\linewidth}@{}}
+\toprule
+\textbf{Profil} & \textbf{advbase ; skew FW1/FW2} & \textbf{n} & \textbf{Interruption au basculement : médiane / IQR / min / max} & \textbf{Prise de relève FW2 : médiane (min--max)} & \textbf{Interruption au retour} & \textbf{Annonces CARP (repos)} & \textbf{Battements de rôle} \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+A & 1 ; 1/101 & 10 & 2,817 / 0,416 / 2,504 / 3,336 s & 3,103 s (3,009--3,503) & 0,000 s (10/10) & 0,967/s (58 en 60 s) & 0 \\
+B & 2 ; 1/101 & 10 & 5,207 / 0,394 / 4,375 / 5,832 s & 5,541 s (4,735--6,072) & 0,000 s (10/10) & 0,500/s (30 en 60 s) & 0 \\
+C & 1 ; 100/200 & 5 & 3,336 / 0,207 / 3,128 / 3,752 s & 3,400 s (3,046--3,723) & 0,000 s (5/5) & 0,717/s (43 en 60 s) & 0 \\
+\end{longtable}\endgroup
+
+Les 25 runs réussissent avec des rôles finaux valides. Le temps démarrage$\rightarrow$MASTER de FW1 (médiane 48,527 / 48,761 / 46,157 s pour A/B/C) est dominé par le redémarrage et n'est pas une métrique du réglage temporel. A$\rightarrow$B double advbase et l'interruption suit : médiane 2,817 s $\rightarrow$ 5,207 s (ratio 1,85 ; +2,39 s) et prise de relève 3,103 s $\rightarrow$ 5,541 s (+2,44 s), tandis que la cadence d'annonces tombe de 0,967/s à 0,500/s (ratio 0,517 ; nominalement la moitié, l'écart à 0,5 venant de la frontière de capture de 60 s). Le profil C est un changement plus petit mais réel : interruption +0,52 s et prise de relève +0,30 s par rapport à A, la capture montrant des annonces du primaire espacées de 1,399 s (prio 100 ; 0,717/s), soit advbase 1 + 100/256 $\approx$ 1,391 s contre $\approx$1,0 s en A. H8 est donc soutenue pour l'échelle advbase et la division des battements ; la clause sur le skew ne vaut que comme petit effet relatif (\textasciitilde{}10 \% de prise de relève), pas comme absence d'effet. La cadence des battements provient d'une seule capture au repos de 60 s par profil, et aucun battement de rôle n'a été vu dans ses 60 sondages d'une seconde.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.92\linewidth]{e08_carp_timing.png}
+\caption{E08 : interruption au basculement/retour par profil CARP et cadence des battements au repos (A/B n=10, C n=5).}
+\end{figure}
+
+\section{Discussion}
+
+Cadrage seulement ; les valeurs mesurées sont en section 5.
+
+\subsection{Basculement planifié vs non planifié (E02 vs E03)}
+
+Le basculement planifié devrait être au moins aussi rapide et plus déterministe que la coupure : le mode maintenance rétrograde FW1 immédiatement, alors qu'une coupure doit attendre la perte des annonces. Les distributions de la section 5 soutiennent cette attente sur le plan des données : E02 ne perd aucun ping, alors qu'E03 laisse la VIP injoignable une médiane de 2,920 s (LAN) / 3,025 s (WAN). La prise de relève par FW2 est plus rapide après maintenance (médiane 1,093 s) qu'après coupure (3,066 s), avec une dispersion voisine (IQR 0,412 vs 0,475 s). Le chemin de retour diffère structurellement : en maintenance, FW1 reprend MASTER en une médiane de 1,389 s (IQR 1,335 s), tandis qu'après un cycle d'alimentation l'interruption ping au retour est nulle mais FW1 a besoin d'une médiane de 41,452 s rien que pour redémarrer jusqu'à MASTER. E02 est donc plus rapide à la prise de relève ; les \textasciitilde{}41 s d'E03 sont le coût du redémarrage, pas une interruption du plan de données (la VIP reste joignable via FW2). Le profil A d'E08 applique la même panne d'extinction sous la temporisation de référence et reproduit ce tableau (interruption médiane 2,817 s, prise de relève 3,103 s ; \S{}5.8), tandis que le profil B montre que doubler advbase double à peu près le coût de détection.
+
+\subsection{Ce que pfsync apporte réellement (E04)}
+
+H2 prédit que sans pfsync une session établie casse même si CARP bascule toujours. E04 est hors périmètre : ce rapport ne revendique donc pas le résultat d'ablation ; la survie des sessions au basculement reste non mesurée ici (voir \S{}7). Si E04 est réintégré, les cellules ON/OFF peuvent être exécutées sur un snapshot dérivé \texttt{services-\allowbreak{}ready-\allowbreak{}pfsync-\allowbreak{}off} avec le même protocole.
+
+\subsection{Localisation de panne (E05)}
+
+H4 prédit que la perte LAN ou WAN rétrograde FW1 et déplace toutes les VIP, tandis que la perte SYNC laisse les VIP en place mais fige la réplication et crée un secours obsolète. Les transitions par VIP et les demotions de la section 5 donnent un verdict partagé. LAN-down se comporte comme prévu (FW2 MASTER sur les deux VIP 5/5, demotion FW1 240). WAN-down infirme la moitié \guillemotleft{} toutes les VIP suivent \guillemotright{} : seule WAN VHID2 a bougé et FW1 a gardé LAN VHID1 avec une demotion durable de 0 après un transitoire d'environ 1 s à demotion 240. SYNC-down confirme la moitié \guillemotleft{} secours obsolète \guillemotright{} : aucune VIP n'a bougé et la demotion est restée à 0, alors qu'un alias créé sur FW1 n'a jamais atteint FW2 pendant la coupure ; après le retour du lien, la sauvegarde FW1 suivante a propagé l'alias manqué et un nouveau, donc l'obsolescence ne se résorbe qu'à la prochaine écriture de configuration. Le comportement CARP/pfsync après récupération n'a pas toujours été propre (voir \S{}5.5 et \S{}7).
+
+\subsection{Économie du réglage temporel (E08)}
+
+H8 prédit que l'interruption croît avec advbase et que la cadence des battements diminue de moitié du profil A au profil B, tandis que le skew du primaire règle surtout la préemption, pas la détection par le secours. Les distributions d'E08 soutiennent les deux premières affirmations : doubler advbase de 1 à 2 a porté l'interruption médiane de 2,817 s à 5,207 s ($\times$1,85 ; +2,39 s) et la prise de relève de FW2 de 3,103 s à 5,541 s, tandis que la cadence d'annonces mesurée tombait de 0,967/s à 0,500/s (ratio 0,517 ; nominalement la moitié, l'écart venant de la frontière de capture de 60 s). L'affirmation sur le skew demande une nuance : le profil C (advbase 1, skew FW1 100 / FW2 200) montre un espacement d'annonces de 1,399 s sur le primaire (advbase 1 + 100/256 $\approx$ 1,391 s) et une prise de relève médiane de 3,400 s, soit +0,30 s (\textasciitilde{}10 \%) par rapport à A avec +0,52 s d'interruption. Le skew du primaire retarde donc mesurablement la détection par le secours, parce qu'il allonge la période d'annonce du primaire, mais l'effet reste petit devant celui d'advbase (\textasciitilde{}+2,44 s de prise de relève pour B). La préemption elle-même n'a pas été manipulée séparément (FW1 revenait toujours après redémarrage), donc la moitié \guillemotleft{} préemption \guillemotright{} de H8 reste non mesurée.
+
+\section{Limites et validité}
+
+\begin{itemize}[leftmargin=1.4em,itemsep=0.2ex,topsep=0.4ex]
+\item \textbf{Validité interne :} un seul hôte KVM, temporisation virtuelle, petits échantillons (n=5/10), granularité de ping de 0,2 s et pannes déclenchées par l'opérateur. Mitigations : porte d'état stable, protocole pré-enregistré, remise à snapshot et rapport de distributions.
+\item \textbf{Validité externe :} ponts KVM/libvirt plutôt que VirtualBox, satellites conteneurisés plutôt que VM Windows/AD/Elastic (écarts acceptés D1/D2), double NAT sur le chemin WAN et absence de switch physique, de FAI ou de coupure réelle. Les conclusions valent pour cette topologie et ce couple de versions.
+\item \textbf{Validité de construit :} le ping vers la VIP LAN mesure l'accessibilité, pas le succès applicatif ; la question de survie des sessions d'E04 étant hors périmètre, la persistance d'état n'est pas mesurée directement dans ce rapport.
+\item \textbf{Résolution d'échantillonnage :} des pings à 0,2 s ne voient pas les trous infra-intervalle ; le zéro perte d'E02 est donc une borne supérieure (<0,2 s), pas la preuve d'une interruption de durée nulle ; les chronologies de rôle mêlent des transitions du logger à 1 s et des sondages d'état périodiques, et les rôles finaux sont un seul instantané, si bien que les transitions brèves (p. ex. la rétrogradation/reprise VHID1 en WAN-down) n'apparaissent que sur des échantillons isolés. E07 échantillonne le HTTP à \textasciitilde{}1 s (le témoin négatif r07 utilise des boucles parallèles à 1 req/s avec un intervalle de base médian/max de 1,0 s), si bien que sa fenêtre d'interruption est elle aussi résolue à environ une seconde, et E06 observe l'attente partner-down de Kea par des tentatives DHCP discrètes : l'instant où Kea devient prêt est encadré par les tentatives. Le taux de battements d'E08 provient d'une seule capture au repos de 60 s par profil (n=1), et son contrôle de battements de rôle ne couvre que 60 sondages d'une seconde dans cette fenêtre.
+\item \textbf{Anomalies après récupération :} dans LAN-down r04, le \texttt{syncok} pfsync de FW1 est resté à 0 après le retour du lien (persisté >60 s ; la paire a été restaurée depuis le snapshot avant le run suivant), et l'instantané de rôles final n'était valide que dans 2/5 runs LAN-down car CARP re-convergeait encore. La récupération ne se fait donc pas toujours seule dans la fenêtre du run.
+\item \textbf{Attente infirmée :} WAN-down n'a pas déplacé la VIP LAN (demotion durable 0) ; la moitié \guillemotleft{} toutes les VIP suivent en cas de perte LAN ou WAN \guillemotright{} de H4 ne vaut que pour la perte LAN ; la VIP WAN a bien bougé (interruption médiane 2,712 s).
+\item \textbf{Interprétation du témoin négatif (E07) :} avec la redirection liée à l'IP WAN physique de FW1 (r07, supplantant r06), le service web n'était joignable que tant que FW1 était allumé (4 succès de base, puis 0 succès / 21 échecs pendant l'arrêt de FW1), et l'URL VIP ne répondait jamais ; le témoin contraste les choix de liaison, pas une interruption de la VIP sous une règle fonctionnelle. r06 est conservé inchangé mais supplanté.
+\item \textbf{Profils de temporisation (E08) :} chaque profil utilise une seule lignée de snapshot et une seule capture au repos de 60 s ; le ratio de battements B/A (0,517) est une estimation ponctuelle, l'effet du skew (+0,30 s de prise de relève) n'est mesuré que sur un seul couple de skew (100/200), et les runs subissent la gigue temporelle du même hôte virtuel.
+\end{itemize}
+
+\section{Conclusion}
+
+Le cluster à deux nœuds répond à la question de recherche dans les limites du \S{}7 : à l'échantillonnage de 0,2 s, le basculement planifié a été transparent (E02 : aucun ping perdu) et la coupure d'alimentation a coûté une interruption LAN médiane de 2,920 s avec FW2 prenant la relève en 3,066 s (E03), donc H1 est soutenue. H2 n'est pas mesurée car E04 est hors périmètre : pfsync était configuré et actif, mais la survie des sessions au basculement n'est pas revendiquée. H3 n'est que partiellement étayée : le port-forward sur la VIP WAN a survécu au basculement alors qu'une liaison à l'IP physique non (E07), et le NAT sortant traduit vers la VIP WAN (\S{}4.2, G6), mais le contraste du NAT sortant après basculement n'a pas été mesuré directement. H4 est partagée : la perte LAN a déplacé les deux VIP et la perte SYNC a figé la réplication, mais la perte WAN a laissé la VIP LAN sur FW1, infirmant \guillemotleft{} toutes les VIP suivent \guillemotright{} (E05). H6 est soutenue : un client DHCP a obtenu un bail valide avec les options VIP de FW2 après la fenêtre partner-down d'environ 60 s de Kea (E06). H7 est soutenue pour la règle liée à la VIP (E07), et H8 est soutenue pour l'échelle advbase et la division des battements, avec une petite pénalité de skew mesurable (E08). Le laboratoire lui-même est complet et reproductible : la paire tourne en CE 2.9.2 avec CARP, pfsync, XMLRPC et Kea HA, et le harnais impose l'état stable et des preuves append-only.
+
+\section*{Annexes}
+
+A. Extraits de procédures \textperiodcentered{} B. Inventaire des versions \textperiodcentered{} C. Hashes des artefacts (SHA-256) \textperiodcentered{} D. Glossaire (FR/EN)
+
+\subsection*{A. Extraits de procédures}
+
+Commandes de collecte, de snapshot et de panne : \texttt{docs/\allowbreak{}fr/\allowbreak{}runbooks/\allowbreak{}harness.md}, \texttt{snapshot-\allowbreak{}restore.md} et \texttt{failover.md}. Le script/storyboard de la vidéo de 3 minutes est \texttt{docs/\allowbreak{}fr/\allowbreak{}runbooks/\allowbreak{}video-\allowbreak{}script.md}.
+
+\subsection*{B. Inventaire des versions}
+
+pfSense CE 2.9.2-RELEASE / FreeBSD 16.0-CURRENT ; Kea DHCPv4 HA ; Unbound ; libvirt 10.0.0 ; Ubuntu 24.04.5 ; Docker 29.10.1 ; ansible-core 2.22.1 ; pfsensible.core 0.8.0.
+
+Domaines FW1/FW2 (\texttt{infra/\allowbreak{}kvm/\allowbreak{}domain-\allowbreak{}fw1.xml}, \texttt{infra/\allowbreak{}kvm/\allowbreak{}domain-\allowbreak{}fw2.xml}) : 1 vCPU, 2048 MiB de RAM, trois NIC virtio dans l'ordre WAN/LAN/SYNC et un disque qcow2 virtuel de 12 Gio (1,69 Gio alloués ; \texttt{docs/\allowbreak{}fr/\allowbreak{}00-\allowbreak{}host-\allowbreak{}inventory.md}).
+
+\subsection*{C. Hashes des artefacts (SHA-256)}
+
+Les hashes des artefacts par run sont dans \texttt{results/\allowbreak{}raw/\allowbreak{}<run-\allowbreak{}id>/\allowbreak{}metadata.json} ; les hashes de configuration des nœuds y sont aussi et dans le journal de construction \texttt{docs/\allowbreak{}fr/\allowbreak{}03-\allowbreak{}build-\allowbreak{}log.md}, jamais le contenu de \texttt{config.xml}.
+
+\begingroup\footnotesize\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}%
+\begin{longtable}{@{}>{\RaggedRight\arraybackslash}p{0.096\linewidth}>{\raggedleft\arraybackslash}p{0.096\linewidth}>{\RaggedRight\arraybackslash}p{0.768\linewidth}@{}}
+\toprule
+\textbf{Exp.} & \textbf{Runs} & \textbf{Plages de run-ids} \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+E01 & 5 & \texttt{20261217T123100Z-\allowbreak{}e01-\allowbreak{}r01} \ldots{} \texttt{20261217T123735Z-\allowbreak{}e01-\allowbreak{}r05} \\
+E02 & 10 & \texttt{20261217T125547Z-\allowbreak{}e02-\allowbreak{}r01} \ldots{} \texttt{20261217T130314Z-\allowbreak{}e02-\allowbreak{}r10} \\
+E03 & 10 & \texttt{20261217T130754Z-\allowbreak{}e03-\allowbreak{}r01} \ldots{} \texttt{20261217T132159Z-\allowbreak{}e03-\allowbreak{}r10} \\
+E04 & 0 & Hors périmètre, aucun run \\
+E05 & 15 & LAN \texttt{20261217T132500Z-\allowbreak{}e05-\allowbreak{}r01} \ldots{} \texttt{20261217T133500Z-\allowbreak{}e05-\allowbreak{}r05} ; WAN \texttt{20261217T133741Z-\allowbreak{}e05-\allowbreak{}r01} \ldots{} \texttt{20261217T134714Z-\allowbreak{}e05-\allowbreak{}r05} ; SYNC \texttt{20261217T135236Z-\allowbreak{}e05-\allowbreak{}r01} \ldots{} \texttt{20261217T140250Z-\allowbreak{}e05-\allowbreak{}r05} \\
+E06 & 10 & Contrôle \texttt{20261217T141337Z-\allowbreak{}e06-\allowbreak{}r01} \ldots{} \texttt{20261217T141958Z-\allowbreak{}e06-\allowbreak{}r05} ; panne \texttt{20261217T142134Z-\allowbreak{}e06-\allowbreak{}r01} \ldots{} \texttt{20261217T143626Z-\allowbreak{}e06-\allowbreak{}r05} \\
+E07 & 7 & Principal \texttt{20261217T171511Z-\allowbreak{}e07-\allowbreak{}r01} \ldots{} \texttt{20261217T172330Z-\allowbreak{}e07-\allowbreak{}r05} ; négatifs \texttt{20261217T173216Z-\allowbreak{}e07-\allowbreak{}r06} (supplanté) et \texttt{20261217T182812Z-\allowbreak{}e07-\allowbreak{}r07} \\
+E08 & 25 & A \texttt{20261217T174409Z-\allowbreak{}e08-\allowbreak{}r01} \ldots{} \texttt{20261217T175725Z-\allowbreak{}e08-\allowbreak{}r10} ; B \texttt{20261217T180140Z-\allowbreak{}e08-\allowbreak{}r01} \ldots{} \texttt{20261217T181545Z-\allowbreak{}e08-\allowbreak{}r10} ; C \texttt{20261217T181954Z-\allowbreak{}e08-\allowbreak{}r01} \ldots{} \texttt{20261217T182536Z-\allowbreak{}e08-\allowbreak{}r05} \\
+\end{longtable}\endgroup
+
+\subsection*{D. Glossaire (FR/EN)}
+
+Voir \texttt{docs/\allowbreak{}fr/\allowbreak{}glossary.md} / \texttt{docs/\allowbreak{}en/\allowbreak{}glossary.md} : basculement = failover, adresse IP virtuelle = Virtual IP, table d'états = state table, cerveau coupé en deux = split-brain, état stable = steady state.
+
+\end{document}
