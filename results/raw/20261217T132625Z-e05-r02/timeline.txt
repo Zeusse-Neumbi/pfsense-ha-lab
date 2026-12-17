@@ -1,0 +1,19 @@
+# E05 cell=lan-down repetition=2 run=20261217T132625Z-e05-r02
+fault_trigger=2026-12-17T13:26:50.609Z fault_cmd_done=2026-12-17T13:26:50.633Z recover_trigger=2026-12-17T13:27:24.082Z recover_done=2026-12-17T13:27:24.123Z
+roles_restored_utc=2026-12-17T13:27:25.048Z demotion_after_recover={"fw1": 0, "fw2": 0}
+sample {"t_rel":11.4,"fw1":"unreachable","fw2":"vhid2=MASTER(b1/s101) vhid1=MASTER(b1/s101)","dem1":null,"dem2":0,"syncok_fw1":"ssh_unreachable","syncok_fw2":"syncdev: vtnet2 syncpeer: 172.16.20.1 maxupd: 128 defer: off version: 1500 \tsyncok: 1"}
+sample {"t_rel":14.85,"fw1":"unreachable","fw2":"vhid2=MASTER(b1/s101) vhid1=MASTER(b1/s101)","dem1":null,"dem2":0,"syncok_fw1":"ssh_unreachable","syncok_fw2":"syncdev: vtnet2 syncpeer: 172.16.20.1 maxupd: 128 defer: off version: 1500 \tsyncok: 1"}
+sample {"t_rel":18.31,"fw1":"unreachable","fw2":"vhid2=MASTER(b1/s101) vhid1=MASTER(b1/s101)","dem1":null,"dem2":0,"syncok_fw1":"ssh_unreachable","syncok_fw2":"syncdev: vtnet2 syncpeer: 172.16.20.1 maxupd: 128 defer: off version: 1500 \tsyncok: 1"}
+sample {"t_rel":21.88,"fw1":"unreachable","fw2":"vhid2=MASTER(b1/s101) vhid1=MASTER(b1/s101)","dem1":null,"dem2":0,"syncok_fw1":"ssh_unreachable","syncok_fw2":"syncdev: vtnet2 syncpeer: 172.16.20.1 maxupd: 128 defer: off version: 1500 \tsyncok: 1"}
+sample {"t_rel":25.35,"fw1":"unreachable","fw2":"vhid2=MASTER(b1/s101) vhid1=MASTER(b1/s101)","dem1":null,"dem2":0,"syncok_fw1":"ssh_unreachable","syncok_fw2":"syncdev: vtnet2 syncpeer: 172.16.20.1 maxupd: 128 defer: off version: 1500 \tsyncok: 1"}
+sample {"t_rel":28.8,"fw1":"unreachable","fw2":"vhid2=MASTER(b1/s101) vhid1=MASTER(b1/s101)","dem1":null,"dem2":0,"syncok_fw1":"ssh_unreachable","syncok_fw2":"syncdev: vtnet2 syncpeer: 172.16.20.1 maxupd: 128 defer: off version: 1500 \tsyncok: 1"}
+sample {"t_rel":33.47,"fw1":"unreachable","fw2":"vhid2=MASTER(b1/s101) vhid1=MASTER(b1/s101)","dem1":null,"dem2":0,"syncok_fw1":"ssh_unreachable","syncok_fw2":"syncdev: vtnet2 syncpeer: 172.16.20.1 maxupd: 128 defer: off version: 1500 \tsyncok: 1"}
+fw1_logger_compact:
+  t+0s|1797514010|	carp: MASTER vhid 2 advbase 1 advskew 1;|	carp: MASTER vhid 1 advbase 1 advskew 1;|dem=0|	syncdev: vtnet2 syncpeer: 172.16.20.2 maxupd: 128 defer: off version: 1500;	syncok: 1;
+  t+1s|1797514011|	carp: BACKUP vhid 2 advbase 1 advskew 1;|	carp: INIT vhid 1 advbase 1 advskew 1;|dem=240|	syncdev: vtnet2 syncpeer: 172.16.20.2 maxupd: 128 defer: off version: 1500;	syncok: 1;
+  t+34s|1797514044|	carp: MASTER vhid 2 advbase 1 advskew 1;|	carp: MASTER vhid 1 advbase 1 advskew 1;|dem=0|	syncdev: vtnet2 syncpeer: 172.16.20.2 maxupd: 128 defer: off version: 1500;	syncok: 1;
+  t+36s|1797514046|	carp: MASTER vhid 2 advbase 1 advskew 1;|	carp: BACKUP vhid 1 advbase 1 advskew 1;|dem=0|	syncdev: vtnet2 syncpeer: 172.16.20.2 maxupd: 128 defer: off version: 1500;	syncok: 1;
+final_roles fw1=vhid2=MASTER(b1/s1) vhid1=BACKUP(b1/s1) fw2=vhid2=BACKUP(b1/s101) vhid1=BACKUP(b1/s101) valid=False
+lan_down_gap={"t_prev": 1797514010.591, "t_next": 1797514014.127, "gap_s": 3.536, "outage_s": 3.336, "lost_pings": 16, "window_start": 1797514010.109, "window_end": 1797514044.032} lan_recover_gap={"t_prev": 1797514044.046, "t_next": 1797514046.127, "gap_s": 0.0, "outage_s": 0.0, "lost_pings": 0, "window_start": 1797514044.032, "window_end": 1797514048.055, "note": "continuous (11 successes in window)"}
+wan_down_gap={"t_prev": 1797514010.294, "t_next": 1797514043.967, "gap_s": 0.0, "outage_s": 0.0, "lost_pings": 0, "window_start": 1797514010.109, "window_end": 1797514044.032, "note": "continuous (163 successes in window)"} wan_recover_gap={"t_prev": 1797514044.174, "t_next": 1797514047.703, "gap_s": 0.0, "outage_s": 0.0, "lost_pings": 0, "window_start": 1797514044.032, "window_end": 1797514048.055, "note": "continuous (18 successes in window)"}
+observed_pattern fw2_master_both=True fw1_master_during=False dem1_max=240 hypothesis_pattern=True
