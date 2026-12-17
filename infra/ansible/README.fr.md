@@ -244,6 +244,6 @@ Les secrets restent uniquement dans `vault.yml` (ignoré par Git), jamais
 dans `inventory.ini` ni `inventory.example.ini`. Ne jamais lancer une
 sauvegarde d'interface et une application Ansible en parallèle sur des
 objets synchronisés ; faire un
-snapshot (`ha-working`) d'abord. Les modules pfsensible ne déclenchent
+snapshot (`services-ready`) d'abord. Les modules pfsensible ne déclenchent
 **pas** seuls la synchronisation XMLRPC : une tâche `pfsense_rewrite_config`
 s'en charge.

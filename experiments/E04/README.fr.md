@@ -10,7 +10,7 @@ et CARP seul (pfsync désactivé) échoue-t-il à le faire ?
 H2 : avec pfsync activé, une session SSH et un flux TCP iperf3 de 60 s
 traversant FW1 survivent à `virsh destroy fw1` (FW2 prend le relais, les
 flux continuent). Avec pfsync désactivé (snapshot
-`ha-working-pfsync-off`), les deux sessions cassent et doivent être
+`services-ready-pfsync-off`), les deux sessions cassent et doivent être
 rétablies, bien que la VIP bascule toujours.
 
 ## Variables

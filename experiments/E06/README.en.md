@@ -15,7 +15,7 @@ before the fault.
 
 ## Variables
 - Independent: FW1 up vs powered off (`virsh destroy`) at renew time.
-- Controlled: snapshot `ha-working` (Kea HA configured), short test lease.
+- Controlled: snapshot `services-ready` (Kea HA configured), short test lease.
 - Dependent: lease success/time-to-lease, offered gateway/DNS values,
   Kea HA partner state transitions, lease visibility on FW2.
 

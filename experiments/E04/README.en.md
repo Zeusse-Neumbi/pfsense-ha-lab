@@ -9,7 +9,7 @@ does CARP alone (pfsync off) fail to?
 ## Hypothesis
 H2: With pfsync ON, an SSH session and a 60 s iperf3 TCP stream through FW1
 survive `virsh destroy fw1` (FW2 takes over, flows continue). With pfsync
-OFF (snapshot `ha-working-pfsync-off`), both sessions break and must be
+OFF (snapshot `services-ready-pfsync-off`), both sessions break and must be
 re-established, even though the VIP itself still fails over.
 
 ## Variables

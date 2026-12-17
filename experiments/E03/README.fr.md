@@ -14,7 +14,7 @@ planifié, E02) ; au redémarrage, FW1 reprend MASTER avec une interruption
 
 ## Variables
 - Indépendante : `virsh destroy fw1` puis `virsh start fw1`.
-- Contrôlées : snapshot `ha-working`, advbase 1 / skew 1, ping comme en E02.
+- Contrôlées : snapshot `services-ready`, advbase 1 / skew 1, ping comme en E02.
 - Dépendantes : nombre/durée des pings perdus dans les deux sens ; temps
   FW2→MASTER ; temps boot→MASTER de FW1 ; valeur de rétrogradation après
   retour (doit être 0).

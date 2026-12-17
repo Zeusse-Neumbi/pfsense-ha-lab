@@ -14,8 +14,8 @@ outbound-NAT state follow the new MASTER.
 
 ## Variables
 - Independent: FW1 up vs power-off (fault as in E03), duration 60 s.
-- Controlled: snapshot `ha-working` + the E07 port-forward rule added and
-   snapshotted as `ha-working-e07` before runs.
+- Controlled: snapshot `services-ready` + the E07 port-forward rule added and
+   snapshotted as `services-ready-e07` before runs.
 - Dependent: HTTP success rate @1 req/s from cloud-tester, outage window,
   response identity (web-root marker page) proving the same backend.
 

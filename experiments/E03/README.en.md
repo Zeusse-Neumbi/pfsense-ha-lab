@@ -13,7 +13,7 @@ resume.
 
 ## Variables
 - Independent: `virsh destroy fw1` then `virsh start fw1`.
-- Controlled: snapshot `ha-working`, advbase 1 / skew 1, ping as in E02.
+- Controlled: snapshot `services-ready`, advbase 1 / skew 1, ping as in E02.
 - Dependent: lost-ping count/duration both directions; FW2 time-to-MASTER;
   FW1 boot-to-MASTER time; demotion value after return (must be 0).
 

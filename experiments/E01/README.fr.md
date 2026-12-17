@@ -15,12 +15,12 @@ en ≤10 s.
 ## Variables
 - Indépendante : création + suppression d'un alias de test (`LAB_E01`) sur
   FW1 uniquement.
-- Contrôlées : snapshot `ha-working`, aucune panne, état stable vérifié.
+- Contrôlées : snapshot `services-ready`, aucune panne, état stable vérifié.
 - Dépendantes : latence de synchronisation (s), états CARP, ensembles de
   Host IDs pfsync, statut Kea HA.
 
 ## Procédure (résumé)
-1. Restaurer `ha-working` ; vérifier l'état stable
+1. Restaurer `services-ready` ; vérifier l'état stable
    (`harness/check_steady_state.sh`).
 2. Créer l'alias `LAB_E01` sur FW1 ; interroger FW2 toutes les 0,5 s
    jusqu'à son apparition.

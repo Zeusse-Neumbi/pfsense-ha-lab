@@ -227,5 +227,5 @@ BatchMode SSH succeeded with it, then the Ed25519 key was restored.
 Keep secrets in the git-ignored `vault.yml` only, never in `inventory.ini`
 or `inventory.example.ini`.
 Never run a GUI save and an Ansible apply concurrently on synced objects;
-snapshot (`ha-working`) first. The pfsensible modules do not trigger XMLRPC
+snapshot (`services-ready`) first. The pfsensible modules do not trigger XMLRPC
 sync by themselves: a `pfsense_rewrite_config` task does.

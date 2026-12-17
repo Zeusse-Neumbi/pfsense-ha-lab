@@ -20,7 +20,7 @@ détection par le backup).
 - Indépendante : profil A (base 1, skew 1/101) vs profil B (base 2, skew
   1/101) ; profil C ponctuel (base 1, skew 100 sur FW1) pour tester
   l'allégation sur le skew.
-- Contrôlées : lignée de snapshots par profil (`ha-working-timingA/B/C`),
+- Contrôlées : lignée de snapshots par profil (`services-ready-timingA/B/C`),
   panne = arrêt électrique FW1 comme en E03, ping @0,2 s.
 - Dépendantes : distribution d'interruption (basculement), taux de
   battement mesuré par `tcpdump proto 112` sur `br-lan`, tout événement de

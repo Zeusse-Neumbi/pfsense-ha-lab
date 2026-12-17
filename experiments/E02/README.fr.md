@@ -12,7 +12,7 @@ H1 : interruption médiane ≤3 s pour le basculement et ≤3 s pour le retour,
 
 ## Variables
 - Indépendante : type de panne = entrée/sortie du mode maintenance sur FW1.
-- Contrôlées : snapshot `ha-working`, advbase 1 / skew 1, aucun trafic de fond.
+- Contrôlées : snapshot `services-ready`, advbase 1 / skew 1, aucun trafic de fond.
 - Dépendantes : nombre et durée des pings perdus (basculement, retour),
   temps des transitions FW2→MASTER / FW1→MASTER.
 
