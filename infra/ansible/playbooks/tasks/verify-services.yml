@@ -134,9 +134,14 @@
 
 - name: Assert the loaded rules, the Kea HA listener and the DNS answers
   vars:
+    # 2.7.x/8.x one-label form vs 2.9.2 tags=user_rule + descr form.
+    kea_rule_label_re: >-
+      {{ ['label "USER_RULE: ' ~ (svc_kea_rule | regex_escape) ~ '"',
+          'label "tags=user_rule" label "descr=' ~ (svc_kea_rule | regex_escape) ~ '"']
+         | join('|') }}
     kea_rule_lines: >-
       {{ svc_runtime.stdout_lines | default([])
-         | select('search', 'label "' ~ (svc_kea_rule | regex_escape) ~ '"') | list }}
+         | select('search', kea_rule_label_re) | list }}
     kea_rule_line: "{{ kea_rule_lines[0] if kea_rule_lines | length > 0 else '' }}"
     wan_vip_nat_lines: >-
       {{ svc_runtime.stdout_lines | default([])
@@ -149,7 +154,7 @@
       - kea_rule_line is search(' on (vtnet2|opt1) ')
       - kea_rule_line is search(' inet proto tcp ')
       - kea_rule_line is search(' port = 8765 ')
-      - kea_rule_line is search('label "' ~ (svc_kea_rule | regex_escape) ~ '"')
+      - kea_rule_line is search(kea_rule_label_re)
       - wan_vip_nat_lines | length >= 1
       - svc_runtime.stdout is search('DHCPv4 server: active')
       - svc_runtime.stdout is search(':8765\s')
