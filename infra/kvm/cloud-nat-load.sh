@@ -6,14 +6,21 @@
 # pfsense-ha-lab-nat.service: ExecStart/ExecReload run it with no argument,
 # ExecStop runs it with --cleanup.
 #
-# NAT masquerade is enforced only by iptables-nft nat POSTROUTING (RETURN for
-# intra-lab and multicast destinations, then MASQUERADE for the lab source
-# 10.10.10.0/24), never by interface. A native inet nat chain in table
-# inet labnat took precedence over that iptables-nft rule for VM-originated
-# egress: its counter incremented while packets left the uplink untranslated,
-# and the iptables-nft MASQUERADE counter stayed at zero (issue #108). The nft
-# table now provides forward accepts and diagnostic counters only; load
-# refuses it if a postrouting chain reappears, so there is one NAT path.
+# NAT is enforced only by iptables-nft nat POSTROUTING: RETURN for intra-lab
+# and multicast destinations, then explicit SNAT --to-source <uplink IPv4>
+# for the lab source 10.10.10.0/24, never by interface. The uplink IPv4 is
+# the source of the current default route (ip -4 route get 1.1.1.1), derived
+# on every load/reload so a new DHCP lease replaces the old SNAT source; the
+# NetworkManager dispatcher installed alongside this script reloads the
+# service when the uplink comes up or changes. MASQUERADE is deliberately
+# not used: its route/interface source selection failed on the bridge/vnet
+# ingress path, where its counter incremented for VM traffic while the wire
+# source stayed 10.10.10.11, whereas container/locally generated
+# 10.10.10.0/24 traffic was translated (issue #108). A native inet
+# postrouting chain in table inet labnat could also shadow iptables-nft for
+# VM egress; the nft table now provides forward accepts and diagnostic
+# counters only, and load refuses it if a postrouting chain reappears, so
+# there is one NAT path.
 #
 # It never flushes or rewrites Docker/libvirt/UFW chains. For the iptables
 # filter FORWARD chain (which may have policy DROP) it only checks (-C) and,
@@ -32,8 +39,13 @@ set -euo pipefail
 # loader can be exercised with stubs in an unprivileged namespace.
 NFT="${NFT:-/usr/sbin/nft}"
 IPTABLES="${IPTABLES:-/usr/sbin/iptables}"
+IP_BIN="${IP_BIN:-ip}"
 NFT_FILE="${NFT_FILE:-/etc/pfsense-ha-lab/cloud-nat.nft}"
 IPT_WAIT=5
+LAB_SUBNET="10.10.10.0/24"
+# Uplink IPv4 for SNAT --to-source. LAB_UPLINK_IP overrides the default-route
+# lookup (tests); it is revalidated like the derived value.
+SNAT_IP="${LAB_UPLINK_IP:-}"
 
 usage() {
   cat <<'EOF'
@@ -44,10 +56,11 @@ No argument: validate and load /etc/pfsense-ha-lab/cloud-nat.nft
   transactional), then ensure the iptables filter FORWARD ACCEPT rules
   for 10.10.10.0/24 lab traffic (outbound to non-lab destinations, and
   established return) and the iptables-nft nat POSTROUTING rules (RETURN
-  for intra-lab and multicast destinations, then MASQUERADE for the lab
-  source), which are the sole masquerade path.
---cleanup: delete exactly those FORWARD and nat rules (every copy)
-  and table inet labnat.
+  for intra-lab and multicast destinations, then SNAT --to-source of the
+  current default-route uplink IPv4), which are the sole NAT path.
+--cleanup: delete exactly those FORWARD and nat rules (every copy,
+  including any SNAT left from an old uplink lease and any legacy
+  MASQUERADE) and table inet labnat.
 --help:    show this help.
 Run as root; the pfsense-ha-lab-nat.service unit is the normal caller.
 EOF
@@ -87,54 +100,106 @@ each_forward_rule() {
   "$action" -d 10.10.10.0/24 -m conntrack --ctstate "ESTABLISHED,RELATED" -j ACCEPT
 }
 
-# Add RULE to nat POSTROUTING only when `iptables -t nat -C` says it is absent.
-ensure_nat_rule() {
-  local -a rule=("$@")
-  if iptnat -C POSTROUTING "${rule[@]}" 2>/dev/null; then
-    echo "iptables nat POSTROUTING rule already present: ${rule[*]}"
-  else
-    iptnat -I POSTROUTING 1 "${rule[@]}"
-    echo "iptables nat POSTROUTING rule inserted: ${rule[*]}"
-  fi
-}
-
-# Remove every copy of RULE from nat POSTROUTING (duplicates included).
-remove_nat_rule() {
-  local -a rule=("$@")
-  while iptnat -C POSTROUTING "${rule[@]}" 2>/dev/null; do
-    iptnat -D POSTROUTING "${rule[@]}"
+# True for a dotted-quad IPv4 address with every octet in 0..255.
+is_ipv4() {
+  local value="$1" octet
+  local -a octets
+  [[ "$value" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || return 1
+  IFS=. read -r -a octets <<< "$value"
+  for octet in "${octets[@]}"; do
+    ((10#$octet <= 255)) || return 1
   done
 }
 
-# Apply ACTION (ensure_nat_rule/remove_nat_rule) to every lab nat rule.
-# Removal order does not matter; the ensure order is handled below.
-each_nat_rule() {
-  local action="$1"
-  "$action" -s 10.10.10.0/24 -d 10.10.10.0/24 -j RETURN
-  "$action" -s 10.10.10.0/24 -d 224.0.0.0/4 -j RETURN
-  "$action" -s 10.10.10.0/24 -j MASQUERADE
+# Resolve SNAT_IP once per run: LAB_UPLINK_IP when set, otherwise the source
+# address of the current default route. Fail with an actionable message when
+# the uplink cannot be determined: a stale SNAT source would silently break
+# egress after a DHCP lease change.
+resolve_snat_ip() {
+  local ip=""
+  if [[ -n "$SNAT_IP" ]]; then
+    ip="$SNAT_IP"
+  elif command -v "$IP_BIN" >/dev/null 2>&1; then
+    ip="$("$IP_BIN" -4 route get 1.1.1.1 2>/dev/null |
+      awk '{for (i = 1; i <= NF; i++) if ($i == "src") {print $(i + 1); exit}}')" || ip=""
+  fi
+  if ! is_ipv4 "$ip"; then
+    echo "error: cannot determine the uplink IPv4 for SNAT (got: '${ip:-none}');" >&2
+    echo "  check 'ip -4 route get 1.1.1.1' or set LAB_UPLINK_IP" >&2
+    exit 1
+  fi
+  SNAT_IP="$ip"
 }
 
-# Ensure the nat POSTROUTING rules with both RETURN rules above MASQUERADE.
-# The MASQUERADE is inserted first at position 1, then the multicast RETURN,
-# then the intra-lab RETURN, so a fresh insertion ends up as
-# intra-lab RETURN, multicast RETURN, MASQUERADE, <pre-existing rules>.
-# When the MASQUERADE is missing but a RETURN survives from an older run, the
-# RETURNs are removed first so the re-inserted MASQUERADE cannot land above
-# them. Rules later inserted manually at position 1 would sit above ours:
-# re-run the loader (systemctl reload) if that matters.
-ensure_nat_rules() {
-  local -a masq=(-s 10.10.10.0/24 -j MASQUERADE)
-  local -a mcast_return=(-s 10.10.10.0/24 -d 224.0.0.0/4 -j RETURN)
-  local -a lab_return=(-s 10.10.10.0/24 -d 10.10.10.0/24 -j RETURN)
+# Print our own nat POSTROUTING rules in chain order, one per line: both
+# RETURN guards, any lab SNAT (whatever --to-source, so an old lease is
+# included), and any generic lab MASQUERADE left by an older loader.
+owned_nat_lines() {
+  iptnat -S POSTROUTING | awk -v subnet="$LAB_SUBNET" '
+    $1 == "-A" && $2 == "POSTROUTING" {
+      if ($0 ~ ("-s " subnet " -d " subnet " -j RETURN$") ||
+          $0 ~ ("-s " subnet " -d 224\\.0\\.0\\.0/4 -j RETURN$") ||
+          $0 ~ ("-s " subnet " -j MASQUERADE$") ||
+          $0 ~ ("-s " subnet " -j SNAT --to-source ")) print
+    }'
+}
 
-  if ! iptnat -C POSTROUTING "${masq[@]}" 2>/dev/null; then
-    remove_nat_rule "${mcast_return[@]}"
-    remove_nat_rule "${lab_return[@]}"
+# Delete one rule printed by `iptables -t nat -S` (e.g.
+# "-A POSTROUTING -s ... -j SNAT --to-source ...").
+delete_nat_line() {
+  local line="$1"
+  local -a rule
+  read -r -a rule <<< "${line#-A POSTROUTING }"
+  iptnat -D POSTROUTING "${rule[@]}"
+  echo "iptables nat POSTROUTING rule deleted: ${rule[*]}"
+}
+
+# The desired nat POSTROUTING sequence, in order.
+desired_nat_lines() {
+  printf '%s\n' \
+    "-A POSTROUTING -s $LAB_SUBNET -d $LAB_SUBNET -j RETURN" \
+    "-A POSTROUTING -s $LAB_SUBNET -d 224.0.0.0/4 -j RETURN" \
+    "-A POSTROUTING -s $LAB_SUBNET -j SNAT --to-source $SNAT_IP"
+}
+
+# Ensure nat POSTROUTING is exactly, in this order and at the top:
+# intra-lab RETURN, multicast RETURN, explicit SNAT to the current uplink
+# IPv4. Stale SNAT (old lease), generic MASQUERADE (pre-SNAT loader),
+# duplicates or a wrong order are all replaced: every owned rule is deleted
+# and the desired ones are inserted in reverse at position 1, so a fresh load
+# ends as lab RETURN, multicast RETURN, SNAT, <pre-existing rules>. When the
+# desired sequence is already present this is a no-op, so recurring reloads
+# (e.g. the NetworkManager dispatcher) do not churn the rule counters.
+ensure_nat_rules() {
+  resolve_snat_ip
+  local -a desired actual rule
+  local line i same=1
+  mapfile -t desired < <(desired_nat_lines)
+  mapfile -t actual < <(owned_nat_lines)
+
+  if [[ "${#actual[@]}" -eq "${#desired[@]}" ]]; then
+    for i in "${!desired[@]}"; do
+      if [[ "${actual[$i]}" != "${desired[$i]}" ]]; then
+        same=0
+        break
+      fi
+    done
+    if [[ "$same" -eq 1 ]]; then
+      echo "iptables nat POSTROUTING lab rules already present (SNAT --to-source $SNAT_IP)"
+      return 0
+    fi
   fi
-  ensure_nat_rule "${masq[@]}"
-  ensure_nat_rule "${mcast_return[@]}"
-  ensure_nat_rule "${lab_return[@]}"
+
+  for line in "${actual[@]}"; do
+    delete_nat_line "$line"
+  done
+  i=${#desired[@]}
+  while [[ "$i" -gt 0 ]]; do
+    i=$((i - 1))
+    read -r -a rule <<< "${desired[$i]#-A POSTROUTING }"
+    iptnat -I POSTROUTING 1 "${rule[@]}"
+    echo "iptables nat POSTROUTING rule inserted: ${rule[*]}"
+  done
 }
 
 load() {
@@ -156,7 +221,12 @@ load() {
 }
 
 cleanup() {
-  each_nat_rule remove_nat_rule
+  local line
+  # Removes every owned copy: both RETURNs, every lab SNAT regardless of
+  # --to-source (old leases), and any legacy generic MASQUERADE.
+  while IFS= read -r line; do
+    delete_nat_line "$line"
+  done < <(owned_nat_lines)
   each_forward_rule remove_rule
   if "$NFT" list table inet labnat >/dev/null 2>&1; then
     "$NFT" delete table inet labnat

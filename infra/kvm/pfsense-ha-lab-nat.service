@@ -9,9 +9,11 @@ Type=oneshot
 RemainAfterExit=yes
 # The loader validates and transactionally loads cloud-nat.nft (table inet
 # labnat), then idempotently ensures the iptables-nft nat POSTROUTING rules
-# (RETURN intra-lab/multicast, MASQUERADE) and two FORWARD ACCEPT rules
-# without flushing any chain. --cleanup removes exactly those rules and the
-# table.
+# (RETURN intra-lab/multicast, then explicit SNAT to the current uplink IPv4)
+# and two FORWARD ACCEPT rules without flushing any chain. A
+# NetworkManager dispatcher reloads this unit when the uplink address
+# changes, so the SNAT source follows DHCP leases. --cleanup removes exactly
+# those rules and the table.
 ExecStart=/etc/pfsense-ha-lab/cloud-nat-load.sh
 ExecReload=/etc/pfsense-ha-lab/cloud-nat-load.sh
 ExecStop=-/bin/bash /etc/pfsense-ha-lab/cloud-nat-load.sh --cleanup

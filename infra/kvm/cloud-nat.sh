@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Install and persist host NAT for the lab: nftables table inet labnat plus
-# two idempotent iptables FORWARD ACCEPT rules for cloud-shim traffic.
+# two idempotent iptables FORWARD ACCEPT rules for cloud-shim traffic, and the
+# NetworkManager dispatcher that reloads the NAT when the uplink changes.
 #
-# Installs cloud-nat.nft, cloud-nat-load.sh and the pfsense-ha-lab-nat.service
-# oneshot unit, then enables and reloads-or-starts the unit so the rules are
-# active now and at every boot. Apply is idempotent: files are only installed
-# when they differ from the installed copies, and an unchanged, already active
+# Installs cloud-nat.nft, cloud-nat-load.sh, the
+# 90-pfsense-ha-lab-nat dispatcher and the pfsense-ha-lab-nat.service oneshot
+# unit, then enables and reloads-or-starts the unit so the rules are active
+# now and at every boot. Apply is idempotent: files are only installed when
+# they differ from the installed copies, and an unchanged, already active
 # service is not reloaded, so live nft rule counters are preserved for
 # diagnosis. Normally invoked by root-bootstrap.sh (preferred); this script is
 # not a passwordless-sudo entrypoint on its own.
@@ -15,9 +17,11 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 NFT_SRC="$SCRIPT_DIR/cloud-nat.nft"
 LOADER_SRC="$SCRIPT_DIR/cloud-nat-load.sh"
 UNIT_SRC="$SCRIPT_DIR/pfsense-ha-lab-nat.service"
+DISPATCHER_SRC="$SCRIPT_DIR/90-pfsense-ha-lab-nat"
 NFT_DEST="/etc/pfsense-ha-lab/cloud-nat.nft"
 LOADER_DEST="/etc/pfsense-ha-lab/cloud-nat-load.sh"
 UNIT_DEST="/etc/systemd/system/pfsense-ha-lab-nat.service"
+DISPATCHER_DEST="/etc/NetworkManager/dispatcher.d/90-pfsense-ha-lab-nat"
 SERVICE="pfsense-ha-lab-nat.service"
 
 usage() {
@@ -26,15 +30,17 @@ Usage (root context; sudo resets the environment):
   sudo bash -c 'LAB_CONFIRM=YES /path/to/cloud-nat.sh --apply'
   # or: sudo -i; LAB_CONFIRM=YES /path/to/cloud-nat.sh --apply
 
---apply: validate cloud-nat.nft, install it with cloud-nat-load.sh and the
+--apply: validate cloud-nat.nft, install it with cloud-nat-load.sh, the
+  90-pfsense-ha-lab-nat NetworkManager dispatcher and the
   pfsense-ha-lab-nat.service oneshot unit under /etc (only files that
   changed), then daemon-reload if the unit changed, enable the unit and
   reload-or-restart it only when something changed or it is not active, so
-  table inet labnat and the FORWARD ACCEPT rules are active now and after
-  every boot. Re-running with unchanged files keeps the live nft counters
-  for diagnosis instead of resetting them; force a reload after editing the
-  sources with: systemctl reload pfsense-ha-lab-nat.service. Requires root
-  (EUID 0) and LAB_CONFIRM=YES. Preferred entrypoint: root-bootstrap.sh.
+  table inet labnat, the nat POSTROUTING/FORWARD rules and the uplink-change
+  reload are active now and after every boot. Re-running with unchanged
+  files keeps the live nft counters for diagnosis instead of resetting them;
+  force a reload after editing the sources with:
+  systemctl reload pfsense-ha-lab-nat.service. Requires root (EUID 0) and
+  LAB_CONFIRM=YES. Preferred entrypoint: root-bootstrap.sh.
 --help:  show this help.
 
 No other arguments are accepted.
@@ -54,7 +60,7 @@ main() {
     echo "  (plain 'sudo LAB_CONFIRM=YES ...' does not work: sudo resets the environment)" >&2
     exit 1
   fi
-  for cmd in install systemctl nft bash cmp; do
+  for cmd in install systemctl nft bash sh cmp; do
     if ! command -v "$cmd" >/dev/null 2>&1; then
       echo "error: required command not found: $cmd" >&2
       exit 1
@@ -76,7 +82,7 @@ main() {
     export PFSENSE_HA_LAB_LOCK_HELD=1
   fi
 
-  for src in "$NFT_SRC" "$LOADER_SRC" "$UNIT_SRC"; do
+  for src in "$NFT_SRC" "$LOADER_SRC" "$UNIT_SRC" "$DISPATCHER_SRC"; do
     if [[ ! -f "$src" ]]; then
       echo "error: missing source file: $src" >&2
       exit 1
@@ -91,6 +97,10 @@ main() {
   fi
   if ! bash -n "$LOADER_SRC"; then
     echo "error: $LOADER_SRC failed 'bash -n'; not installing" >&2
+    exit 1
+  fi
+  if ! sh -n "$DISPATCHER_SRC"; then
+    echo "error: $DISPATCHER_SRC failed 'sh -n'; not installing" >&2
     exit 1
   fi
 
@@ -110,6 +120,11 @@ main() {
   if ! cmp -s "$UNIT_SRC" "$UNIT_DEST"; then
     install -m 0644 "$UNIT_SRC" "$UNIT_DEST"
     unit_changed=1
+    changed=1
+  fi
+  install -d -m 0755 /etc/NetworkManager/dispatcher.d
+  if ! cmp -s "$DISPATCHER_SRC" "$DISPATCHER_DEST"; then
+    install -m 0755 "$DISPATCHER_SRC" "$DISPATCHER_DEST"
     changed=1
   fi
 
