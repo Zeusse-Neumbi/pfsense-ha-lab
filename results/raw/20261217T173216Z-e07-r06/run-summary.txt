@@ -1,0 +1,5 @@
+run_id=20261217T173216Z-e07-r06 mode=negative-control rule_destination=10.10.10.11
+steady_state=PASS checks_pass=17 checks_fail=0 status=steady-state: OK (all checks passed) duration_s=20.1
+physical_url_baseline_ok=True physical_url_off_success=0 physical_url_off_failures=5
+vip_url_baseline_ok=False vip_url_off_success=0
+negative_expected_break=True final_roles_valid=True passed=True

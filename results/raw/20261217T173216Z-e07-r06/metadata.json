@@ -1,0 +1,37 @@
+{
+  "run_id": "20261217T173216Z-e07-r06",
+  "experiment_id": "E07",
+  "hypothesis": "H7-negative-control",
+  "started_utc": "2026-12-17T17:32:16Z",
+  "operator": "nkz",
+  "git_commit": "47db96c40db4e291a7e09c4939c92b709876448a",
+  "snapshot": "services-ready-e07-phys",
+  "pfsense_version": "pfSense CE 2.9.2-RELEASE",
+  "config_sha256": {
+    "fw1": "1abc04f4c4a2542fb2ccd54c0c35beb2d51328b1627f05ba698b525796d77be8",
+    "fw2": "bd094b9d4f0a7898125bbfa55d4d1bb80a8ad8c1ebb4240f516306708e51a756"
+  },
+  "notes": "E07 negative control (labelled): rule destination bound to FW1 physical WAN IP 10.10.10.11 instead of WAN CARP VIP; curl http://10.10.10.11:8080/ and http://10.10.10.254:8080/ from cloud-tester; physical URL baseline_ok=True, off successes=0, off failures=5; expected break on FW1 poweroff=True; passed=True.",
+  "artifacts": [
+    {
+      "path": "curl-samples.txt",
+      "sha256": "1a065973f2f350dc4635cb5e4e94feab3773d57d19a7ad0034cd128ade9ac5a0",
+      "bytes": 2460
+    },
+    {
+      "path": "nat-rule.txt",
+      "sha256": "f285cc2678da8d414c2620ae911b587dbe66afbf37f2cff0726866fec808209b",
+      "bytes": 593
+    },
+    {
+      "path": "timeline.txt",
+      "sha256": "db282a52a35f0eec47183151d0455041af08280dcd7a50f2da6be1362a1f7966",
+      "bytes": 979
+    },
+    {
+      "path": "run-summary.txt",
+      "sha256": "29bae160fdbc3d238e0b6c0d55a28e4a8325234090f4d63ea274eaaec9c706a7",
+      "bytes": 387
+    }
+  ]
+}
