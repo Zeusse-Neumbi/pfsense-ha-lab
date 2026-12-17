@@ -1,0 +1,10 @@
+run_id=20261217T140250Z-e05-r05 cell=sync-down
+steady_state=PASS checks_pass=17 checks_fail=0 status=steady-state: OK (all checks passed) duration_s=20.2
+fw2_master_both_during=False fw1_master_during=True fw1_demotion_max=0
+lan_down_outage_s=0.000 lost=0
+wan_down_outage_s=0.000 lost=0
+lan_recover_outage_s=0.000 lost=0
+wan_recover_outage_s=0.000 lost=0
+alias_obs={"created_alias":"LAB_E05","observed_on_fw2_during_sync_down":false,"poll_duration_s":5.107,"fw2_alias_count_after":null,"fw2_aliases_after":[],"fw1_alias_count_after":1}
+resync_obs={"syncok_restored":true,"syncok_fw1":"syncdev: vtnet2 syncpeer: 172.16.20.2 maxupd: 128 defer: off version: 1500 \tsyncok: 1","syncok_fw2":"syncdev: vtnet2 syncpeer: 172.16.20.1 maxupd: 128 defer: off version: 1500 \tsyncok: 1","trigger":"add LAB_E05_RESYNC on FW1 after SYNC link up","missed_alias_seen_on_fw2":true,"new_alias_seen_on_fw2":true,"poll_s":1.25,"fw2_aliases_after_next_save":["LAB_E05","LAB_E05_RESYNC"],"cleanup_aliases":{"admin@10.10.20.252":[],"admin@10.10.20.253":[]},"cleanup_ok":true,"post_cleanup_gate_ok":true}
+final_roles_valid=True hypothesis_pattern=True passed=True
