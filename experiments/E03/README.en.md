@@ -1,6 +1,6 @@
 # E03 — Unplanned failover (power loss)
 
-Status: **protocolised, not yet run**.
+Status: **verified 2026-12-17** (n=10, all pass). LAN failover outage median 2.920 s (IQR 0.364, 2.505–3.336), WAN 3.025 s (IQR 0.364, 2.503–3.336), failback 0.000 s both; FW2 takeover 3.066 s (IQR 0.475, 2.722–3.449), FW1 boot-to-MASTER 41.452 s (IQR 1.977, 40.379–47.863); demotion 0, no double-MASTER. Evidence: `results/raw/20261217T130754Z-e03-r01` … `20261217T132159Z-e03-r10`.
 
 ## Question
 How long is the outage when FW1 loses power without warning, and does

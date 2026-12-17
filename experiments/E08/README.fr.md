@@ -1,6 +1,6 @@
 # E08 — Sensibilité temporelle CARP (advbase / advskew)
 
-Statut : **protocolisée, pas encore exécutée**. Extension optionnelle après
+Statut : **en cours** (runs démarrés le 2026-12-17 ; snapshots dérivés `services-ready-timingA/B/C` vérifiés au démarrage). Extension optionnelle après
 E02/E03.
 
 ## Question

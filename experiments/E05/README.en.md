@@ -1,6 +1,6 @@
 # E05 — Failure location: LAN vs WAN vs SYNC link loss
 
-Status: **protocolised, not yet run**.
+Status: **run 2026-12-17** (15 runs, 5 per cell; the cell is in the metadata `fault` field). LAN-down: FW2 MASTER both VIPs 5/5, FW1 demotion +240 5/5, LAN VIP outage median 3.127 s (IQR 0.623, 2.711–3.336), WAN ping continuous; anomalies: final role snapshot valid only 2/5 (transient FW1 vhid1 BACKUP/vhid2 MASTER after restore) and FW1 pfsync syncok dropped to 0 in r04 (>60 s until the next snapshot restore). WAN-down: **H4 not supported** — FW2 became MASTER only for WAN vhid2 while FW1 kept LAN vhid1 MASTER (demotion 0); WAN outage 2.712 s (IQR 0.417, 2.503–3.128), LAN continuous; the 5 runs with hypothesis_pattern=false/passed=false are valid measurements falsifying H4, not harness failures. SYNC-down: no VIP move, zero ping loss, an alias created on FW1 stayed absent on FW2 while SYNC was down, pfsync syncok and replication were restored after link-up, and the missed alias propagated on the next FW1 save; 5/5 pattern pass. Evidence: LAN-down `20261217T132500Z-e05-r01` … `20261217T133500Z-e05-r05`, WAN-down `20261217T133741Z-e05-r01` … `20261217T134714Z-e05-r05`, SYNC-down `20261217T135236Z-e05-r01` … `20261217T140250Z-e05-r05`.
 
 ## Question
 When only one link of FW1 fails, what moves, what demotes, and what silently
@@ -18,6 +18,9 @@ XMLRPC stop — FW2 becomes a stale backup while still showing BACKUP.
 - Dependent: per-VIP MASTER/BACKUP outcome, demotion sysctl, ping continuity
   per segment, config-sync behaviour after SYNC recovery (does a missed
   change resync automatically on next FW1 save?).
+
+> Note: the implemented harness uses libvirt `virsh domif-setlink`
+> instead of `ip link set` (see `docs/en/runbooks/harness.md`).
 
 ## Procedure (summary, per cell)
 1. Steady state; pings to LAN VIP + WAN VIP running.

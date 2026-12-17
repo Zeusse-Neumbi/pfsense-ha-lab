@@ -12,6 +12,11 @@ Points de contrôle canoniques (snapshots libvirt/qcow2) :
 | `ha-working` | HA M3 #15 vérifiée (2.7.2) : pfsync/XMLRPC/CARP actifs, FW1 MASTER / FW2 BACKUP. Point de paire pris **disk-only, les deux VM arrêtées gracieusement**, le 2026-12-16 ; **point de retour pré-CE-2.9.2** |
 | `services-ready` | M3 #16 vérifié sur **CE 2.9.2 / FreeBSD 16** (2026-12-17) : Kea DHCPv4 HA, pool LAN, DNS via VIP, NAT sortant vers la VIP WAN ; conteneurs vérifiés. Point de paire pris **disk-only, les deux VM arrêtées gracieusement**, le 2026-12-17 ; **référence des expériences M4** |
 | `services-ready-pfsync-off` | Dérivé de `services-ready`, pfsync désactivé (ablation E04) |
+| `services-ready-e07` | Dérivé de `services-ready` avec `e07-port-forward.yml` (port-forward VIP WAN vers web ; runs principaux E07). Vérifié au démarrage ; créé le 2026-12-17 |
+| `services-ready-e07-phys` | Dérivé de `services-ready` pour le contrôle négatif E07 (forward lié à l'IP WAN physique de FW1 10.10.10.11). Vérifié au démarrage ; créé le 2026-12-17 |
+| `services-ready-timingA` | Dérivé de `services-ready` pour le profil E08 A (advbase 1, skew FW1 1 / FW2 101). Vérifié au démarrage ; créé le 2026-12-17 |
+| `services-ready-timingB` | Dérivé de `services-ready` pour le profil E08 B (advbase 2, skew 1/101). Vérifié au démarrage ; créé le 2026-12-17 |
+| `services-ready-timingC` | Dérivé de `services-ready` pour le profil E08 C (advbase 1, skew FW1 100 / FW2 200). Vérifié au démarrage ; créé le 2026-12-17 |
 
 > Réserve : les points de contrôle dorés précèdent le paquet sudo hors
 > ligne (M2 #14). En restaurer un seul retire `pfSense-pkg-sudo` et casse le
@@ -19,7 +24,13 @@ Points de contrôle canoniques (snapshots libvirt/qcow2) :
 > Ansible. Les points M3 `ha-pre`, `ha-working` (2.7.2) et `services-ready`
 > (2.9.2) ont été ajoutés à côté des snapshots dorés, qui sont restés
 > intacts. Restaurer `ha-working` ramène la paire en 2.7.2 (sans Kea HA ni
-> services) ; utiliser `services-ready` pour les runs M4.
+> services) ; utiliser `services-ready` pour les runs M4. Les snapshots
+> E07/E08 (`services-ready-e07*`, `services-ready-timing*`) sont **dérivés de
+> `services-ready`** avec `e07-port-forward.yml` / `e08-carp-profile.yml` —
+> ne jamais les recréer sur place. Chacun a été vérifié au démarrage : porte
+> d'état stable PASS et `pfsync syncok: 1` sur les deux nœuds (l'application à
+> chaud d'un profil E08 a laissé fw2 `syncok: 0` transitoirement, jusqu'à
+> l'arrêt/snapshot et au redémarrage de la paire).
 
 ## Créer un point de contrôle
 
