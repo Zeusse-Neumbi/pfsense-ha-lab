@@ -1,0 +1,6 @@
+# E02 new-connection probes (host timestamps; sample period ~0.1s+exec)
+samples=118
+web_http_200_total=118 web_failures=0
+web_failure_times=[]
+vip_tcp53_total=118 vip_tcp53_failures=0
+vip_tcp53_failure_times=[]
