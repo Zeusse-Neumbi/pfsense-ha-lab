@@ -1,0 +1,7 @@
+run_id=20261217T182245Z-e08-r03 profile=C
+steady_state=PASS checks_pass=17 checks_fail=0 status=steady-state: OK (all checks passed) duration_s=21.2
+failover_outage_s=3.336 lost=16
+failback_outage_s=0.000 lost=0
+fw2_takeover_after_trigger_s=3.406
+fw1_boot_to_master_s=43.664
+demotion_fw1=0 demotion_fw2=0 final_roles_valid=True passed=True

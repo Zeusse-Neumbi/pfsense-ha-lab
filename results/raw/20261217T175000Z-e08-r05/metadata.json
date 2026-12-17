@@ -1,0 +1,33 @@
+{
+  "run_id": "20261217T175000Z-e08-r05",
+  "experiment_id": "E08",
+  "hypothesis": "H8",
+  "started_utc": "2026-12-17T17:50:00Z",
+  "operator": "nkz",
+  "git_commit": "d4fb290b157e98aab30322b3537a889a119c95b3",
+  "snapshot": "services-ready-timingA",
+  "pfsense_version": "pfSense CE 2.9.2-RELEASE",
+  "config_sha256": {
+    "fw1": "af2c39cfe7047754fd7e6e183074dcb4aa492bad608d80a9728317885f67eb90",
+    "fw2": "b6696a5e21a3006439091f5147481277fe06b60452e3764503846742612f6fa4"
+  },
+  "notes": "E08 profile A repetition 5; poweroff FW1; failover outage_s=3.128 (lost 15), failback outage_s=0.000; FW2 takeover=3.498s; FW1 boot-to-MASTER=43.196s; demotion=0/0; valid=True.",
+  "artifacts": [
+    {
+      "path": "ping-lan.txt",
+      "sha256": "dca822142a98957d8b8427ddfee5f3ed127d8ab9455191ff8cce6d75d74725e4",
+      "bytes": 4112
+    },
+    {
+      "path": "timeline.txt",
+      "sha256": "fc65ef371ef45771d29f8f90bac4cebd690ed0e90f6874c1fcf4adc8aa1ed22d",
+      "bytes": 972
+    },
+    {
+      "path": "run-summary.txt",
+      "sha256": "e23f572dde50241b433761ce649f4b13b4e7e2f667713721731b121e3dec185e",
+      "bytes": 340
+    }
+  ],
+  "carp_profile": "A"
+}

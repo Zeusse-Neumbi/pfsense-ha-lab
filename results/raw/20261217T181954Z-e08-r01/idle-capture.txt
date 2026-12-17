@@ -1,0 +1,7 @@
+# E08 profile C baseline 60s idle capture
+duration_s=60 interface=fw2 vtnet1 (LAN bridge)
+carp_packets=43 rate_per_s=0.717 per_vhid={"1": 43}
+role_poll_samples=60 role_flap_count=0
+role_changes=[]
+first_lines=["1797531535.081360 IP 10.10.20.252 > 224.0.0.18: VRRPv2, Advertisement, vrid 1, prio 100, authtype none, intvl 1s, length 36", "1797531536.480027 IP 10.10.20.252 > 224.0.0.18: VRRPv2, Advertisement, vrid 1, prio 100, authtype none, intvl 1s, length 36", "1797531537.879366 IP 10.10.20.252 > 224.0.0.18: VRRPv2, Advertisement, vrid 1, prio 100, authtype none, intvl 1s, length 36"]
+last_lines=["1797531592.452906 IP 10.10.20.252 > 224.0.0.18: VRRPv2, Advertisement, vrid 1, prio 100, authtype none, intvl 1s, length 36", "1797531593.853238 IP 10.10.20.252 > 224.0.0.18: VRRPv2, Advertisement, vrid 1, prio 100, authtype none, intvl 1s, length 36"]
