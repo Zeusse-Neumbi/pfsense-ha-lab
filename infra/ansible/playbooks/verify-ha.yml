@@ -95,10 +95,11 @@
           - pf_rules.rc == 0
           # pfSense prints NET:opt1 as the <OPT1__NETWORK> alias token on the
           # live ruleset; accept the expanded subnet too. Labels identify the
-          # exact rule, and IP:opt1 shows up as the interface IP literal.
-          - 'pf_rules.stdout is search("pass in quick on vtnet2 inet proto pfsync from (?:<OPT1__NETWORK>|172\.16\.20\.0/30) to any no state.*label .*USER_RULE: HA pfsync SYNC")'
-          - 'pf_rules.stdout is search("pass in quick on vtnet2 inet proto tcp from (?:<OPT1__NETWORK>|172\.16\.20\.0/30) to 172\.16\.20\.[12] port = (?:https|443).*label .*USER_RULE: HA XMLRPC SYNC")'
-          - 'pf_rules.stdout is search("pass in quick on vtnet2 inet proto icmp from (?:<OPT1__NETWORK>|172\.16\.20\.0/30) to any icmp-type echoreq.*label .*USER_RULE: HA ping SYNC")'
+          # exact rule: 2.7.x prints "USER_RULE: <descr>"; 2.9.2 prints
+          # "tags=user_rule" + "descr=<descr>". IP:opt1 is the interface IP.
+          - 'pf_rules.stdout is search("pass in quick on vtnet2 inet proto pfsync from (?:<OPT1__NETWORK>|172\.16\.20\.0/30) to any no state.*label .*(?:USER_RULE: HA pfsync SYNC|tags=user_rule.*descr=HA pfsync SYNC)")'
+          - 'pf_rules.stdout is search("pass in quick on vtnet2 inet proto tcp from (?:<OPT1__NETWORK>|172\.16\.20\.0/30) to 172\.16\.20\.[12] port = (?:https|443).*label .*(?:USER_RULE: HA XMLRPC SYNC|tags=user_rule.*descr=HA XMLRPC SYNC)")'
+          - 'pf_rules.stdout is search("pass in quick on vtnet2 inet proto icmp from (?:<OPT1__NETWORK>|172\.16\.20\.0/30) to any icmp-type echoreq.*label .*(?:USER_RULE: HA ping SYNC|tags=user_rule.*descr=HA ping SYNC)")'
         fail_msg: >-
           missing pfsync/TCP 443/ICMP echo pass rules on vtnet2 for the SYNC
           subnet in `pfctl -sr` on {{ inventory_hostname }}
