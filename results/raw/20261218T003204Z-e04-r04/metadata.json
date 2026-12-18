@@ -1,0 +1,42 @@
+{
+  "run_id": "20261218T003204Z-e04-r04",
+  "experiment_id": "E04",
+  "hypothesis": "H2",
+  "started_utc": "2026-12-18T00:32:04Z",
+  "operator": "nkz",
+  "git_commit": "439359ea2168d3aae57cadc38918ba60fbad9047",
+  "snapshot": "services-ready",
+  "pfsense_version": "pfSense CE 2.9.2-RELEASE",
+  "config_sha256": {
+    "fw1": "f986c2f263dc44645c90f1a6ee3a77945503cefaa7e01462447ad9b3d31777e7",
+    "fw2": "a042890cbddaba687ffe291b9343d44b9b3f2e7c261d6b89337723d1e32094f1"
+  },
+  "notes": "E04 pfsync ablation cell=pfsync-on repetition 4/5; snapshot services-ready (factor); steady-state gate(on) PASS; FW1 power-off with existing SSH tick loop + iperf3 60 s stream (20 Mbit/s cap) via FW; SSH survived=True (ticks=60/60, exit=0, timeout=False, max_gap_s=4.327); iperf3 survived=True (bytes=150077440, retransmits=97, exit=0, timeout=False); FW2 matching states before=10 after failover=10; LAN VIP ping outage_s=2.713; outcome=survived (expected survived, matches=True).",
+  "artifacts": [
+    {
+      "path": "ssh-session.txt",
+      "sha256": "f7437c0a9073edf93911390eea1b2d08842123841406e89df50c2576d2548587",
+      "bytes": 1233
+    },
+    {
+      "path": "iperf3.txt",
+      "sha256": "de6c95a7b2d4bfa2bd10b899864ad8ed1e439923893a1a91b9680f9f2de2bd76",
+      "bytes": 27199
+    },
+    {
+      "path": "state-table.txt",
+      "sha256": "ef6c177517b1ca5ecf90da089943f4f29e4db8d05d0b8f931b1065a41356b208",
+      "bytes": 3341
+    },
+    {
+      "path": "ping-lan.txt",
+      "sha256": "136de946f87dc128123ca7c7a86dbca1a9cacf3bfcaa740f1a83d9878e4bbebe",
+      "bytes": 4337
+    },
+    {
+      "path": "run-summary.txt",
+      "sha256": "5b62eec7906c035061cfa95b479e733cb8efa8387482cb426c2f8cedd97f826c",
+      "bytes": 650
+    }
+  ]
+}
