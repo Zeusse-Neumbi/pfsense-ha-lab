@@ -193,22 +193,28 @@ Les deux nœuds tournent sous pfSense CE 2.9.2-RELEASE sur FreeBSD 16.0-CURRENT,
 
 ## 5. Résultats
 
-> Tous les chiffres proviennent des artefacts de `results/raw/<run-id>/` (`metadata.json`, journaux, pcap), et chaque ligne liste ses run-ids. E08 est l'étude optionnelle, exécutée en dernier.
+> **Comment lire cette section.** Chaque chiffre provient de `results/raw/<run-id>/` (`metadata.json`, journaux, pcap). Chaque sous-section donne le protocole, les preuves mesurées, le verdict et la figure ; les plages complètes de run-ids figurent en annexe C. E08 est l'étude optionnelle, exécutée en dernier.
 
-| Exp. | Hypothèse | Runs (run-ids) | Métrique principale : médiane / IQR / min / max | Verdict |
-|---|---|---|---|---|
-| E01 | H0-baseline | `20261217T123100Z-e01-r01` … `20261217T123735Z-e01-r05` | Synchro d'alias création / suppression : 1,609 / 0,010 / 1,592 / 1,740 s ; 1,509 / 0,113 / 1,439 / 1,611 s | Soutenue (5/5) |
-| E02 | H1 | `20261217T125547Z-e02-r01` … `20261217T130314Z-e02-r10` | Interruption ping basculement / retour : 0,000 / 0,000 / 0,000 / 0,000 s ; 0,000 / 0,000 / 0,000 / 0,000 s. FW2→MASTER 1,093 / 0,412 / 0,421 / 1,601 s ; FW1→MASTER 1,389 / 1,335 / 0,532 / 2,034 s | Soutenue (10/10) |
-| E03 | H1 | `20261217T130754Z-e03-r01` … `20261217T132159Z-e03-r10` | Interruption ping LAN / WAN : 2,920 / 0,364 / 2,505 / 3,336 s ; 3,025 / 0,364 / 2,503 / 3,336 s. Retour 0,000 s sur tous les runs. FW2→MASTER 3,066 / 0,475 / 2,722 / 3,449 s ; démarrage→MASTER 41,452 / 1,977 / 40,379 / 47,863 s | Soutenue (10/10) |
-| E04 | H2 | ON `20261218T002418Z-e04-r01` … `20261218T003439Z-e04-r05` ; OFF `20261218T004335Z-e04-r03` … `20261218T010013Z-e04-r02` | ON : SSH 5/5 + iperf3 5/5 survivants, FW2 10 états avant/après ; interruption LAN 2,712 / 0,001 / 2,712 / 3,336 s ; prise de relève 2,984 / 0,059 / 2,715 / 3,384 s. OFF : SSH 0/5 + iperf3 0/5 cassés, FW2 0 état avant/après ; interruption LAN 2,921 / 0,414 / 2,526 / 3,336 s ; prise de relève 3,066 / 0,318 / 2,826 / 3,595 s | Soutenue (5/5 ON survivent, 5/5 OFF cassent) |
-| E05 | H4 | 15 runs : lan-down `20261217T132500Z-e05-r01` … `20261217T133500Z-e05-r05` ; wan-down `20261217T133741Z-e05-r01` … `20261217T134714Z-e05-r05` ; sync-down `20261217T135236Z-e05-r01` … `20261217T140250Z-e05-r05` | LAN-down : FW2 MASTER sur les deux VIP 5/5, demotion FW1 240, interruption LAN 3,127 / 0,623 / 2,711 / 3,336 s. WAN-down : seule la VIP WAN bouge, demotion 0 (transitoire 240 d'1 s), interruption WAN 2,712 / 0,417 / 2,503 / 3,128 s. SYNC-down : aucune VIP ne bouge, demotion 0, aucune perte de ping | Partielle : H4 soutenue pour LAN et SYNC, infirmée pour WAN-down |
-| E06 | H6 | 10 runs : contrôle `20261217T141337Z-e06-r01` … `20261217T141958Z-e06-r05` ; panne `20261217T142134Z-e06-r01` … `20261217T143626Z-e06-r05` | Temps de bail contrôle 0,575 / 0,029 / 0,571 / 1,177 s ; temps depuis l'extinction en panne 62,253 / 1,231 / 61,058 / 63,092 s (21–24 tentatives de sonde) | Soutenue (10/10) |
-| E07 | H7 | 7 runs : principal `20261217T171511Z-e07-r01` … `20261217T172330Z-e07-r05` ; témoins négatifs `20261217T173216Z-e07-r06` (supplanté) et `20261217T182812Z-e07-r07` | Interruption HTTP de la VIP au basculement 3,155 / 0,038 / 3,078 / 3,227 s ; 21 succès + 1 échec pendant l'arrêt de FW1 (5/5) ; témoin négatif r07 : URL IP physique 0 succès / 21 échecs pendant l'arrêt | Soutenue (5/5 principal ; témoin négatif conforme) |
-| E08 | H8 | 25 runs : A `20261217T174409Z-e08-r01` … `20261217T175725Z-e08-r10` ; B `20261217T180140Z-e08-r01` … `20261217T181545Z-e08-r10` ; C `20261217T181954Z-e08-r01` … `20261217T182536Z-e08-r05` | Interruption au basculement A/B/C : 2,817 / 0,416 / 2,504 / 3,336 s ; 5,207 / 0,394 / 4,375 / 5,832 s ; 3,336 / 0,207 / 3,128 / 3,752 s. Cadence des battements A/B/C : 0,967 / 0,500 / 0,717 par s | Soutenue pour l'échelle A→B et la division des battements ; C quantifié (prise de relève +0,30 s) |
+| Exp. | Question / hypothèse | Résultat principal | Verdict |
+|---|---|---|---|
+| E01 | État stable de base et synchro XMLRPC (H0-baseline) | Création d'alias 1,609 s / suppression 1,509 s médiane ; CARP/pfsync/Kea sains ; 5/5 réussis | Base satisfaite |
+| E02 | Basculement planifié en maintenance (H1) | Interruption ping 0,000 s à l'échantillonnage 0,2 s ; FW2→MASTER 1,093 s ; retour 0,000 s ; 10/10 réussis | Soutenue |
+| E03 | Coupure d'alimentation : `virsh destroy fw1` (H1) | Interruption LAN / WAN 2,920 / 3,025 s médiane ; prise de relève FW2 3,066 s ; retour 0,000 s ; démarrage→MASTER 41,452 s ; 10/10 réussis | Soutenue |
+| E04 | Ablation pfsync ON vs OFF (H2) | ON 5/5 : SSH 60/60 ticks + iperf3 terminé (150 077 440 o), FW2 10 états ; OFF 5/5 : les deux cassent, FW2 0 état ; la VIP bascule dans les deux cas | Soutenue (5/5 ON survivent, 5/5 OFF cassent) |
+| E05 | Perte de lien LAN, WAN ou SYNC (H4) | LAN-down déplace les deux VIP (démotion FW1 240) ; WAN-down ne déplace que la VIP WAN (LAN reste sur FW1) ; SYNC-down fige la réplication, aucune VIP ne bouge | Partielle : soutenue pour LAN/SYNC, infirmée pour WAN-down |
+| E06 | Bail Kea DHCP HA lors de l'extinction de FW1 (H6) | Bail témoin 0,575 s médiane ; bail en panne depuis FW2 62,253 s médiane (partner-down ≈60 s ; 21–24 sondes) | Soutenue (10/10) |
+| E07 | Continuité du port-forward sur la VIP WAN (H7) | Interruption HTTP liée à la VIP 3,155 s médiane ; 21 succès + 1 échec pendant l'arrêt de FW1 (5/5) ; témoin IP physique 0 succès / 21 échecs | Soutenue (5/5 principal ; témoin négatif conforme) |
+| E08 | Profils temporels CARP A / B / C (H8) | Interruptions médianes 2,817 / 5,207 / 3,336 s ; prise de relève 3,103 / 5,541 / 3,400 s ; battements 0,967 / 0,500 / 0,717 par s | Soutenue pour l'échelle A→B ; petit effet skew quantifié |
 
 ### 5.1 E01 — État stable de base et synchro d'alias XMLRPC
 
-Hypothèse H0-baseline ; n=5 ; runs `20261217T123100Z-e01-r01` … `20261217T123735Z-e01-r05`. La création de l'alias `LAB_E01` sur FW1 a mis une médiane de 1,609 s à apparaître sur FW2 (IQR 0,010, min 1,592, max 1,740) ; sa suppression a pris 1,509 s (IQR 0,113, min 1,439, max 1,611). Les dix opérations restent bien sous la limite protocolaire de 10 s. Les rôles CARP sont inchangés à chaque run (FW1 MASTER / FW2 BACKUP sur VHID1 et VHID2 avant et après), pfsync affiche les Creator IDs 1 et 2 sur les deux nœuds et Kea reste actif : 5/5 réussis, aucune anomalie. La latence n'est pas instantanée : dans r01, l'application PHP locale a rendu la main après 0,245 s et FW2 n'a affiché l'alias que 1,365 s plus tard ; l'essentiel du délai se situe donc dans le chemin de synchronisation/application XMLRPC sur le secondaire.
+Hypothèse H0-baseline ; n=5 ; runs `20261217T123100Z-e01-r01` … `20261217T123735Z-e01-r05`. Chaque run crée l'alias `LAB_E01` sur FW1, chronomètre son apparition sur FW2, puis le supprime.
+
+- **Latence :** création 1,609 s médiane (IQR 0,010, min 1,592, max 1,740) ; suppression 1,509 s (IQR 0,113, min 1,439, max 1,611) — les dix opérations restent bien sous la limite protocolaire de 10 s.
+- **Où se situe le délai :** dans r01, l'application PHP locale a rendu la main après 0,245 s et FW2 a affiché l'alias 1,365 s plus tard ; l'essentiel du délai est donc le chemin de synchronisation/application XMLRPC sur le secondaire.
+- **Stabilité :** les rôles CARP (FW1 MASTER / FW2 BACKUP sur VHID1–2), les Creator IDs pfsync 1 et 2 et Kea sont restés sains ; 5/5 réussis, aucune anomalie.
+
+> **Verdict — base satisfaite (5/5).** La synchronisation de configuration XMLRPC est assez rapide pour les opérations de maintenance ; chaque expérience ultérieure part de cet état stable.
 
 ![Figure 1](../figures/e01_sync_latency.png)
 
@@ -216,7 +222,13 @@ Hypothèse H0-baseline ; n=5 ; runs `20261217T123100Z-e01-r01` … `20261217T123
 
 ### 5.2 E02 — Basculement planifié (mode maintenance)
 
-Hypothèse H1 ; n=10 ; runs `20261217T125547Z-e02-r01` … `20261217T130314Z-e02-r10` ; pings horodatés du client vers la VIP LAN à 0,2 s. L'interruption ping vaut 0,000 s dans tous les runs, au basculement comme au retour (médiane/IQR/min/max à 0, aucun ping perdu). FW2 atteint MASTER après le déclenchement en une médiane de 1,093 s (IQR 0,412, min 0,421, max 1,601) et FW1 reprend MASTER en 1,389 s (IQR 1,335, min 0,532, max 2,034). Les sondes de nouvelle connexion web et TCP/53 vers la VIP n'ont aucun échec et les rôles finaux sont valides dans 10/10 runs : H1 est soutenue, 10/10 réussis. Le zéro perte est une affirmation à la résolution d'échantillonnage de 0,2 s, pas la preuve d'une interruption de durée nulle : aucun trou de plus d'un intervalle de ping n'a été observé, tandis que les temps de transition de rôle sont des temps de plan de contrôle mesurés depuis le déclenchement.
+Hypothèse H1 ; n=10 ; runs `20261217T125547Z-e02-r01` … `20261217T130314Z-e02-r10`. Le mode maintenance entre et sort sur FW1 ; les pings vers la VIP LAN sont à 0,2 s, avec des sondes de nouvelle connexion web et TCP/53 sur la VIP.
+
+- **Disponibilité :** interruption ping 0,000 s au basculement et au retour dans chaque run (aucun ping perdu) ; les sondes web et TCP/53 sur la VIP n'ont aucun échec.
+- **Plan de contrôle :** FW2→MASTER 1,093 s médiane (IQR 0,412, min 0,421, max 1,601) ; FW1 reprend MASTER en 1,389 s (IQR 1,335, min 0,532, max 2,034) ; rôles finaux valides 10/10.
+- **Lire le zéro :** le zéro perte vaut à l'échantillonnage 0,2 s — aucun trou de plus d'un intervalle de ping n'a été observé ; les temps de rôle sont des temps de plan de contrôle depuis le déclenchement.
+
+> **Verdict — H1 soutenue (10/10).** La maintenance planifiée est transparente pour le plan de données à la résolution de 0,2 s.
 
 ![Figure 2](../figures/e02_failover_outage.png)
 
@@ -224,7 +236,13 @@ Hypothèse H1 ; n=10 ; runs `20261217T125547Z-e02-r01` … `20261217T130314Z-e02
 
 ### 5.3 E03 — Basculement non planifié (coupure d'alimentation)
 
-Hypothèse H1 ; n=10 ; runs `20261217T130754Z-e03-r01` … `20261217T132159Z-e03-r10` ; `virsh destroy fw1` puis `virsh start fw1`. L'interruption de la VIP LAN est d'une médiane de 2,920 s (IQR 0,364, min 2,505, max 3,336) et celle de la VIP WAN de 3,025 s (IQR 0,364, min 2,503, max 3,336), soit 12 à 16 pings perdus par direction ; le retour/préemption ne perd aucun ping (0,000 s). FW2 prend la relève après une médiane de 3,066 s (IQR 0,475, min 2,722, max 3,449), tandis que FW1 met une médiane de 41,452 s du démarrage à MASTER (IQR 1,977, min 40,379, max 47,863). La demotion est revenue à 0 sur les deux nœuds après le retour, aucun double-MASTER n'a été enregistré et 10/10 runs réussissent. Le protocole E03 accepte ≤5 s d'interruption à l'extinction et ≤3 s au retour ; les deux critères tiennent (retour à 0,000 s ; la médiane LAN de 2,920 s au basculement tient aussi dans 3 s). Contrairement au basculement planifié, la coupure provoque une vraie interruption d'environ 3 s, car le secours doit rater les annonces (advbase 1 s) avant de se promouvoir ; les ~41 s de démarrage→MASTER sont dominées par le démarrage FreeBSD et les services, pas par CARP.
+Hypothèse H1 ; n=10 ; runs `20261217T130754Z-e03-r01` … `20261217T132159Z-e03-r10`. Panne `virsh destroy fw1`, puis `virsh start fw1` ; pings à 0,2 s.
+
+- **Interruption :** VIP LAN 2,920 s médiane (IQR 0,364, min 2,505, max 3,336) et VIP WAN 3,025 s (IQR 0,364, min 2,503, max 3,336), soit 12 à 16 pings perdus par direction ; le protocole accepte ≤5 s.
+- **Prise de relève et retour :** FW2→MASTER 3,066 s médiane (IQR 0,475, min 2,722, max 3,449) ; le retour/préemption ne perd aucun ping (0,000 s, critère ≤3 s) et la demotion revient à 0 sur les deux nœuds ; aucun double-MASTER ; 10/10 réussis.
+- **Pourquoi ce coût :** la coupure coûte ~3 s car le secours doit rater les annonces (advbase 1 s) avant de se promouvoir. Le démarrage→MASTER de FW1, 41,452 s médiane (IQR 1,977, 40,379–47,863), est du démarrage FreeBSD et des services, pas une interruption du plan de données : FW2 sert les VIP entre-temps.
+
+> **Verdict — H1 soutenue (10/10).** La coupure d'alimentation coûte une vraie interruption d'environ 3 s ; au-delà, la VIP reste joignable en continu.
 
 ![Figure 3](../figures/e03_failover_outage.png)
 
@@ -232,12 +250,18 @@ Hypothèse H1 ; n=10 ; runs `20261217T130754Z-e03-r01` … `20261217T132159Z-e03
 
 ### 5.4 E04 — Ablation pfsync (basculement avec état)
 
-Hypothèse H2 ; n=5 par cellule, 10 runs exécutés le 2026-12-18. Chaque cellule restaure son snapshot, passe la porte d'état stable, puis lance une boucle SSH à un tick par seconde (60 ticks) et un flux TCP iperf3 (`-t 60 -b 20M -J`) depuis `client` (10.10.20.100) à travers les VIP/NAT du pare-feu vers le conteneur optionnel `lab-e04-server` (10.10.10.102) sur `lab-cloud` ; FW1 est éteint en cours de session et maintenu éteint pour le reste du flux, et le serveur est redémarré puis les deux snapshots restaurés et contrôlés avant chaque run. La cellule ON utilise `services-ready` ; la cellule OFF utilise le snapshot dérivé `services-ready-pfsync-off` (hasync/pfsync désactivés, pfsync0 inactif, porte lancée avec `STEADY_STATE_PFSYNC=off`). Le plafond de 20 Mbit/s est une adaptation pour protéger l'hôte virtualisé, pas une propriété du lien.
+Hypothèse H2 ; n=5 par cellule, 10 runs exécutés le 2026-12-18. Chaque run restaure son snapshot et passe la porte, puis lance une boucle SSH à un tick par seconde (60 ticks) et un flux TCP iperf3 de 60 s (`-t 60 -b 20M -J`) depuis `client` (10.10.20.100) via les VIP/NAT du pare-feu vers `lab-e04-server` (10.10.10.102) sur `lab-cloud`. FW1 est éteint en cours de session et maintenu éteint pour le reste du flux. ON utilise `services-ready` ; OFF utilise le snapshot dérivé `services-ready-pfsync-off` (pfsync désactivé, porte avec `STEADY_STATE_PFSYNC=off`). Le plafond de 20 Mbit/s protège l'hôte virtualisé ; ce n'est pas une propriété du lien.
 
-- **ON** (`20261218T002418Z-e04-r01` … `20261218T003439Z-e04-r05`) : SSH a survécu 5/5 (60/60 ticks, sortie 0 ; trou maximal entre ticks 4,327–4,390 s, médiane 4,385, IQR 0,035) et iperf3 s'est achevé 5/5 (150 077 440 octets à chaque run ; 97–141 retransmissions, médiane 116). FW2 détenait 10 états NAT/filtre correspondants pour le serveur avant la panne et 10 après le basculement. L'interruption de la VIP LAN est d'une médiane de 2,712 s (IQR 0,001, min 2,712, max 3,336) et la prise de relève de FW2 d'une médiane de 2,984 s (IQR 0,059, min 2,715, max 3,384).
-- **OFF** (`20261218T004335Z-e04-r03` … `20261218T010013Z-e04-r02` ; plage chronologique, ordre des répétitions r03–r05 puis r01–r02) : SSH a cassé 5/5 (sortie 255 après 6 ticks) et iperf3 a cassé 5/5 (tué au timeout de 95 s, sortie −9, aucun octet ni achèvement). FW2 avait 0 état correspondant avant et 0 après le basculement, alors que FW1 en détenait 10 avant d'être éteint. L'interruption de la VIP LAN est d'une médiane de 2,921 s (IQR 0,414, min 2,526, max 3,336) et la prise de relève de FW2 d'une médiane de 3,066 s (IQR 0,318, min 2,826, max 3,595).
+- **ON — sessions survivantes (5/5).** SSH a terminé 60/60 ticks (sortie 0 ; trou maximal 4,327–4,390 s, médiane 4,385, IQR 0,035) ; iperf3 a terminé 5/5 (150 077 440 octets à chaque run ; 97–141 retransmissions, médiane 116).
+- **ON — état présent sur FW2.** 10 états NAT/filtre correspondants avant la panne et 10 après le basculement.
+- **ON — chronologie VIP.** Interruption LAN 2,712 s médiane (IQR 0,001, 2,712–3,336) ; prise de relève FW2 2,984 s médiane (IQR 0,059, 2,715–3,384). Runs `20261218T002418Z-e04-r01` … `20261218T003439Z-e04-r05`.
+- **OFF — sessions cassées (5/5).** SSH est sorti 255 après 6 ticks ; iperf3 a été tué au timeout de 95 s (sortie −9, aucun octet ni JSON final).
+- **OFF — aucun état sur FW2.** 0 état correspondant avant et après le basculement, alors que FW1 en détenait 10 avant d'être éteint.
+- **OFF — chronologie VIP.** Interruption LAN 2,921 s médiane (IQR 0,414, 2,526–3,336) ; prise de relève FW2 3,066 s médiane (IQR 0,318, 2,826–3,595). Runs `20261218T004335Z-e04-r03` … `20261218T010013Z-e04-r02` (plage chronologique ; ordre des répétitions r03–r05 puis r01–r02).
 
-La VIP a basculé dans les deux cellules à un coût similaire, mais seule la paire avec pfsync a transporté l'état : en ON, FW2 détenait déjà les 10 états des flux du serveur et les deux sessions ont continué au-delà d'un trou SSH d'environ 4,4 s avec des retransmissions iperf3, tandis qu'en OFF FW2 n'avait aucun état pour le serveur et les deux sessions ont cassé. H2 est soutenue : ON a survécu ≥4/5 (5/5) et OFF a cassé ≥4/5 (5/5).
+La VIP a basculé dans les deux cellules à un coût similaire, mais seule la paire avec pfsync a transporté l'état. En ON, FW2 détenait déjà les 10 états des flux serveur et les deux sessions ont continué au-delà d'un trou SSH d'environ 4,4 s avec des retransmissions iperf3 ; en OFF, FW2 n'avait aucun état pour le serveur et les deux sessions ont cassé.
+
+> **Verdict — H2 soutenue (5/5 ON survivent ; 5/5 OFF cassent).** CARP déplace l'adresse, mais c'est pfsync qui permet au secours d'adopter les flux établis.
 
 ![Figure 4](../figures/e04_pfsync_ablation.png)
 
