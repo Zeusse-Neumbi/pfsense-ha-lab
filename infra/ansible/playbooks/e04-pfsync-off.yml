@@ -4,8 +4,8 @@
 #
 # Writes only hasync/pfsyncenabled (removed) on each node; pfsensible's
 # pfsense_hasync module runs interfaces_sync_setup(), which takes pfsync0
-# down (no syncdev).  The secondary is written first so FW1's write_config /
-# XMLRPC sync cannot race FW2's node-local change.  Run on a pair restored
+# down (no syncdev). The secondary is written first so FW1's write_config /
+# XMLRPC sync cannot race FW2's node-local change. Run on a pair restored
 # from services-ready; derived snapshot services-ready-pfsync-off is created
 # with both VMs shut off and boot-verified with:
 #   STEADY_STATE_PFSYNC=off harness/check_steady_state.sh
@@ -28,13 +28,12 @@
           - hasync/pfsyncenabled
       register: e04_fw2_cfg
 
-    - name: Assert pfsync is disabled in config and inactive at runtime on fw2
+    - name: Assert pfsync is disabled in config on fw2
       ansible.builtin.assert:
         that:
           - (e04_fw2_cfg.config['hasync/pfsyncenabled'] | default('', true) | string) != 'on'
-      fail_msg: >-
-        fw2 still has pfsync enabled:
-        {{ e04_fw2_cfg.config['hasync/pfsyncenabled'] | default('') }}.
+        fail_msg: "fw2 still has pfsync enabled: {{ e04_fw2_cfg.config['hasync/pfsyncenabled'] | default('') }}"
+      when: not ansible_check_mode
 
     - name: Read pfsync0 on the secondary
       ansible.builtin.command:
@@ -49,8 +48,7 @@
         that:
           - e04_fw2_if.rc == 0
           - "'syncdev:' not in e04_fw2_if.stdout"
-        fail_msg: >-
-          fw2 pfsync0 is still active: {{ e04_fw2_if.stdout | default('') }}
+        fail_msg: "fw2 pfsync0 is still active: {{ e04_fw2_if.stdout | default('') }}"
       when: not ansible_check_mode
 
 - name: E04 - disable pfsync on the primary
@@ -73,9 +71,8 @@
       ansible.builtin.assert:
         that:
           - (e04_fw1_cfg.config['hasync/pfsyncenabled'] | default('', true) | string) != 'on'
-        fail_msg: >-
-          fw1 still has pfsync enabled:
-          {{ e04_fw1_cfg.config['hasync/pfsyncenabled'] | default('') }}.
+        fail_msg: "fw1 still has pfsync enabled: {{ e04_fw1_cfg.config['hasync/pfsyncenabled'] | default('') }}"
+      when: not ansible_check_mode
 
     - name: Read pfsync0 on the primary
       ansible.builtin.command:
@@ -90,6 +87,5 @@
         that:
           - e04_fw1_if.rc == 0
           - "'syncdev:' not in e04_fw1_if.stdout"
-        fail_msg: >-
-          fw1 pfsync0 is still active: {{ e04_fw1_if.stdout | default('') }}
+        fail_msg: "fw1 pfsync0 is still active: {{ e04_fw1_if.stdout | default('') }}"
       when: not ansible_check_mode
