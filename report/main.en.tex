@@ -381,13 +381,17 @@ The VIP failed over in both cells at a similar cost, but only the pfsync-enabled
 
 \subsection{E05 --- Failure location (LAN / WAN / SYNC)}
 
-Hypothesis H4; n=5 per cell, 15 runs; a 30 s link-down then link-up on FW1, with pings to both VIPs throughout.
+Hypothesis H4; n=5 per cell, 15 runs. Each run pulls one FW1 link down for 30 s and restores it, while pings probe both VIPs throughout.
 
 \begin{itemize}[leftmargin=1.4em,itemsep=0.2ex,topsep=0.4ex]
-\item \textbf{LAN-down} (\texttt{20261217T132500Z-\allowbreak{}e05-\allowbreak{}r01} \ldots{} \texttt{20261217T133500Z-\allowbreak{}e05-\allowbreak{}r05}): FW2 was MASTER on both VIPs in 5/5 runs and FW1's demotion reached 240. LAN VIP outage was a median 3.127 s (IQR 0.623, min 2.711, max 3.336), WAN VIP pings stayed continuous, and LAN recovery outage was a median 0.000 s (IQR 2.286, min 0, max 2.507; two runs took \textasciitilde{}2.3--2.5 s). H4's \enquote{all VIPs follow} is supported (pattern 5/5), but the post-run role snapshot was valid in only 2/5 runs: three runs ended with FW1 VHID2 MASTER while VHID1 was still BACKUP (transient re-convergence), and in r04 FW1's pfsync \texttt{syncok} fell to 0 after the LAN returned and did not clear (still 0 at the end of the run; it persisted >60 s and the pair had to be restored from the snapshot before the next run).
-\item \textbf{WAN-down} (\texttt{20261217T133741Z-\allowbreak{}e05-\allowbreak{}r01} \ldots{} \texttt{20261217T134714Z-\allowbreak{}e05-\allowbreak{}r05}): H4 is not supported. FW2 became MASTER only for WAN VHID2; FW1 stayed MASTER on LAN VHID1 with sustained demotion 0. WAN VIP outage was a median 2.712 s (IQR 0.417, min 2.503, max 3.128) while LAN VIP pings stayed continuous. All five runs report \texttt{hypothesis\_\allowbreak{}pattern=false} (and \texttt{passed=false}): the measurements are valid, but H4's \enquote{all VIPs follow} is falsified for the WAN-down cell. The first logger samples after the fault show a brief transition in several runs: FW1 at demotion 240 with VHID1 BACKUP, then reclaiming VHID1 (demotion 0) within about a second.
-\item \textbf{SYNC-down} (\texttt{20261217T135236Z-\allowbreak{}e05-\allowbreak{}r01} \ldots{} \texttt{20261217T140250Z-\allowbreak{}e05-\allowbreak{}r05}): no VIP moved --- FW1 stayed MASTER and FW2 BACKUP on both VHIDs throughout, demotion stayed 0, and both VIP ping streams had zero loss (5/5 hypothesis pattern, final roles valid 5/5). An alias \texttt{LAB\_\allowbreak{}E05} created on FW1 during the link-down did not reach FW2 in any run (0/5 within the 5 s poll window). After link-up, \texttt{syncok:\allowbreak{} 1} was verified on both nodes and the next FW1 save propagated both the missed alias and a new one to FW2 (poll 1.25--1.36 s, 5/5); cleanup and the post-cleanup steady-state gate were OK. H4's \enquote{no VIP move, frozen configuration replication} is supported: the stale-backup window is real and it self-heals on the next save after SYNC returns.
+\item \textbf{LAN-down --- pattern 5/5; supported, with post-recovery anomalies.} FW2 became MASTER on both VIPs in 5/5 runs and FW1's demotion reached 240; LAN VIP outage was 3.127 s median (IQR 0.623, min 2.711, max 3.336), WAN VIP pings stayed continuous, and LAN recovery outage was 0.000 s median (IQR 2.286, min 0, max 2.507; two runs took \textasciitilde{}2.3--2.5 s). The final role snapshot was valid in only 2/5 runs: three ended with FW1 VHID2 MASTER while VHID1 was still BACKUP (transient re-convergence), and in r04 FW1's pfsync \texttt{syncok} fell to 0 after LAN returned and stayed 0 (>60 s; pair restored from snapshot before the next run). Runs \texttt{20261217T132500Z-\allowbreak{}e05-\allowbreak{}r01} \ldots{} \texttt{20261217T133500Z-\allowbreak{}e05-\allowbreak{}r05}.
+\item \textbf{WAN-down --- H4 falsified for \enquote{all VIPs follow}.} FW2 became MASTER only for WAN VHID2; FW1 stayed MASTER on LAN VHID1 with sustained demotion 0. WAN VIP outage was 2.712 s median (IQR 0.417, min 2.503, max 3.128); LAN VIP pings stayed continuous. All five runs report \texttt{hypothesis\_\allowbreak{}pattern=false} / \texttt{passed=false}: valid measurements that falsify H4. Logger samples show a brief transition in several runs: FW1 at demotion 240 with VHID1 BACKUP, then reclaiming VHID1 within \textasciitilde{}1 s. Runs \texttt{20261217T133741Z-\allowbreak{}e05-\allowbreak{}r01} \ldots{} \texttt{20261217T134714Z-\allowbreak{}e05-\allowbreak{}r05}.
+\item \textbf{SYNC-down --- frozen replication, no VIP move.} FW1 stayed MASTER and FW2 BACKUP on both VHIDs throughout; demotion stayed 0 and both VIP ping streams had zero loss (pattern 5/5, final roles valid 5/5). An alias \texttt{LAB\_\allowbreak{}E05} created on FW1 during the cut did not reach FW2 in any run (0/5 within the 5 s poll window). After link-up, \texttt{syncok:\allowbreak{} 1} was verified on both nodes and the next FW1 save propagated both the missed alias and a new alias to FW2 (poll 1.25--1.36 s, 5/5); cleanup and the post-cleanup gate were OK. Runs \texttt{20261217T135236Z-\allowbreak{}e05-\allowbreak{}r01} \ldots{} \texttt{20261217T140250Z-\allowbreak{}e05-\allowbreak{}r05}.
 \end{itemize}
+
+\begin{callout}
+\textbf{Verdict --- H4 partially supported.} LAN-down and SYNC-down behave as predicted; WAN-down falsifies \enquote{all VIPs follow}, and post-recovery CARP/pfsync was not always clean.
+\end{callout}
 
 \begin{figure}[htbp]
 \centering
@@ -397,14 +401,16 @@ Hypothesis H4; n=5 per cell, 15 runs; a 30 s link-down then link-up on FW1, with
 
 \subsection{E06 --- Kea DHCP HA failover}
 
-Hypothesis H6; n=5 per cell, 10 runs. A temporary macvlan in the client container with a fixed probe MAC requests a lease through busybox udhcpc (single attempt per try, no DHCPRELEASE), first with FW1 up, then with FW1 destroyed (\texttt{virsh destroy}) and restarted after the lease was obtained.
+Hypothesis H6; n=5 per cell, 10 runs. A temporary macvlan in the client container with a fixed probe MAC requests a lease via busybox udhcpc (single attempt per try, no DHCPRELEASE): first with FW1 up, then with FW1 destroyed (\texttt{virsh destroy}) and restarted after the lease is obtained.
 
 \begin{itemize}[leftmargin=1.4em,itemsep=0.2ex,topsep=0.4ex]
-\item \textbf{Control} (\texttt{20261217T141337Z-\allowbreak{}e06-\allowbreak{}r01} \ldots{} \texttt{20261217T141958Z-\allowbreak{}e06-\allowbreak{}r05}): every probe received \texttt{10.10.20.150} from server-id \texttt{10.10.20.252} (FW1) with router and DNS \texttt{10.10.20.254} (the LAN VIP); time-to-lease was a median 0.575 s (IQR 0.029, min 0.571, max 1.177). The same active lease (same address, MAC and expiry) was visible on both nodes, no active address or MAC was duplicated, Kea HA peer sessions were online, and 5/5 runs pass.
-\item \textbf{Fault} (\texttt{20261217T142134Z-\allowbreak{}e06-\allowbreak{}r01} \ldots{} \texttt{20261217T143626Z-\allowbreak{}e06-\allowbreak{}r05}): while FW1 was off, FW2 took over CARP in 2.706--3.129 s and Kea stayed active on FW2 with the peer session absent (\texttt{ha\_\allowbreak{}peer\_\allowbreak{}session=none} while FW1 was unreachable). Repeated single-attempt probes (21--24 attempts) failed until FW2 granted \texttt{10.10.20.150} with server-id \texttt{10.10.20.253} and VIP gateway/DNS; time from power-off to lease was a median 62.253 s (IQR 1.231, min 61.058, max 63.092), consistent with Kea's configured \texttt{max-\allowbreak{}response-\allowbreak{}delay} of 60 s: the partner-down window, not CARP, dominates. The lease was visible on FW2 during the fault, and after FW1 restarted the same active lease (same expiry) was present on both nodes with no duplicates; peer sessions were online again and 5/5 runs pass.
+\item \textbf{Control --- FW1 up (5/5).} Every probe received \texttt{10.10.20.150} from server-id \texttt{10.10.20.252} (FW1) with router and DNS \texttt{10.10.20.254} (LAN VIP); time-to-lease was 0.575 s median (IQR 0.029, min 0.571, max 1.177). The same active lease (address, MAC, expiry) was visible on both nodes, no active address or MAC was duplicated, Kea HA peer sessions were online, and 5/5 runs pass. Runs \texttt{20261217T141337Z-\allowbreak{}e06-\allowbreak{}r01} \ldots{} \texttt{20261217T141958Z-\allowbreak{}e06-\allowbreak{}r05}.
+\item \textbf{Fault --- FW1 off (5/5).} FW2 took over CARP in 2.706--3.129 s; Kea stayed active on FW2 with the peer session absent (\texttt{ha\_\allowbreak{}peer\_\allowbreak{}session=none} while FW1 was unreachable). Repeated single-attempt probes (21--24 attempts) failed until FW2 granted \texttt{10.10.20.150} with server-id \texttt{10.10.20.253} and VIP gateway/DNS; time from power-off to lease was 62.253 s median (IQR 1.231, min 61.058, max 63.092), consistent with the configured \texttt{max-\allowbreak{}response-\allowbreak{}delay} of 60 s: the partner-down window, not CARP, dominates. The lease was visible on FW2 during the fault; after FW1 restarted, the same active lease (same expiry) was present on both nodes with no duplicates, peer sessions were online again, and 5/5 runs pass. Runs \texttt{20261217T142134Z-\allowbreak{}e06-\allowbreak{}r01} \ldots{} \texttt{20261217T143626Z-\allowbreak{}e06-\allowbreak{}r05}.
 \end{itemize}
 
-H6 is supported: a client still obtains a valid lease with the VIP options from FW2, at the cost of waiting out the partner-down window.
+\begin{callout}
+\textbf{Verdict --- H6 supported (10/10).} A DHCP client still obtains a valid lease with VIP options from FW2, at the cost of waiting out the partner-down window.
+\end{callout}
 
 \begin{figure}[htbp]
 \centering
@@ -414,12 +420,16 @@ H6 is supported: a client still obtains a valid lease with the VIP options from 
 
 \subsection{E07 --- WAN VIP port-forward continuity}
 
-Hypothesis H7; 7 runs (5 main + 2 negative controls). A WAN TCP 8080 port-forward to web \texttt{10.10.20.10:\allowbreak{}80} is sampled with \texttt{curl} from \texttt{cloud-\allowbreak{}tester} at \textasciitilde{}1/s, and every response must return the marker page.
+Hypothesis H7; 7 runs (5 main + 2 negative controls). A WAN TCP 8080 port-forward to web \texttt{10.10.20.10:\allowbreak{}80} is sampled with \texttt{curl} from \texttt{cloud-\allowbreak{}tester} at \textasciitilde{}1/s; every response must return the marker page.
 
 \begin{itemize}[leftmargin=1.4em,itemsep=0.2ex,topsep=0.4ex]
-\item \textbf{Main} (\texttt{20261217T171511Z-\allowbreak{}e07-\allowbreak{}r01} \ldots{} \texttt{20261217T172330Z-\allowbreak{}e07-\allowbreak{}r05}): the rule was bound to the WAN CARP VIP \texttt{10.10.10.254:\allowbreak{}8080}. The marker page was returned with a single marker hash per run. After FW1 power-off, FW2 became MASTER in 2.665--3.041 s and the HTTP outage window was a median 3.155 s (IQR 0.038, min 3.078, max 3.227). Exactly one sample failed per run while 21 requests succeeded during FW1 off; the post-failback tail was clean over 20 s and 5/5 runs pass. H7 is supported for the VIP-bound rule: the service survives on the VIP across failover, with the outage resolved to the \textasciitilde{}1 s curl sampling.
-\item \textbf{Negative control} (\texttt{20261217T182812Z-\allowbreak{}e07-\allowbreak{}r07}, superseding \texttt{20261217T173216Z-\allowbreak{}e07-\allowbreak{}r06}): the same forward was bound to FW1's physical WAN address \texttt{10.10.10.11:\allowbreak{}8080}, starting from the documented snapshot \texttt{services-\allowbreak{}ready-\allowbreak{}e07} with parallel 1 req/s curl loops. The physical-IP URL answered with the marker before the fault (4 baseline successes; baseline interval median and max 1.0 s), then had 0 successes and 21 failures throughout FW1 off, with a clean post-restart tail; the VIP URL never answered (0 baseline successes), as expected while the rule is bound to the physical IP. The run passes as a negative control: binding to a physical WAN IP does not follow failover, exactly the contrast H7 predicts. r06 (\texttt{20261217T173216Z-\allowbreak{}e07-\allowbreak{}r06}) is retained unchanged in the evidence set but is superseded by r07 (documented snapshot lineage, 1 s cadence); it is not the final negative evidence.
+\item \textbf{Main --- VIP-bound rule (5/5).} The rule was bound to WAN CARP VIP \texttt{10.10.10.254:\allowbreak{}8080}; the marker page was returned with a single marker hash per run. After FW1 power-off, FW2 became MASTER in 2.665--3.041 s and the HTTP outage window was 3.155 s median (IQR 0.038, min 3.078, max 3.227). Exactly one sample failed per run while 21 requests succeeded during FW1 off; the post-failback tail was clean over 20 s and 5/5 runs pass. Runs \texttt{20261217T171511Z-\allowbreak{}e07-\allowbreak{}r01} \ldots{} \texttt{20261217T172330Z-\allowbreak{}e07-\allowbreak{}r05}.
+\item \textbf{Negative control --- physical WAN IP (r07, supersedes r06).} The same forward was bound to FW1's physical WAN \texttt{10.10.10.11:\allowbreak{}8080}, starting from documented snapshot \texttt{services-\allowbreak{}ready-\allowbreak{}e07} with parallel 1 req/s curl loops (\texttt{20261217T182812Z-\allowbreak{}e07-\allowbreak{}r07}). The physical-IP URL answered with the marker before the fault (4 baseline successes; baseline interval median and max 1.0 s), then had 0 successes / 21 failures while FW1 was off, with a clean post-restart tail; the VIP URL never answered (0 baseline successes), as expected while the rule is bound to the physical IP. The run passes as a negative control: binding to a physical WAN IP does not follow failover. r06 (\texttt{20261217T173216Z-\allowbreak{}e07-\allowbreak{}r06}) remains in the evidence set unchanged but is superseded by r07 (documented snapshot lineage, 1 s cadence); it is not the final negative evidence.
 \end{itemize}
+
+\begin{callout}
+\textbf{Verdict --- H7 supported (5/5 + negative control).} The VIP-bound service survives failover with a \textasciitilde{}3 s outage resolved to \textasciitilde{}1 s curl sampling; a physical-IP binding does not.
+\end{callout}
 
 \begin{figure}[htbp]
 \centering
@@ -429,20 +439,30 @@ Hypothesis H7; 7 runs (5 main + 2 negative controls). A WAN TCP 8080 port-forwar
 
 \subsection{E08 --- CARP timing sensitivity (profiles A/B/C)}
 
-Hypothesis H8; 25 runs (A n=10, B n=10, C n=5); fault \texttt{virsh destroy fw1} as in E03, pings at 0.2 s, each profile restored from its boot-verified derived snapshot \texttt{services-\allowbreak{}ready-\allowbreak{}timingA/\allowbreak{}B/\allowbreak{}C} (\S{}3.2). Profile A is the baseline (advbase 1, FW1 skew 1 / FW2 101), B doubles advbase (2; skew 1/101), and C keeps advbase 1 but raises skew (FW1 100 / FW2 200). Runs: A \texttt{20261217T174409Z-\allowbreak{}e08-\allowbreak{}r01} \ldots{} \texttt{20261217T175725Z-\allowbreak{}e08-\allowbreak{}r10}; B \texttt{20261217T180140Z-\allowbreak{}e08-\allowbreak{}r01} \ldots{} \texttt{20261217T181545Z-\allowbreak{}e08-\allowbreak{}r10}; C \texttt{20261217T181954Z-\allowbreak{}e08-\allowbreak{}r01} \ldots{} \texttt{20261217T182536Z-\allowbreak{}e08-\allowbreak{}r05}.
+Hypothesis H8; 25 runs (A n=10, B n=10, C n=5); fault \texttt{virsh destroy fw1} as in E03, pings at 0.2 s, each profile restored from its boot-verified derived snapshot \texttt{services-\allowbreak{}ready-\allowbreak{}timingA/\allowbreak{}B/\allowbreak{}C} (\S{}3.2). Profile A is baseline (advbase 1, FW1 skew 1 / FW2 101); B doubles advbase (2; skew 1/101); C keeps advbase 1 but raises skew (FW1 100 / FW2 200). Runs: A \texttt{20261217T174409Z-\allowbreak{}e08-\allowbreak{}r01} \ldots{} \texttt{20261217T175725Z-\allowbreak{}e08-\allowbreak{}r10}; B \texttt{20261217T180140Z-\allowbreak{}e08-\allowbreak{}r01} \ldots{} \texttt{20261217T181545Z-\allowbreak{}e08-\allowbreak{}r10}; C \texttt{20261217T181954Z-\allowbreak{}e08-\allowbreak{}r01} \ldots{} \texttt{20261217T182536Z-\allowbreak{}e08-\allowbreak{}r05}.
 
-\begingroup\tiny\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}%\rowcolors{2}{blue!3!white}{white}%
-\begin{tabular}{@{}>{\RaggedRight\arraybackslash}p{0.077\linewidth}>{\raggedleft\arraybackslash}p{0.123\linewidth}>{\raggedleft\arraybackslash}p{0.060\linewidth}>{\RaggedRight\arraybackslash}p{0.186\linewidth}>{\RaggedRight\arraybackslash}p{0.153\linewidth}>{\RaggedRight\arraybackslash}p{0.100\linewidth}>{\raggedleft\arraybackslash}p{0.119\linewidth}>{\raggedleft\arraybackslash}p{0.078\linewidth}@{}}
+\begingroup\scriptsize\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}%\rowcolors{2}{blue!3!white}{white}%
+\begin{tabular}{@{}>{\RaggedRight\arraybackslash}p{0.085\linewidth}>{\raggedleft\arraybackslash}p{0.168\linewidth}>{\raggedleft\arraybackslash}p{0.077\linewidth}>{\RaggedRight\arraybackslash}p{0.201\linewidth}>{\RaggedRight\arraybackslash}p{0.206\linewidth}>{\raggedleft\arraybackslash}p{0.183\linewidth}@{}}
 \toprule
-\textbf{Profile} & \textbf{advbase; FW1/FW2 skew} & \textbf{n} & \textbf{Failover outage: median / IQR / min / max} & \textbf{FW2 takeover: median (min--max)} & \textbf{Failback outage} & \textbf{CARP adverts (idle)} & \textbf{Role flaps} \\
+\textbf{Profile} & \textbf{advbase; FW1/FW2 skew} & \textbf{n} & \textbf{Outage median (IQR; min--max)} & \textbf{FW2 takeover median (min--max)} & \textbf{Idle adverts; role flaps} \\
 \midrule
-A & 1; 1/101 & 10 & 2.817 / 0.416 / 2.504 / 3.336 s & 3.103 s (3.009--3.503) & 0.000 s (10/10) & 0.967/s (58 in 60 s) & 0 \\
-B & 2; 1/101 & 10 & 5.207 / 0.394 / 4.375 / 5.832 s & 5.541 s (4.735--6.072) & 0.000 s (10/10) & 0.500/s (30 in 60 s) & 0 \\
-C & 1; 100/200 & 5 & 3.336 / 0.207 / 3.128 / 3.752 s & 3.400 s (3.046--3.723) & 0.000 s (5/5) & 0.717/s (43 in 60 s) & 0 \\
+A & 1; 1/101 & 10 & 2.817 s (0.416; 2.504--3.336) & 3.103 s (3.009--3.503) & 0.967/s (58/60 s); 0 \\
+B & 2; 1/101 & 10 & 5.207 s (0.394; 4.375--5.832) & 5.541 s (4.735--6.072) & 0.500/s (30/60 s); 0 \\
+C & 1; 100/200 & 5 & 3.336 s (0.207; 3.128--3.752) & 3.400 s (3.046--3.723) & 0.717/s (43/60 s); 0 \\
 \bottomrule
 \end{tabular}\endgroup
 
-All 25 runs pass with valid final roles. FW1's boot-to-MASTER time (median 48.527 / 48.761 / 46.157 s for A/B/C) is reboot-dominated and not a timing-knob metric. A$\rightarrow$B doubles advbase and the outage scales with it: median 2.817 s $\rightarrow$ 5.207 s (ratio 1.85, +2.39 s) and takeover 3.103 s $\rightarrow$ 5.541 s (+2.44 s), while the advertisement rate drops 0.967/s $\rightarrow$ 0.500/s (ratio 0.517; nominally half, the excess over 0.5 comes from the 60 s capture boundary). Profile C is a smaller, real change: outage +0.52 s and takeover +0.30 s versus A, with the capture showing primary advertisements 1.399 s apart (prio 100; 0.717/s), i.e. advbase 1 + 100/256 $\approx$ 1.391 s versus $\approx$1.0 s in A. H8 is therefore supported for the advbase scaling and the heartbeat halving; the skew clause holds only as a small relative effect (\textasciitilde{}10\% takeover), not as no effect. The heartbeat rate comes from one 60 s idle capture per profile, and no role flap was seen in its 60 one-second polls.
+Failback outage was 0.000 s in every run (10/10, 10/10, 5/5) and all 25 runs pass with valid final roles.
+
+\begin{itemize}[leftmargin=1.4em,itemsep=0.2ex,topsep=0.4ex]
+\item \textbf{Scaling A$\rightarrow$B (advbase doubles).} Outage median rose 2.817 s $\rightarrow$ 5.207 s (ratio 1.85, +2.39 s) and takeover 3.103 s $\rightarrow$ 5.541 s (+2.44 s), while the heartbeat rate fell 0.967/s $\rightarrow$ 0.500/s (ratio 0.517; nominally half, the excess over 0.500 comes from the 60 s capture boundary).
+\item \textbf{Skew C vs A.} Profile C raises outage by +0.52 s and takeover by +0.30 s (\textasciitilde{}10\%); primary advertisements are 1.399 s apart (prio 100; 0.717/s), i.e. advbase 1 + 100/256 $\approx$ 1.391 s versus $\approx$1.0 s in A. Skew therefore delays backup detection measurably, but far less than doubling advbase.
+\item \textbf{Context.} FW1 boot$\rightarrow$MASTER medians 48.527 / 48.761 / 46.157 s (A/B/C) are reboot-dominated, not a timing-knob metric; heartbeat comes from one 60 s idle capture per profile; 0 role flaps were seen in its 60 one-second polls.
+\end{itemize}
+
+\begin{callout}
+\textbf{Verdict --- H8 supported with nuance.} advbase scaling and heartbeat halving are confirmed; skew has a small but real detection penalty; preemption was not separately manipulated.
+\end{callout}
 
 \begin{figure}[htbp]
 \centering
