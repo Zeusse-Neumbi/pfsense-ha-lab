@@ -1,0 +1,7 @@
+# E04 iperf3 TCP stream through FW (pfsync-off, rep 5, run 20261218T005002Z-e04-r05)
+command=iperf3 -c 10.10.10.102 -t 60 -b 20M -J --connect-timeout 3000
+start_utc=2026-12-18T00:51:42.599Z end_utc=2026-12-18T00:53:17.602Z duration_s=95.003
+exit_code=-9 timed_out=True survived=False
+bytes_received=None retransmits=None intervals=None error=None
+stderr_tail=""
+json={"run":"e04-off-5","exit_code":-9,"timed_out":true,"stderr_tail":"","stdout_tail":"","start_utc":"2026-12-18T00:51:42.599Z","end_utc":"2026-12-18T00:53:17.602Z"}

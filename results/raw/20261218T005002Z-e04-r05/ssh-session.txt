@@ -1,0 +1,6 @@
+# E04 SSH session through FW (pfsync-off, rep 5, run 20261218T005002Z-e04-r05)
+target=root@10.10.10.102 command=loop-tick-every-1s expected_ticks=60
+start_utc=2026-12-18T00:51:42.598Z end_utc=2026-12-18T00:52:08.072Z duration_s=25.474
+exit_code=255 timed_out=False
+ticks_received=6 missing_ticks=[7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26] max_gap_s=1.002 survived=False
+tick_epochs=1797555103.516 1797555104.518 1797555105.518 1797555106.52 1797555107.521 1797555108.523
