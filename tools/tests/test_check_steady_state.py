@@ -53,7 +53,8 @@ exit 0
 
 def snapshot(role="MASTER", local_ip="172.16.20.1", peer_ip="172.16.20.2",
              ids=("00000001", "00000002"), syncdev="vtnet2", syncok="1",
-             kea="active", listener=True, established=True):
+             kea="active", listener=True, established=True,
+             hasync=None, include_syncdev=True):
     sock = []
     if listener:
         sock.append(f"root    kea-dhcp4  50124 25 tcp4  {local_ip}:8765      *:*")
@@ -61,7 +62,7 @@ def snapshot(role="MASTER", local_ip="172.16.20.1", peer_ip="172.16.20.2",
         sock.append(
             f"root    kea-dhcp4  50124 29 tcp4  {local_ip}:45486     {peer_ip}:8765"
         )
-    return "\n".join([
+    lines = [
         "__CARP0__",
         f"\tcarp: {role} vhid 2 advbase 1 advskew 1",
         "__CARP1__",
@@ -70,16 +71,25 @@ def snapshot(role="MASTER", local_ip="172.16.20.1", peer_ip="172.16.20.2",
         "Creator IDs:",
         *ids,
         "__PFSYNC_IF__",
-        f"\tsyncdev: {syncdev} syncpeer: {peer_ip} maxupd: 128 defer: off version: 1500",
+    ]
+    if include_syncdev:
+        lines.append(
+            f"\tsyncdev: {syncdev} syncpeer: {peer_ip} maxupd: 128 defer: off version: 1500"
+        )
+    else:
+        lines.append(f"\tsyncpeer: {peer_ip} maxupd: 128 defer: off version: 1500")
+    lines += [
         f"\tsyncok: {syncok}",
         "__KEA__",
         f"DHCPv4 server: {kea}",
         "DHCPv6 server: inactive",
         "__SOCK__",
         *sock,
-        "__END__",
-        "",
-    ])
+    ]
+    if hasync is not None:
+        lines += ["__HASYNC__", hasync]
+    lines += ["__END__", ""]
+    return "\n".join(lines)
 
 
 HEALTHY_FW1 = snapshot()
@@ -116,7 +126,7 @@ class SteadyStateTests(unittest.TestCase):
         env = os.environ.copy()
         for key in ("LAB_FW1", "LAB_FW2", "LAB_SSH_USER", "VIRSH_URI",
                     "STEADY_STATE_PING_COUNT", "STEADY_STATE_PING_INTERVAL",
-                    "STEADY_STATE_PING_TIMEOUT"):
+                    "STEADY_STATE_PING_TIMEOUT", "STEADY_STATE_PFSYNC"):
             env.pop(key, None)
         if minimal_path:
             env["PATH"] = str(bin_dir)
@@ -188,6 +198,27 @@ class SteadyStateTests(unittest.TestCase):
                 result, _ = self.run_script(fw1=fw1, fw2=fw2)
                 self.assert_failure(result, needle)
 
+    def test_pfsync_off_mode_checks_disabled_config_and_inactive_interface(self):
+        fw1_off = snapshot(role="MASTER", hasync="off", include_syncdev=False)
+        fw2_off = snapshot(role="BACKUP", local_ip="172.16.20.2",
+                           peer_ip="172.16.20.1", hasync="off",
+                           include_syncdev=False)
+        result, _ = self.run_script(env_extra={"STEADY_STATE_PFSYNC": "off"},
+                                    fw1=fw1_off, fw2=fw2_off)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("PASS FW1 pfsync disabled in config", result.stdout)
+        self.assertIn("PASS FW2 pfsync0 inactive (no syncdev; pfsync off)",
+                      result.stdout)
+        self.assertNotIn("pfsync Creator IDs", result.stdout)
+        bad_cfg = snapshot(role="MASTER", hasync="on", include_syncdev=False)
+        result, _ = self.run_script(env_extra={"STEADY_STATE_PFSYNC": "off"},
+                                    fw1=bad_cfg, fw2=fw2_off)
+        self.assert_failure(result, "FAIL FW1 pfsync config is not disabled")
+        active = snapshot(role="MASTER", hasync="off")
+        result, _ = self.run_script(env_extra={"STEADY_STATE_PFSYNC": "off"},
+                                    fw1=active, fw2=fw2_off)
+        self.assert_failure(result, "FAIL FW1 pfsync0 is still active")
+
     def test_pfsync_id_syncdev_syncpeer_and_syncok_failures(self):
         cases = [
             (snapshot(ids=("00000002",)), HEALTHY_FW2, "FAIL FW1 pfsync Creator IDs"),
@@ -251,7 +282,8 @@ class SteadyStateTests(unittest.TestCase):
         for env in ({"STEADY_STATE_PING_COUNT": "abc"},
                     {"STEADY_STATE_PING_COUNT": "0"},
                     {"STEADY_STATE_PING_INTERVAL": "x"},
-                    {"STEADY_STATE_PING_TIMEOUT": "0"}):
+                    {"STEADY_STATE_PING_TIMEOUT": "0"},
+                    {"STEADY_STATE_PFSYNC": "maybe"}):
             result, _ = self.run_script(env_extra=env)
             self.assertEqual(result.returncode, 2, env)
 

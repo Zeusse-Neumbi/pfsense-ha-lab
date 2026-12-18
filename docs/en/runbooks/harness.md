@@ -27,7 +27,11 @@ vhid2, LAN vhid1; fails on INIT/double-MASTER); pfsync Creator IDs 1 and 2,
 active with TCP 8765 listener and established HA peer session on both; and a
 clean ping window to LAN VIP `10.10.20.254` (default 20 pings at 1 s,
 0% loss). `STEADY_STATE_PING_COUNT`/`_INTERVAL`/`_TIMEOUT` override the
-window for tests. Live run on 2026-12-17: all 17 PASS lines, 19.8 s.
+window for tests. `STEADY_STATE_PFSYNC=off` is the E04 ablated cell: it
+replaces the two pfsync Creator-ID and pfsync0 syncdev checks with assertions
+that `hasync/pfsyncenabled` is off and `pfsync0` has no active `syncdev`
+(CARP roles, Kea HA, VIP ping and all other checks stay unchanged). Live run
+on 2026-12-17: all 17 PASS lines, 19.8 s.
 
 ## Fault injection (E02/E03/E05)
 
