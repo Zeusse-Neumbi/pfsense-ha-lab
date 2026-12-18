@@ -36,6 +36,14 @@ METRICS = {
             ("wan_failback_outage_s", "WAN failback outage", "s"),
             ("fw2_takeover_after_trigger_s", "FW2 takeover after trigger", "s"),
             ("fw1_boot_to_master_s", "FW1 boot to MASTER", "s")),
+    "E04": (("lan_outage_s", "LAN VIP outage", "s"),
+            ("fw2_master_after_trigger_s", "FW2 takeover after trigger", "s"),
+            ("fw2_matching_states_before", "FW2 matching states before", ""),
+            ("fw2_matching_states_failover", "FW2 matching states after failover", ""),
+            ("iperf_bytes", "iperf bytes received", ""),
+            ("iperf_retransmits", "iperf retransmits", ""),
+            ("ssh_ticks", "SSH ticks received", ""),
+            ("ssh_max_gap_s", "SSH max tick gap", "s")),
     "E05": (("lan_down_outage_s", "LAN down outage", "s"),
             ("wan_down_outage_s", "WAN down outage", "s"),
             ("lan_recover_outage_s", "LAN recover outage", "s"),
@@ -59,6 +67,10 @@ METRICS = {
 FLAGS = {
     "E03": (("final_roles_valid", "Final roles valid", False),
             ("double_master_final", "Double MASTER at end", True),
+            ("passed", "Run passed", False)),
+    "E04": (("ssh_survived", "SSH survived", None),
+            ("iperf_survived", "iperf survived", None),
+            ("outcome_matches", "Outcome matches expectation", False),
             ("passed", "Run passed", False)),
     "E05": (("fw2_master_both_during", "FW2 MASTER both", None),
             ("fw1_master_during", "FW1 MASTER during", None),
@@ -84,7 +96,8 @@ FLAGS = {
             ("passed", "Run passed", False)),
 }
 # Experiments whose runs are grouped (per cell/profile/mode).
-GROUP_FIELD = {"E05": "cell", "E06": "cell", "E07": "mode", "E08": "profile"}
+GROUP_FIELD = {"E04": "cell", "E05": "cell", "E06": "cell", "E07": "mode",
+               "E08": "profile"}
 GROUP_DEFAULT = {"E07": "main"}
 # Alternate summary keys normalised to one canonical value key.
 RENAMES = {
@@ -93,6 +106,7 @@ RENAMES = {
 }
 # String fields kept verbatim (per run and in the markdown value line).
 TEXT_FIELDS = {
+    "E04": ("cell", "snapshot", "outcome"),
     "E05": ("cell", "alias_obs", "resync_obs"),
     "E06": ("cell", "offered_ip", "router", "dns", "serverid"),
     "E07": ("mode", "url"),
@@ -103,6 +117,8 @@ REQUIRED_ARTIFACTS = {
     "E01": ("alias-sync.txt", "run-summary.txt"),
     "E02": ("run-summary.txt", "transitions.txt", "probes.txt"),
     "E03": ("run-summary.txt",),
+    "E04": ("run-summary.txt", "ssh-session.txt", "iperf3.txt",
+            "state-table.txt"),
     "E05": ("run-summary.txt",),
     "E06": ("run-summary.txt",),
     "E07": ("run-summary.txt",),
@@ -333,6 +349,42 @@ def parse_e03(run_dir: Path) -> RunRecord:
                      values, anomalies)
 
 
+def parse_e04(run_dir: Path) -> RunRecord:
+    """pfsync ablation: session survival and FW2 states after FW1 power-off."""
+    fields = summary_fields(run_dir)
+    # The runner reports the cell outcome instead of a generic ``passed`` flag.
+    if "passed" not in fields and "outcome_matches" in fields:
+        fields["passed"] = fields["outcome_matches"]
+    values: dict[str, float] = {}
+    anomalies: list[str] = []
+    for key, _label, _unit in METRICS["E04"]:
+        raw = fields.get(key)
+        if raw is None or raw == "None":
+            continue  # a broken session legitimately has no value to report
+        record(values, anomalies, key, raw, "run-summary")
+    record_flags("E04", fields, values, anomalies)
+    ssh = artifact_fields(run_dir, "ssh-session.txt")
+    for key, source in (("ssh_ticks", "ticks_received"),
+                        ("ssh_max_gap_s", "max_gap_s")):
+        cross_check(values, anomalies, key, to_float(ssh.get(source)),
+                    "ssh-session")
+    iperf = artifact_fields(run_dir, "iperf3.txt")
+    for key, source in (("iperf_bytes", "bytes_received"),
+                        ("iperf_retransmits", "retransmits")):
+        cross_check(values, anomalies, key, to_float(iperf.get(source)),
+                    "iperf3")
+    states = json_lines(read_artifact(run_dir, "state-table.txt"))
+    for key, section in (("fw2_matching_states_before", "before_fault"),
+                         ("fw2_matching_states_failover", "after_failover")):
+        matching = (states.get(section) or {}).get("fw2", {}).get("matching")
+        if isinstance(matching, (int, float)) and not isinstance(matching, bool):
+            cross_check(values, anomalies, key, float(matching), "state-table")
+    group = fields.get("cell")
+    kept = {key: fields[key] for key in TEXT_FIELDS["E04"] if key in fields}
+    return RunRecord(run_dir.name, to_bool(fields.get("passed")),
+                     values, anomalies, group, kept)
+
+
 def parse_kv_experiment(experiment_id: str, run_dir: Path) -> RunRecord:
     """Common parser: metrics/flags from run-summary plus group and text fields."""
     fields = summary_fields(run_dir)
@@ -366,6 +418,7 @@ def parse_e08(run_dir: Path) -> RunRecord:
 
 EXPERIMENT_PARSERS = {
     "E01": parse_e01, "E02": parse_e02, "E03": parse_e03,
+    "E04": parse_e04,
     "E05": partial(parse_kv_experiment, "E05"),
     "E06": partial(parse_kv_experiment, "E06"),
     "E07": partial(parse_kv_experiment, "E07"),
@@ -647,6 +700,58 @@ def plot_e03(report: Report, path: Path) -> None:
     ], (10.4, 4.6))
 
 
+def _bar_plot(ax, groups: list[str], series: list[tuple[str, list[float]]],
+              ylabel: str, title: str) -> None:
+    width = 0.8 / max(1, len(series))
+    for index, (label, heights) in enumerate(series):
+        positions = [pos + (index - (len(series) - 1) / 2) * width
+                     for pos in range(1, len(groups) + 1)]
+        bars = ax.bar(positions, heights, width=width, label=label)
+        ax.bar_label(bars, fmt="%.2f", fontsize=7, padding=2)
+    ax.set_xticks(range(1, len(groups) + 1))
+    ax.set_xticklabels(groups, fontsize=8)
+    ax.set_ylabel(ylabel)
+    ax.set_title(title)
+    ax.legend(fontsize=8)
+    ax.grid(axis="y", linestyle=":", alpha=0.6)
+    ax.margins(y=0.18)
+
+
+def _rate(runs: list[RunRecord], key: str) -> float:
+    values = [run.values[key] for run in runs if key in run.values]
+    return sum(values) / len(values) if values else 0.0
+
+
+def plot_e04(report: Report, path: Path) -> None:
+    plt = _pyplot()
+    grouped = report.groups()
+    # ON is the control cell, OFF the ablation: keep that reading order.
+    groups = sorted(grouped, key=lambda group: (group != "pfsync-on", group))
+    labels = [f"{group}\n(n={len(grouped[group])})" for group in groups]
+    figure, (left, right) = plt.subplots(1, 2, figsize=(10.2, 4.6))
+    _bar_plot(left, labels,
+              [("SSH survived", [_rate(grouped[g], "ssh_survived")
+                                 for g in groups]),
+               ("iperf survived", [_rate(grouped[g], "iperf_survived")
+                                   for g in groups]),
+               ("outcome as expected", [_rate(grouped[g], "outcome_matches")
+                                        for g in groups])],
+              "Rate over runs (1 = all)", "Session survival after FW1 power-off")
+    left.set_ylim(0, 1.3)
+    states = [(f"{group}\nbefore",
+               _group_points(report, group, "fw2_matching_states_before"))
+              for group in groups]
+    states += [(f"{group}\nafter",
+                _group_points(report, group, "fw2_matching_states_failover"))
+               for group in groups]
+    _dot_plot(right, states, "Matching states on FW2",
+              "pfsync state preservation")
+    right.tick_params(axis="x", labelsize=8)
+    figure.tight_layout()
+    figure.savefig(path, dpi=100)
+    plt.close(figure)
+
+
 def plot_e05(report: Report, path: Path) -> None:
     groups = sorted(report.groups())
     panels = []
@@ -696,6 +801,7 @@ def plot_e08(report: Report, path: Path) -> None:
 FIGURES = {"E01": ("e01_sync_latency.png", plot_e01),
            "E02": ("e02_failover_outage.png", plot_e02),
            "E03": ("e03_failover_outage.png", plot_e03),
+           "E04": ("e04_pfsync_ablation.png", plot_e04),
            "E05": ("e05_link_loss.png", plot_e05),
            "E06": ("e06_dhcp_failover.png", plot_e06),
            "E07": ("e07_wan_vip_forward.png", plot_e07),
