@@ -7,12 +7,17 @@
 \setsansfont{DejaVu Sans}
 \setmonofont{DejaVu Sans Mono}[Scale=0.82]
 \usepackage{booktabs,longtable,array,ragged2e,graphicx,float}
-\usepackage{enumitem,xcolor,microtype,seqsplit,titlesec}
+\usepackage[table]{xcolor}
+\usepackage{csquotes}
+\usepackage{tcolorbox}
+\usepackage{enumitem,microtype,seqsplit,titlesec}
 \usepackage[font=small,labelfont=bf]{caption}
 \usepackage{fancyhdr}
 \graphicspath{{figures/}}
 \usepackage[hidelinks]{hyperref}
 \hypersetup{colorlinks=true,linkcolor=blue!45!black,urlcolor=blue!45!black,bookmarksnumbered=true}
+\newtcolorbox{callout}{colback=blue!4!white,colframe=blue!45!black,boxrule=0pt,leftrule=2.4pt,arc=1.6pt,left=8pt,right=8pt,top=5pt,bottom=5pt,before skip=0.55em,after skip=0.55em}
+\linespread{1.05}
 \setlength{\emergencystretch}{3em}
 \setlength{\parindent}{0pt}
 \setlength{\parskip}{0.45em plus 0.15em minus 0.1em}
@@ -24,7 +29,7 @@
 \fancyhead[R]{\small\thepage}
 \renewcommand{\headrulewidth}{0.3pt}
 \setlength{\headheight}{14pt}
-\titleformat{\section}{\Large\bfseries\color{blue!45!black}}{\thesection}{0.65em}{}[\vspace{2pt}]
+\titleformat{\section}{\Large\bfseries\color{blue!45!black}}{\thesection}{0.65em}{}[\vspace{1pt}{\color{blue!25!white}\titlerule[0.7pt]}]
 \titleformat{\subsection}{\large\bfseries}{\thesubsection}{0.55em}{}[\vspace{1pt}]
 \titlespacing*{\section}{0pt}{2.2ex plus 0.6ex minus 0.2ex}{1.2ex}
 \titlespacing*{\subsection}{0pt}{1.8ex plus 0.4ex minus 0.1ex}{0.8ex}
@@ -32,12 +37,14 @@
 \thispagestyle{empty}
 \begin{center}
 {\LARGE\bfseries Subject 8 --- pfSense high availability (CARP / pfsync / VIP)\par}
-\vspace{0.6em}
+\vspace{0.5em}
 {\large\itshape Laboratory report\par}
+\vspace{0.7em}
+{\color{blue!45!black}\rule{0.88\linewidth}{1pt}}
 \end{center}
-\vspace{0.4em}
+\vspace{0.35em}
 
-\begingroup\small\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}%
+\begingroup\small\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}%\rowcolors{2}{blue!3!white}{white}%
 \begin{tabular}{@{}>{\RaggedRight\arraybackslash}p{0.352\linewidth}>{\RaggedRight\arraybackslash}p{0.621\linewidth}@{}}
 \toprule
 \textbf{Field} & \textbf{Value} \\
@@ -54,19 +61,19 @@ Instructor sign-off & [TODO: equivalence deviations D1/D2 and final submission] 
 
 \section*{Abstract}
 
-This report documents a two-node pfSense high-availability laboratory built for Subject 8. The pair runs as KVM/libvirt virtual machines with three segments (WAN/cloud, LAN, and an isolated SYNC link) and implements CARP virtual IPs, pfsync state synchronisation, XMLRPC configuration synchronisation and Kea DHCP high availability; web, DNS, syslog, client and attacker services run as macvlan containers on the same L2 segments. The work follows a protocol fixed before measurement: a 30 s steady-state gate, snapshot restore before every run, single-variable fault injection, n=5 screening and n=10 for the timing experiments, and append-only evidence with per-run metadata and SHA-256 hashes. Experiments E01--E08 cover baseline synchronisation, planned and unplanned failover, pfsync ablation, link-loss asymmetry, DHCP HA, WAN-VIP port forwarding and CARP timing. Quantitative results are reported in Section 5 from the raw evidence under \texttt{results/\allowbreak{}raw/\allowbreak{}}. Headline: planned failover lost no ping while power loss cost a median 2.920 s (LAN); WAN-link loss falsified H4's "all VIPs follow" expectation, Kea DHCP HA still issued a lease after the \textasciitilde{}60 s partner-down wait, WAN-VIP port forwarding survived failover, doubling advbase nearly doubled the CARP outage (2.817 s $\rightarrow$ 5.207 s), and the pfsync ablation (E04) kept the SSH session and the iperf3 stream alive in 5/5 ON runs (FW2 holding 10 matching states) while both broke in 5/5 OFF runs (0 states), supporting H2.
+This report documents a two-node pfSense high-availability laboratory built for Subject 8. The pair runs as KVM/libvirt virtual machines with three segments (WAN/cloud, LAN, and an isolated SYNC link) and implements CARP virtual IPs, pfsync state synchronisation, XMLRPC configuration synchronisation and Kea DHCP high availability; web, DNS, syslog, client and attacker services run as macvlan containers on the same L2 segments. The work follows a protocol fixed before measurement: a 30 s steady-state gate, snapshot restore before every run, single-variable fault injection, n=5 screening and n=10 for the timing experiments, and append-only evidence with per-run metadata and SHA-256 hashes. Experiments E01--E08 cover baseline synchronisation, planned and unplanned failover, pfsync ablation, link-loss asymmetry, DHCP HA, WAN-VIP port forwarding and CARP timing. Quantitative results are reported in Section 5 from the raw evidence under \texttt{results/\allowbreak{}raw/\allowbreak{}}. Headline: planned failover lost no ping while power loss cost a median 2.920 s (LAN); WAN-link loss falsified H4's \enquote{all VIPs follow} expectation, Kea DHCP HA still issued a lease after the \textasciitilde{}60 s partner-down wait, WAN-VIP port forwarding survived failover, doubling advbase nearly doubled the CARP outage (2.817 s $\rightarrow$ 5.207 s), and the pfsync ablation (E04) kept the SSH session and the iperf3 stream alive in 5/5 ON runs (FW2 holding 10 matching states) while both broke in 5/5 OFF runs (0 states), supporting H2.
 
 \section{Introduction and research questions}
 
 \subsection{Context}
 
-High availability for a stateful firewall is not just "a second box": the shared address must move (CARP), the connection state must follow (pfsync), and the configuration must stay identical (XMLRPC). The assignment requires the base topology (virtual switch, Windows client, Kali, web server, AD/DNS server, Elastic monitoring and Linux server) plus a second firewall in parallel, both connected to the virtual switch and to the cloud. This lab keeps the firewall core at full fidelity and replaces the satellite machines with containers on the same segments (\S{}4.4).
+High availability for a stateful firewall is not just \enquote{a second box}: the shared address must move (CARP), the connection state must follow (pfsync), and the configuration must stay identical (XMLRPC). The assignment requires the base topology (virtual switch, Windows client, Kali, web server, AD/DNS server, Elastic monitoring and Linux server) plus a second firewall in parallel, both connected to the virtual switch and to the cloud. This lab keeps the firewall core at full fidelity and replaces the satellite machines with containers on the same segments (\S{}4.4).
 
 \subsection{Research question}
 
-\begin{quote}
+\begin{callout}
 Can a two-node pfSense cluster (CARP + pfsync + XMLRPC + VIPs + Kea DHCP HA) on a single modest KVM host provide \textbf{stateful, measurable failover} --- quantified outage duration and survival of established sessions --- under planned maintenance, unplanned power loss, and single-link failures?
-\end{quote}
+\end{callout}
 
 \subsection{Hypotheses (fixed before results)}
 
@@ -139,7 +146,7 @@ The primary dependent variable is outage duration, measured from timestamped pin
 
 \subsection{Experiment protocol summary (E01--E08)}
 
-\begingroup\scriptsize\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}%
+\begingroup\scriptsize\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}%\rowcolors{2}{blue!3!white}{white}%
 \begin{tabular}{@{}>{\RaggedRight\arraybackslash}p{0.069\linewidth}>{\RaggedRight\arraybackslash}p{0.211\linewidth}>{\RaggedRight\arraybackslash}p{0.207\linewidth}>{\RaggedRight\arraybackslash}p{0.122\linewidth}>{\RaggedRight\arraybackslash}p{0.101\linewidth}>{\RaggedRight\arraybackslash}p{0.211\linewidth}@{}}
 \toprule
 \textbf{Exp.} & \textbf{Question} & \textbf{Independent variable / fault} & \textbf{n} & \textbf{Hyp.} & \textbf{Status} \\
@@ -169,7 +176,7 @@ Two KVM domains, FW1 (primary) and FW2 (secondary), with three NICs each in iden
 
 \subsection{Address plan}
 
-\begingroup\scriptsize\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}%
+\begingroup\scriptsize\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}%\rowcolors{2}{blue!3!white}{white}%
 \begin{tabular}{@{}>{\RaggedRight\arraybackslash}p{0.157\linewidth}>{\RaggedRight\arraybackslash}p{0.144\linewidth}>{\RaggedRight\arraybackslash}p{0.124\linewidth}>{\RaggedRight\arraybackslash}p{0.245\linewidth}>{\RaggedRight\arraybackslash}p{0.264\linewidth}@{}}
 \toprule
 \textbf{Network} & \textbf{Subnet} & \textbf{Host bridge} & \textbf{Gateway} & \textbf{DHCP} \\
@@ -180,7 +187,7 @@ SYNC & \texttt{172.16.20.0/\allowbreak{}30} & \texttt{br-\allowbreak{}sync} & no
 \bottomrule
 \end{tabular}\endgroup
 
-\begingroup\scriptsize\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}%
+\begingroup\scriptsize\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}%\rowcolors{2}{blue!3!white}{white}%
 \begin{tabular}{@{}>{\RaggedRight\arraybackslash}p{0.153\linewidth}>{\RaggedRight\arraybackslash}p{0.194\linewidth}>{\RaggedRight\arraybackslash}p{0.194\linewidth}>{\RaggedRight\arraybackslash}p{0.147\linewidth}>{\RaggedRight\arraybackslash}p{0.245\linewidth}@{}}
 \toprule
 \textbf{Device} & \textbf{WAN} & \textbf{LAN} & \textbf{SYNC} & \textbf{Interface order} \\
@@ -200,7 +207,7 @@ Core services on \texttt{br-\allowbreak{}lan}: \texttt{web} nginx \texttt{.10}, 
 
 \subsection{Equivalence matrix and accepted deviations}
 
-\begingroup\footnotesize\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}%
+\begingroup\footnotesize\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}%\rowcolors{2}{blue!3!white}{white}%
 \begin{tabular}{@{}>{\RaggedRight\arraybackslash}p{0.202\linewidth}>{\RaggedRight\arraybackslash}p{0.293\linewidth}>{\RaggedRight\arraybackslash}p{0.185\linewidth}>{\RaggedRight\arraybackslash}p{0.267\linewidth}@{}}
 \toprule
 \textbf{Assignment item} & \textbf{Hybrid replacement} & \textbf{Fidelity} & \textbf{Known limit} \\
@@ -220,7 +227,7 @@ Linux server & Host containers + optional \texttt{linuxsrv} VM \texttt{.13} & Eq
 
 \subsection{Build gates G0--G7}
 
-\begingroup\footnotesize\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}%
+\begingroup\footnotesize\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}%\rowcolors{2}{blue!3!white}{white}%
 \begin{tabular}{@{}>{\RaggedRight\arraybackslash}p{0.114\linewidth}>{\RaggedRight\arraybackslash}p{0.255\linewidth}>{\RaggedRight\arraybackslash}p{0.591\linewidth}@{}}
 \toprule
 \textbf{Gate} & \textbf{Criterion} & \textbf{Status} \\
@@ -242,11 +249,11 @@ Both nodes run pfSense CE 2.9.2-RELEASE on FreeBSD 16.0-CURRENT, with Kea DHCPv4
 
 \section{Results}
 
-\begin{quote}
+\begin{callout}
 Every number comes from \texttt{results/\allowbreak{}raw/\allowbreak{}<run-\allowbreak{}id>/\allowbreak{}} artefacts (\texttt{metadata.json}, logs, pcaps), and each row lists its run-ids. E08 is the stretch study, run last.
-\end{quote}
+\end{callout}
 
-\begingroup\scriptsize\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}%
+\begingroup\scriptsize\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}%\rowcolors{2}{blue!3!white}{white}%
 \begin{tabular}{@{}>{\RaggedRight\arraybackslash}p{0.060\linewidth}>{\RaggedRight\arraybackslash}p{0.110\linewidth}>{\RaggedRight\arraybackslash}p{0.266\linewidth}>{\RaggedRight\arraybackslash}p{0.344\linewidth}>{\RaggedRight\arraybackslash}p{0.154\linewidth}@{}}
 \toprule
 \textbf{Exp.} & \textbf{Hypothesis} & \textbf{Runs (run-ids)} & \textbf{Main metric: median / IQR / min / max} & \textbf{Verdict} \\
@@ -314,9 +321,9 @@ The VIP failed over in both cells at a similar cost, but only the pfsync-enabled
 Hypothesis H4; n=5 per cell, 15 runs; a 30 s link-down then link-up on FW1, with pings to both VIPs throughout.
 
 \begin{itemize}[leftmargin=1.4em,itemsep=0.2ex,topsep=0.4ex]
-\item \textbf{LAN-down} (\texttt{20261217T132500Z-\allowbreak{}e05-\allowbreak{}r01} \ldots{} \texttt{20261217T133500Z-\allowbreak{}e05-\allowbreak{}r05}): FW2 was MASTER on both VIPs in 5/5 runs and FW1's demotion reached 240. LAN VIP outage was a median 3.127 s (IQR 0.623, min 2.711, max 3.336), WAN VIP pings stayed continuous, and LAN recovery outage was a median 0.000 s (IQR 2.286, min 0, max 2.507; two runs took \textasciitilde{}2.3--2.5 s). H4's "all VIPs follow" is supported (pattern 5/5), but the post-run role snapshot was valid in only 2/5 runs: three runs ended with FW1 VHID2 MASTER while VHID1 was still BACKUP (transient re-convergence), and in r04 FW1's pfsync \texttt{syncok} fell to 0 after the LAN returned and did not clear (still 0 at the end of the run; it persisted >60 s and the pair had to be restored from the snapshot before the next run).
-\item \textbf{WAN-down} (\texttt{20261217T133741Z-\allowbreak{}e05-\allowbreak{}r01} \ldots{} \texttt{20261217T134714Z-\allowbreak{}e05-\allowbreak{}r05}): H4 is not supported. FW2 became MASTER only for WAN VHID2; FW1 stayed MASTER on LAN VHID1 with sustained demotion 0. WAN VIP outage was a median 2.712 s (IQR 0.417, min 2.503, max 3.128) while LAN VIP pings stayed continuous. All five runs report \texttt{hypothesis\_\allowbreak{}pattern=false} (and \texttt{passed=false}): the measurements are valid, but H4's "all VIPs follow" is falsified for the WAN-down cell. The first logger samples after the fault show a brief transition in several runs: FW1 at demotion 240 with VHID1 BACKUP, then reclaiming VHID1 (demotion 0) within about a second.
-\item \textbf{SYNC-down} (\texttt{20261217T135236Z-\allowbreak{}e05-\allowbreak{}r01} \ldots{} \texttt{20261217T140250Z-\allowbreak{}e05-\allowbreak{}r05}): no VIP moved --- FW1 stayed MASTER and FW2 BACKUP on both VHIDs throughout, demotion stayed 0, and both VIP ping streams had zero loss (5/5 hypothesis pattern, final roles valid 5/5). An alias \texttt{LAB\_\allowbreak{}E05} created on FW1 during the link-down did not reach FW2 in any run (0/5 within the 5 s poll window). After link-up, \texttt{syncok:\allowbreak{} 1} was verified on both nodes and the next FW1 save propagated both the missed alias and a new one to FW2 (poll 1.25--1.36 s, 5/5); cleanup and the post-cleanup steady-state gate were OK. H4's "no VIP move, frozen configuration replication" is supported: the stale-backup window is real and it self-heals on the next save after SYNC returns.
+\item \textbf{LAN-down} (\texttt{20261217T132500Z-\allowbreak{}e05-\allowbreak{}r01} \ldots{} \texttt{20261217T133500Z-\allowbreak{}e05-\allowbreak{}r05}): FW2 was MASTER on both VIPs in 5/5 runs and FW1's demotion reached 240. LAN VIP outage was a median 3.127 s (IQR 0.623, min 2.711, max 3.336), WAN VIP pings stayed continuous, and LAN recovery outage was a median 0.000 s (IQR 2.286, min 0, max 2.507; two runs took \textasciitilde{}2.3--2.5 s). H4's \enquote{all VIPs follow} is supported (pattern 5/5), but the post-run role snapshot was valid in only 2/5 runs: three runs ended with FW1 VHID2 MASTER while VHID1 was still BACKUP (transient re-convergence), and in r04 FW1's pfsync \texttt{syncok} fell to 0 after the LAN returned and did not clear (still 0 at the end of the run; it persisted >60 s and the pair had to be restored from the snapshot before the next run).
+\item \textbf{WAN-down} (\texttt{20261217T133741Z-\allowbreak{}e05-\allowbreak{}r01} \ldots{} \texttt{20261217T134714Z-\allowbreak{}e05-\allowbreak{}r05}): H4 is not supported. FW2 became MASTER only for WAN VHID2; FW1 stayed MASTER on LAN VHID1 with sustained demotion 0. WAN VIP outage was a median 2.712 s (IQR 0.417, min 2.503, max 3.128) while LAN VIP pings stayed continuous. All five runs report \texttt{hypothesis\_\allowbreak{}pattern=false} (and \texttt{passed=false}): the measurements are valid, but H4's \enquote{all VIPs follow} is falsified for the WAN-down cell. The first logger samples after the fault show a brief transition in several runs: FW1 at demotion 240 with VHID1 BACKUP, then reclaiming VHID1 (demotion 0) within about a second.
+\item \textbf{SYNC-down} (\texttt{20261217T135236Z-\allowbreak{}e05-\allowbreak{}r01} \ldots{} \texttt{20261217T140250Z-\allowbreak{}e05-\allowbreak{}r05}): no VIP moved --- FW1 stayed MASTER and FW2 BACKUP on both VHIDs throughout, demotion stayed 0, and both VIP ping streams had zero loss (5/5 hypothesis pattern, final roles valid 5/5). An alias \texttt{LAB\_\allowbreak{}E05} created on FW1 during the link-down did not reach FW2 in any run (0/5 within the 5 s poll window). After link-up, \texttt{syncok:\allowbreak{} 1} was verified on both nodes and the next FW1 save propagated both the missed alias and a new one to FW2 (poll 1.25--1.36 s, 5/5); cleanup and the post-cleanup steady-state gate were OK. H4's \enquote{no VIP move, frozen configuration replication} is supported: the stale-backup window is real and it self-heals on the next save after SYNC returns.
 \end{itemize}
 
 \begin{figure}[htbp]
@@ -361,7 +368,7 @@ Hypothesis H7; 7 runs (5 main + 2 negative controls). A WAN TCP 8080 port-forwar
 
 Hypothesis H8; 25 runs (A n=10, B n=10, C n=5); fault \texttt{virsh destroy fw1} as in E03, pings at 0.2 s, each profile restored from its boot-verified derived snapshot \texttt{services-\allowbreak{}ready-\allowbreak{}timingA/\allowbreak{}B/\allowbreak{}C} (\S{}3.2). Profile A is the baseline (advbase 1, FW1 skew 1 / FW2 101), B doubles advbase (2; skew 1/101), and C keeps advbase 1 but raises skew (FW1 100 / FW2 200). Runs: A \texttt{20261217T174409Z-\allowbreak{}e08-\allowbreak{}r01} \ldots{} \texttt{20261217T175725Z-\allowbreak{}e08-\allowbreak{}r10}; B \texttt{20261217T180140Z-\allowbreak{}e08-\allowbreak{}r01} \ldots{} \texttt{20261217T181545Z-\allowbreak{}e08-\allowbreak{}r10}; C \texttt{20261217T181954Z-\allowbreak{}e08-\allowbreak{}r01} \ldots{} \texttt{20261217T182536Z-\allowbreak{}e08-\allowbreak{}r05}.
 
-\begingroup\tiny\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}%
+\begingroup\tiny\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}%\rowcolors{2}{blue!3!white}{white}%
 \begin{tabular}{@{}>{\RaggedRight\arraybackslash}p{0.077\linewidth}>{\raggedleft\arraybackslash}p{0.123\linewidth}>{\raggedleft\arraybackslash}p{0.060\linewidth}>{\RaggedRight\arraybackslash}p{0.186\linewidth}>{\RaggedRight\arraybackslash}p{0.153\linewidth}>{\RaggedRight\arraybackslash}p{0.100\linewidth}>{\raggedleft\arraybackslash}p{0.119\linewidth}>{\raggedleft\arraybackslash}p{0.078\linewidth}@{}}
 \toprule
 \textbf{Profile} & \textbf{advbase; FW1/FW2 skew} & \textbf{n} & \textbf{Failover outage: median / IQR / min / max} & \textbf{FW2 takeover: median (min--max)} & \textbf{Failback outage} & \textbf{CARP adverts (idle)} & \textbf{Role flaps} \\
@@ -394,7 +401,7 @@ H2 predicts that without pfsync an established session breaks even though CARP s
 
 \subsection{Failure location (E05)}
 
-H4 predicts that LAN or WAN loss demotes FW1 so all VIPs move, while SYNC loss leaves the VIPs in place but freezes replication and creates a stale backup. The per-VIP transitions and demotion values in Section 5 show a split verdict. LAN-down behaves as predicted (FW2 MASTER on both VIPs 5/5, FW1 demotion 240). WAN-down falsifies the "all VIPs follow" half: only WAN VHID2 moved, and FW1 kept LAN VHID1 with sustained demotion 0 after a \textasciitilde{}1 s transient at demotion 240. SYNC-down confirms the stale-backup half: no VIP moved and demotion stayed 0, while an alias created on FW1 never reached FW2 during the cut; after the link returned, the next FW1 save propagated both the missed alias and a new one, so staleness self-heals only on the next configuration write. Post-recovery CARP/pfsync behaviour was not always clean (see \S{}5.5 and \S{}7).
+H4 predicts that LAN or WAN loss demotes FW1 so all VIPs move, while SYNC loss leaves the VIPs in place but freezes replication and creates a stale backup. The per-VIP transitions and demotion values in Section 5 show a split verdict. LAN-down behaves as predicted (FW2 MASTER on both VIPs 5/5, FW1 demotion 240). WAN-down falsifies the \enquote{all VIPs follow} half: only WAN VHID2 moved, and FW1 kept LAN VHID1 with sustained demotion 0 after a \textasciitilde{}1 s transient at demotion 240. SYNC-down confirms the stale-backup half: no VIP moved and demotion stayed 0, while an alias created on FW1 never reached FW2 during the cut; after the link returned, the next FW1 save propagated both the missed alias and a new one, so staleness self-heals only on the next configuration write. Post-recovery CARP/pfsync behaviour was not always clean (see \S{}5.5 and \S{}7).
 
 \subsection{Timing knob economics (E08)}
 
@@ -409,14 +416,14 @@ H8 predicts that outage scales with advbase and that heartbeat chatter halves fr
 \item \textbf{E04 ablation limits:} one server (\texttt{lab-\allowbreak{}e04-\allowbreak{}server}, 10.10.10.102) and one SSH + iperf3 pair per run; the 20 Mbit/s iperf3 cap is an adaptation to protect the virtualised host, not a link property; OFF iperf3 is classified by the 95 s timeout/kill with no final JSON, and SSH breakage by exit code/timeout; the state table is filtered to the server IP and sampled only before and after failover; FW1 stayed off for the rest of the stream, so reboot cost is not involved; n=5 per cell. ON runs still retransmitted 97--141 segments, so survival is not lossless.
 \item \textbf{Sampling resolution:} 0.2 s pings cannot see sub-interval blackouts, so E02's zero-loss result is an upper bound (<0.2 s), not proof of a zero-duration interruption; role timelines mix 1 s-resolution logger transitions with periodic state polls, and the final roles are one snapshot, so brief transitions (e.g. the VHID1 demote/reclaim in WAN-down) appear only as isolated samples. E07 samples HTTP at \textasciitilde{}1 s (r07's negative control uses parallel 1 req/s loops with a baseline interval median/max of 1.0 s), so its outage window is likewise resolved to about a second, and E06 observes the Kea partner-down wait through discrete DHCP attempts, so the instant Kea becomes ready is bracketed by attempts. E08's heartbeat rate comes from a single 60 s idle capture per profile (n=1), and its role-flap check covers 60 one-second polls in that window only.
 \item \textbf{Post-recovery anomalies:} in LAN-down r04, FW1's pfsync \texttt{syncok} stayed 0 after the link returned (persisted >60 s; the pair was restored from the snapshot before the next run), and the final role snapshot was valid in only 2/5 LAN-down runs because CARP was still re-converging. Recovery is therefore not always self-healing inside the run window.
-\item \textbf{Falsified expectation:} WAN-down did not move the LAN VIP (sustained demotion 0), so H4's "all VIPs follow on LAN or WAN loss" holds only for LAN loss; the WAN VIP did move (2.712 s median outage).
+\item \textbf{Falsified expectation:} WAN-down did not move the LAN VIP (sustained demotion 0), so H4's \enquote{all VIPs follow on LAN or WAN loss} holds only for LAN loss; the WAN VIP did move (2.712 s median outage).
 \item \textbf{Negative control interpretation (E07):} with the port-forward bound to FW1's physical WAN IP (r07, superseding r06), the web service was reachable only while FW1 was up (4 baseline successes, then 0 successes / 21 failures during FW1 off), and the VIP URL never answered; the control contrasts binding choices, not a VIP outage under a working rule. r06 is retained unchanged but superseded.
 \item \textbf{Timing profiles (E08):} each profile uses one derived snapshot lineage and one 60 s idle capture; the B/A heartbeat ratio (0.517) is a point estimate, the skew effect (+0.30 s takeover) is measured at one skew pair only (100/200), and the runs share the virtual host's timing jitter.
 \end{itemize}
 
 \section{Conclusion}
 
-The two-node cluster answers the research question within the limits of \S{}7: at 0.2 s sampling, planned failover was transparent (E02: zero lost pings) and unplanned power loss cost a median 2.920 s LAN outage with FW2 taking over in 3.066 s (E03), so H1 is supported. H2 is supported: with pfsync ON both sessions survived FW1 power-off in 5/5 runs (FW2 held 10 matching states), while with pfsync OFF both broke in 5/5 runs (0 states) even though the VIP still failed over (E04, reinstated and run 2026-12-18). H3 is only partially evidenced: the WAN-VIP port-forward survived failover while a physical-IP binding did not (E07), and outbound NAT translates to the WAN VIP (\S{}4.2, G6), but the outbound-NAT contrast after failover was not directly measured. H4 is split: LAN loss moved both VIPs and SYNC loss froze replication, but WAN loss left the LAN VIP on FW1, falsifying "all VIPs follow" (E05). H6 is supported: a DHCP client obtained a valid VIP-option lease from FW2 after the \textasciitilde{}60 s Kea partner-down window (E06). H7 is supported for the VIP-bound rule (E07), and H8 is supported for advbase scaling and heartbeat halving, with a small but measurable skew penalty (E08). The laboratory itself is complete and reproducible: the pair runs CE 2.9.2 with CARP, pfsync, XMLRPC and Kea HA, and the harness enforces steady state and append-only evidence.
+The two-node cluster answers the research question within the limits of \S{}7: at 0.2 s sampling, planned failover was transparent (E02: zero lost pings) and unplanned power loss cost a median 2.920 s LAN outage with FW2 taking over in 3.066 s (E03), so H1 is supported. H2 is supported: with pfsync ON both sessions survived FW1 power-off in 5/5 runs (FW2 held 10 matching states), while with pfsync OFF both broke in 5/5 runs (0 states) even though the VIP still failed over (E04, reinstated and run 2026-12-18). H3 is only partially evidenced: the WAN-VIP port-forward survived failover while a physical-IP binding did not (E07), and outbound NAT translates to the WAN VIP (\S{}4.2, G6), but the outbound-NAT contrast after failover was not directly measured. H4 is split: LAN loss moved both VIPs and SYNC loss froze replication, but WAN loss left the LAN VIP on FW1, falsifying \enquote{all VIPs follow} (E05). H6 is supported: a DHCP client obtained a valid VIP-option lease from FW2 after the \textasciitilde{}60 s Kea partner-down window (E06). H7 is supported for the VIP-bound rule (E07), and H8 is supported for advbase scaling and heartbeat halving, with a small but measurable skew penalty (E08). The laboratory itself is complete and reproducible: the pair runs CE 2.9.2 with CARP, pfsync, XMLRPC and Kea HA, and the harness enforces steady state and append-only evidence.
 
 \section*{Appendices}
 
@@ -436,7 +443,7 @@ FW1/FW2 domains (\texttt{infra/\allowbreak{}kvm/\allowbreak{}domain-\allowbreak{
 
 Per-run artefact hashes are recorded in \texttt{results/\allowbreak{}raw/\allowbreak{}<run-\allowbreak{}id>/\allowbreak{}metadata.json}; node configuration hashes are recorded there and in the build log \texttt{docs/\allowbreak{}en/\allowbreak{}03-\allowbreak{}build-\allowbreak{}log.md}, never \texttt{config.xml} contents.
 
-\begingroup\footnotesize\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}%
+\begingroup\footnotesize\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.15}%\rowcolors{2}{blue!3!white}{white}%
 \begin{tabular}{@{}>{\RaggedRight\arraybackslash}p{0.096\linewidth}>{\raggedleft\arraybackslash}p{0.096\linewidth}>{\RaggedRight\arraybackslash}p{0.767\linewidth}@{}}
 \toprule
 \textbf{Exp.} & \textbf{Runs} & \textbf{Run-id range(s)} \\
