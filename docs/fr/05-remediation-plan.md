@@ -15,9 +15,9 @@ après redémarrage de l'hôte a été vérifiée le 2026-12-16 ; la joignabilit
 des conteneurs G1 et les services G6 ont été vérifiés le 2026-12-17
 (`check-connectivity.sh` 26/26 PASS ; bail DHCP et DNS via VIP). Le harnais
 M4 (#18) est implémenté et vérifié en réel le 2026-12-17 ; les expériences
-E01–E03 et E05–E08 sont prouvées (2026-12-17), E04 (#22) est dé-scopée sur
-décision du mainteneur, donc M4 est terminé et seul M5 (#27 rapport, vidéo et
-signature) reste.
+E01–E08 sont prouvées (2026-12-17 ; E04 dé-scopée le 2026-12-17 puis
+rétablie/vérifiée le 2026-12-18), donc M4 est terminé et seul M5 (#27
+rapport, vidéo et signature) reste.
 
 > Jumeau anglais : [`docs/en/05-remediation-plan.md`](../en/05-remediation-plan.md)
 
@@ -70,12 +70,14 @@ signature) reste.
   niveau). Voir les
   faits vérifiés dans
   [`docs/fr/00-host-inventory.md`](00-host-inventory.md).
-- **Des preuves expérimentales existent désormais (M4, 2026-12-17).**
-  `results/raw/` contient des runs complets pour E01–E03 et E05–E08
-  (analyseur : E01 n=5, E02 n=10, E03 n=10, E05 n=15, E06 n=10, E07 n=7 avec
-  r06 remplacé par r07, E08 n=25 sur les profils A/B/C) ;
-  la cellule WAN de E05 réfute valablement H4 (voir #23), et E04 (#22) est
-  dé-scopée sur décision du mainteneur. La vérification golden de M1 et les
+- **Des preuves expérimentales existent désormais (M4, 2026-12-17/18).**
+  `results/raw/` contient des runs complets pour E01–E08
+  (analyseur : E01 n=5, E02 n=10, E03 n=10, E04 n=10 (5 par cellule pfsync),
+  E05 n=15, E06 n=10, E07 n=7 avec r06 remplacé par r07, E08 n=25 sur les
+  profils A/B/C) ; la cellule WAN de E05 réfute valablement H4 (voir #23), et
+  E04 (#22) a été dé-scopée le 2026-12-17 puis rétablie à la demande de
+  l'utilisateur et vérifiée le 2026-12-18 (H2 soutenue : pfsync activé a
+  survécu 5/5, désactivé a cassé 5/5). La vérification golden de M1 et les
   contrôles en conditions réelles de M3 sont des vérifications de
   construction, pas des preuves expérimentales ; les runs M4 ci-dessus le
   sont.
@@ -89,8 +91,8 @@ signature) reste.
   les ressources rares (voir l'inventaire). M0–M3 sont terminés et vérifiés
   (M3 achevé le 2026-12-17 avec #16), y compris la paire CE 2.9.2, Kea DHCP
   HA, le DNS et le NAT vers la VIP WAN (`services-ready`). Le harnais M4
-  (#18) est implémenté et vérifié en réel le 2026-12-17 ; E01–E03/E05–E08
-  sont prouvées, E04 est dé-scopée, M4 est terminé, et M5 (#27) reste.
+  (#18) est implémenté et vérifié en réel le 2026-12-17 ; E01–E08 sont
+  prouvées (E04 rétablie le 2026-12-18), M4 est terminé, et M5 (#27) reste.
 
 ## 2. Principes de remédiation
 
@@ -175,15 +177,15 @@ objectif bonus/facultatif sauf requalification explicite (§6).
 | #16 | P0 | Kea HA, NAT vers la VIP WAN, DNS et services (porte G6) : baux DHCP via la VIP CARP LAN, Kea HA en ligne des deux côtés, NAT sortant traduit vers la VIP CARP WAN, le client atteint le web/DNS (et Internet une fois #13 prouvé) ; snapshot `services-ready` — **vérifié le 2026-12-17** : paire mise à niveau en place vers CE 2.9.2 (FW2 puis FW1 via maintenance CARP ; snapshot de retour `ha-working` 2.7.2 conservé) ; `services-ready.yml`/`verify-services.yml` (PR #126) configurent Kea DHCPv4 HA primaire fw1/standby fw2 (TCP 8765 sur SYNC), pool LAN 10.10.20.150–199 passerelle/DNS 10.10.20.254, NAT sortant hybride vers la VIP WAN 10.10.10.254, Unbound sur la VIP LAN + lo0 avec `web.lab.local` → 10.10.20.10 ; baux DHCP réels .150/.151 via la VIP LAN, DNS via VIP et lab-dns renvoie 10.10.20.10, état HTTPS client NATé vers 10.10.10.254, verify-services PASS sur les deux, verify-ha ok=16 changed=0, connectivité 26/26 PASS ; snapshot `services-ready` (disk-only, deux VM arrêtées) créé et revérifié après redémarrage ; sauvegarde de configuration `20261217T084126Z` SHA-256 fw1 `be03cc5c5915ff7be33c457e8ff9eff4d42355bf6f577c5a795c401717efca06`, fw2 `1d14a34a1997597c36a857119a686a162cc58361be19855ac4ad0235077a158c` |
 | #17 | P1† | Conteneurs satellites + décision instructeur topologie/équivalence : `web`/`dns`/`client`/`syslog` (+ `kali` optionnel) en macvlan/`br-lan` et testeur cloud sur `br-cloud` ; confirmer les écarts d'équivalence D1/D2 avec l'instructeur (§6). **Décision résolue/approuvée le 2026-12-15** (architecture hybride non-VirtualBox acceptée) ; les conteneurs eux-mêmes sont **déployés/vérifiés le 2026-12-17** (PR #106 six conteneurs épinglés par digest en marche aux IP fixes ; PR #122 `wan-vip-icmp.yml` + `check-connectivity.sh` : 26/26 PASS, ping VIP WAN synchronisé ; sauvegarde de configuration `20261217T031152Z` SHA-256 fw1 `65c938b4a4bd4df01d9e4ba96f57e3b6f5f1c150791ea0ffb3dc741979206b8a`, fw2 `b41820979778fe38248360dfb1644ca31fe58c70a5e68083e0364b5b9bfda12a` ; #16 services-ready vérifié le 2026-12-17). †Les conteneurs bloquent les tests client/web. |
 
-### M4 — Harnais et expériences — **terminé le 2026-12-17 : harnais #18 vérifié ; E01–E03/E05–E08 prouvées (E08 n=25) ; E04 dé-scopée**
+### M4 — Harnais et expériences — **terminé le 2026-12-17, E04 rétablie le 2026-12-18 : harnais #18 vérifié ; E01–E08 prouvées (E04 n=10, H2 soutenue ; E08 n=25 bonus)**
 
 | Issue | Priorité | Travail |
 |---|---|---|
-| #18 | P0 | Harnais : porte d'état stable (`check_steady_state.sh`), collecteur de preuves (`collect_evidence.sh`, schéma selon #5), injecteur de panne (`inject_fault.sh`) — exercés de bout en bout, sans aide (porte G7) — **vérifié le 2026-12-17** : PR #121 durcit `inject_fault.sh` (dry-run/confirmation/éjection sûrs) + tests ; PR #125 installe la clé SSH admin du harness via ssh-keygen validé + phpshell/base64/local_user_set (Ed25519 + ECDSA vérifiés en réel, réexécution changed=0) ; PR #129 implémente `check_steady_state.sh` en lecture seule (rôles CARP, IDs/syncok pfsync, Kea actif/session HA 8765, fenêtre 20 pings VIP LAN ; 9 tests ; réel 17 PASS en 19,8 s) ; PR #130 bascule les pannes de lien E05 sur libvirt `domif-setlink` non privilégié (`fw1-up` démarre/remet les liens up) avec 12 tests ; tests de panne réels `planned-fw1`, `poweroff-fw1`+`fw1-up`, `fw1-lan/wan/sync-down`+`fw1-up` tous exercés et restaurés en état stable ; `collect_evidence.sh` validé sur les runs M2 ; runbook `docs/en|fr/runbooks/harness.md` ; `services-ready` rafraîchi pour inclure la clé SSH (sauvegarde de configuration `20261217T105057Z` SHA-256 fw1 `f986c2f263dc44645c90f1a6ee3a77945503cefaa7e01462447ad9b3d31777e7`, fw2 `a042890cbddaba687ffe291b9343d44b9b3f2e7c261d6b89337723d1e32094f1`). E01–E08 (#19–#26) ont suivi : E01–E03/E05–E08 prouvées, E04 dé-scopée |
+| #18 | P0 | Harnais : porte d'état stable (`check_steady_state.sh`), collecteur de preuves (`collect_evidence.sh`, schéma selon #5), injecteur de panne (`inject_fault.sh`) — exercés de bout en bout, sans aide (porte G7) — **vérifié le 2026-12-17** : PR #121 durcit `inject_fault.sh` (dry-run/confirmation/éjection sûrs) + tests ; PR #125 installe la clé SSH admin du harness via ssh-keygen validé + phpshell/base64/local_user_set (Ed25519 + ECDSA vérifiés en réel, réexécution changed=0) ; PR #129 implémente `check_steady_state.sh` en lecture seule (rôles CARP, IDs/syncok pfsync, Kea actif/session HA 8765, fenêtre 20 pings VIP LAN ; 9 tests ; réel 17 PASS en 19,8 s) ; PR #130 bascule les pannes de lien E05 sur libvirt `domif-setlink` non privilégié (`fw1-up` démarre/remet les liens up) avec 12 tests ; tests de panne réels `planned-fw1`, `poweroff-fw1`+`fw1-up`, `fw1-lan/wan/sync-down`+`fw1-up` tous exercés et restaurés en état stable ; `collect_evidence.sh` validé sur les runs M2 ; runbook `docs/en|fr/runbooks/harness.md` ; `services-ready` rafraîchi pour inclure la clé SSH (sauvegarde de configuration `20261217T105057Z` SHA-256 fw1 `f986c2f263dc44645c90f1a6ee3a77945503cefaa7e01462447ad9b3d31777e7`, fw2 `a042890cbddaba687ffe291b9343d44b9b3f2e7c261d6b89337723d1e32094f1`). E01–E08 (#19–#26) ont suivi : E01–E08 prouvées (E04 avait été dé-scopée le 2026-12-17 puis rétablie/vérifiée le 2026-12-18) |
 | #19 | P0 | E01 baseline + latence de synchronisation XMLRPC (première expérience ; précondition pour E02–E07) — **vérifié le 2026-12-17** : n=5, tout passe (`20261217T123100Z-e01-r01` … `20261217T123735Z-e01-r05`) ; latence médiane de création d'alias 1,609 s (IQR 0,010, 1,592–1,740), suppression 1,509 s (IQR 0,113, 1,439–1,611) ; CARP inchangé, Host IDs pfsync 1+2 |
 | #20 | P1 | E02 bascule planifiée (mode maintenance) — **vérifié le 2026-12-17** : n=10, tout passe (`20261217T125547Z-e02-r01` … `20261217T130314Z-e02-r10`) ; coupure ping de bascule/retour médiane 0,000 s ; prise en charge FW2 1,093 s (IQR 0,412, 0,421–1,601), reprise FW1 1,389 s (IQR 1,335, 0,532–2,034) ; aucune défaillance des sondes web/TCP VIP |
 | #21 | P1 | E03 bascule non planifiée (coupure d'alimentation) — **vérifié le 2026-12-17** : n=10, tout passe (`20261217T130754Z-e03-r01` … `20261217T132159Z-e03-r10`) ; coupure LAN 2,920 s (IQR 0,364, 2,505–3,336), WAN 3,025 s (0,364, 2,503–3,336), retour 0,000 s dans les deux sens ; prise en charge FW2 3,066 s (0,475, 2,722–3,449), démarrage FW1 jusqu'à MASTER 41,452 s (1,977, 40,379–47,863) ; rétrogradation 0, aucun double-MASTER |
-| #22 | P1 | E04 ablation pfsync (snapshot dérivé `services-ready-pfsync-off`) — **dé-scopée le 2026-12-17 sur décision du mainteneur** (pilotée par l'utilisateur ; le rapport le consigne) : ignorée, aucun run, aucune preuve revendiquée |
+| #22 | P1 | E04 ablation pfsync (snapshot dérivé `services-ready-pfsync-off`) — **rétablie à la demande de l'utilisateur le 2026-12-18 et vérifiée** : n=5 par cellule (10 runs), tous `outcome_matches=true`, **H2 soutenue** (ON ≥4/5 de survie : 5/5 ; OFF ≥4/5 de rupture : 5/5). ON `services-ready`, runs `20261218T002418Z-e04-r01` … `20261218T003439Z-e04-r05` : SSH 5/5 (60/60 ticks ; intervalle max entre ticks médian 4,385 s, IQR 0,035), iperf3 5/5 (150 077 440 octets, retransmissions médiane 116, 97–141), états correspondants FW2 10 avant/10 après, coupure VIP LAN médiane 2,712 s (IQR 0,001), prise en charge FW2 2,984 s. OFF `services-ready-pfsync-off` (dérivé le 2026-12-18 avec `e04-pfsync-off.yml` ; porte vérifiée au démarrage `STEADY_STATE_PFSYNC=off` 17/17 PASS, réexécution `changed=0` ; SHA-256 de configuration fw1 `7654247673c74e722df96f7c99b02349d067a370cba9feef46acba65a5c27784` fw2 `72796ff1af61f2bdf21cbbbf1a87e8ffa992eedf8322a3e64e54acb922221f34`, sauvegarde `20261218T002230Z`), runs (chronologiques) `20261218T004335Z-e04-r03` … `20261218T010013Z-e04-r02` : SSH casse 5/5 (sortie 255 après 5–6 ticks), iperf3 casse 5/5 (timeout tué à 95 s, code -9), états correspondants FW2 0 avant/0 après (base FW1 10), coupure VIP LAN médiane 2,921 s (IQR 0,414), prise en charge FW2 3,066 s. Trafic : `lab-e04-server` 10.10.10.102 via `harness/e04-server.sh` (sshd à clé uniquement + iperf3), boucle SSH de 1 s pendant 60 ticks, iperf3 `-t 60 -b 20M -J` (plafond de débit pour éviter de saturer la NIC virtuelle), FW1 éteint en pleine session. PR de préparation/preuve #164 (porte/playbook/serveur), #165 (correctif), #166 (analyseur), #167 (preuves ON), #168 (preuves OFF) |
 | #23 | P1 | E05 perte de lien (asymétrie LAN/WAN/SYNC) — **exécutée le 2026-12-17**, 15 runs (5/cellule ; cellule dans `fault` des métadonnées). LAN-down : FW2 MASTER sur les deux VIP 5/5, rétrogradation FW1 +240 5/5, coupure VIP LAN 3,127 s (IQR 0,623, 2,711–3,336), ping WAN continu (anomalies : instantané final des rôles valide seulement 2/5, FW1 transitoirement vhid1 BACKUP/vhid2 MASTER après restauration ; `syncok` pfsync de FW1 à 0 en r04 pendant >60 s). WAN-down : **H4 non soutenue** (FW2 MASTER seulement WAN vhid2, FW1 a gardé LAN vhid1 MASTER, rétrogradation 0), coupure WAN 2,712 s (0,417, 2,503–3,128), LAN continu ; les 5 runs au motif en échec sont des mesures valides. SYNC-down : aucun déplacement de VIP, aucune perte de ping, alias absent de FW2 pendant la coupure SYNC, syncok/réplication rétablis après remontée, alias manqué propagé à la prochaine sauvegarde FW1, motif 5/5 |
 | #24 | P1 | E06 bascule Kea DHCP HA — **vérifié le 2026-12-17** : 10 runs, tout passe (témoin `20261217T141337Z-e06-r01` … `20261217T141958Z-e06-r05` ; panne `20261217T142134Z-e06-r01` … `20261217T143626Z-e06-r05`) ; le témoin offre .150 avec passerelle/DNS VIP .254, server-id .252, délai jusqu'au bail 0,575 s (0,571–1,177), bail actif sur les deux nœuds, aucun doublon ; panne : délai depuis l'extinction 62,253 s (IQR 1,231, 61,058–63,092 ; cohérent avec le max-response-delay 60 s de Kea), 21–24 essais, server-id .253, bail sur FW2 pendant la panne et convergé après redémarrage, pairs Kea HA en ligne avant/après |
 | #25 | P1 | E07 port-forward sur la VIP WAN — **vérifié le 2026-12-17** : 7 runs, tout passe (principaux `20261217T171511Z-e07-r01` … `20261217T172330Z-e07-r05` ; contrôles négatifs `20261217T173216Z-e07-r06` **remplacé** et `20261217T182812Z-e07-r07`) ; VIP CARP WAN 10.10.10.254:8080 marqueur vérifié, FW2 MASTER ~3 s, coupure 3,078–3,227 s médiane 3,155 s, 21 requêtes servies pendant l'arrêt de FW1, queue propre 20 s après retour ; contrôle négatif sur l'IP WAN physique de FW1 10.10.10.11 fonctionnait avant la panne et a échoué pendant l'arrêt de FW1 (0 succès). r07 remplace r06 (snapshot documenté `services-ready-e07`, règle reliée à chaud, boucles parallèles à 1 req/s) : base 4 succès à intervalle 1,0 s, 21 échantillons hors fenêtre tous en échec, queue propre, base VIP 0 ; r06 conservé inchangé (0 succès, 5 échecs) |
@@ -202,27 +204,28 @@ objectif bonus/facultatif sauf requalification explicite (§6).
   2026-12-16), M3 est terminé et vérifié le 2026-12-17 (#15/#17/#16,
   `services-ready`, CE 2.9.2). Le harnais M4 (#18 : porte d'état stable,
   collecteur de preuves, injecteur de panne, SSH non interactif) est vérifié
-  le 2026-12-17 et E01–E03/E05–E08 ont depuis tourné dessus. Un run
+  le 2026-12-17 et E01–E08 ont depuis tourné dessus. Un run
   d'expérience sur un état hôte éphémère n'est pas répétable, donc ne serait
   pas une preuve.
 - **Chemin critique :** `M0 → M1 → M2 → M3 (tous terminés/vérifiés le
   2026-12-17) → M4 → M5`. Les revendications dépendant d'Internet, Kea HA,
   DNS et NAT vers la VIP WAN sont débloquées ; le harnais M4 (#18) est
-  vérifié le 2026-12-17, E01–E03/E05–E08 sont prouvées le 2026-12-17 et E04
-  est dé-scopée.
+  vérifié le 2026-12-17 et E01–E08 sont prouvées (E04 rétablie et vérifiée le
+  2026-12-18).
 - **E01 avant E02–E07.** E01 (#19) est la preuve de baseline/XMLRPC que l'état
   stable et la synchronisation fonctionnent ; chaque expérience ultérieure se
   restaure depuis l'état qu'E01 valide. Au sein de M4, suivre l'ordre
   numérique sauf déviation justifiée consignée dans l'issue.
 - **E08 seulement si E01–E07 sont complètes ou explicitement dé-scopées.**
-  E01–E03 et E05–E07 étaient prouvées et E04 dé-scopée (2026-12-17) avant le
-  début d'E08, donc E08 (#26) a tourné comme étude temporelle bonus jusqu'au
-  bout (25/25 valides) sans jamais évincer le rapport.
+  E01–E03 et E05–E07 étaient prouvées et E04 était dé-scopée à ce moment-là
+  (2026-12-17 ; rétablie et vérifiée le 2026-12-18) avant le début d'E08, donc
+  E08 (#26) a tourné comme étude temporelle bonus jusqu'au bout (25/25
+  valides) sans jamais évincer le rapport.
 - **M3 #15/#16/#17 précèdent #19.** E01/E02+ exigent une HA fonctionnelle
   (G3–G5) et l'état services-ready (G6) ; #15/#17 sont vérifiés
   (2026-12-16/17), #16 est vérifié avec `services-ready` (2026-12-17), donc
   ces préconditions sont remplies. Le harnais M4 #18 est vérifié le
-  2026-12-17 et E01–E03/E05–E08 sont prouvées.
+  2026-12-17 et E01–E08 sont prouvées.
 - **Les conteneurs (#17) et services (#16) sont en service (vérifié le
   2026-12-17).** Six conteneurs épinglés par digest tournent aux IP fixes avec
   26/26 connectivité ; Kea DHCP HA, DNS via VIP LAN et NAT sortant vers la VIP
@@ -237,10 +240,10 @@ objectif bonus/facultatif sauf requalification explicite (§6).
   `ha-working` (M3/#15, retour 2.7.2, présent le 2026-12-16) →
   `services-ready` (M3/#16, **présent sur les deux domaines le 2026-12-17,
   référence 2.9.2 pour les runs M4**) → snapshots dérivés par expérience
-  (`services-ready-e07`, `services-ready-e07-phys`,
-  `services-ready-timingA/B/C` pour E07/E08 ; `services-ready-pfsync-off`
-  était prévu pour E04 dé-scopée). Ne jamais écraser un snapshot sur place ;
-  en dériver un nouveau.
+  (`services-ready-pfsync-off` pour E04, créé le 2026-12-18 ;
+  `services-ready-e07`, `services-ready-e07-phys`,
+  `services-ready-timingA/B/C` pour E07/E08). Ne jamais écraser un snapshot
+  sur place ; en dériver un nouveau.
 
 ## 5. Portes de construction G0–G7
 
@@ -328,15 +331,15 @@ passée qu'avec cette preuve liée à son issue/PR.
   leurs IP fixes (#17, vérifié le 2026-12-17, matrice 26/26 PASS), et la
   décision instructeur du §6.1 est consignée (acceptée, ou VM réajoutées).
   **M3 est terminé et vérifié le 2026-12-17 ; le harnais M4 #18 est vérifié
-  le 2026-12-17 ; les expériences M4 E01–E03/E05–E08 sont prouvées et E04 est
-  dé-scopée, donc M4 est terminé.**
+  le 2026-12-17 ; les expériences M4 E01–E08 sont prouvées (E04 rétablie le
+  2026-12-18), donc M4 est terminé.**
 - **M4 terminé quand :** le harnais #18 passe G7 sans aide ; E01 (#19) remplit
   ses critères de réussite à n=5 ; E02–E07 (#20–#25) ont chacune leurs
   répétitions dans `results/raw/<run-id>/` avec médiane/IQR/min/max rapportés ;
   E08 (#26) est soit prouvée, soit formellement dé-scopée dans son issue.
-  **M4 terminé le 2026-12-17 :** G7 réussi ; E01–E03/E05–E08 prouvées (E08 25/25,
-  H8 soutenue avec la réserve de marge du profil C) ; E04 (#22) dé-scopée sur
-  décision du mainteneur. M5 (#27 rapport, vidéo, signature) reste en attente.
+  **M4 terminé le 2026-12-17, E04 close le 2026-12-18 :** G7 réussi ; E01–E08
+  prouvées (E04 n=10, H2 soutenue ; E08 25/25, H8 soutenue avec la réserve de
+  marge du profil C). M5 (#27 rapport, vidéo, signature) reste en attente.
 - **M5 terminé quand :** le rapport #27 (à partir des preuves,
   noms/matricules, écarts et limites énoncés) et la vidéo de 3 minutes sont
   soumis, et la signature de l'instructeur est consignée sur #17/#27.
