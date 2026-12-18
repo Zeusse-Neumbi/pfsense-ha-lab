@@ -1,9 +1,7 @@
 # Sujet 8 — Haute disponibilité pfSense (CARP / pfsync / VIP)
 
-<!-- Squelette du rapport final (FR). Jumeau anglais : main.en.md. Les figures
-     sont partagées ; les légendes/axes sont traduits par version. Remplir
-     depuis les artefacts des runs dans results/raw/<run-id>/ — jamais de
-     mémoire. -->
+<!-- Rapport final (FR). Jumeau anglais : main.en.md. Figures partagées ;
+     les chiffres proviennent de results/raw/<run-id>/. -->
 
 | Champ | Valeur |
 |---|---|
@@ -17,13 +15,22 @@
 
 ## Résumé
 
-Ce rapport documente un laboratoire de haute disponibilité pfSense à deux nœuds construit pour le Sujet 8. La paire tourne en machines virtuelles KVM/libvirt avec trois segments (WAN/cloud, LAN et un lien SYNC isolé) et met en œuvre des VIP CARP, la synchronisation d'état pfsync, la synchronisation de configuration XMLRPC et la haute disponibilité DHCP Kea ; les services web, DNS, syslog, client et attaque tournent en conteneurs macvlan sur les mêmes segments L2. Le travail suit un protocole fixé avant la mesure : porte d'état stable de 30 s, restauration de snapshot avant chaque run, injection de panne à variable unique, n=5 en exploration et n=10 pour les expériences de temporisation, et preuves append-only avec métadonnées et hachages SHA-256 par run. Les expériences E01–E08 couvrent la synchronisation de base, le basculement planifié et non planifié, l'ablation pfsync, l'asymétrie de perte de lien, la HA DHCP, le port-forwarding sur la VIP WAN et la temporisation CARP. Les résultats quantitatifs sont rapportés en section 5 à partir des preuves brutes sous `results/raw/`. Résultat principal : le basculement planifié n'a perdu aucun ping, tandis que la coupure d'alimentation a coûté une médiane de 2,920 s (LAN) ; la perte du lien WAN a infirmé l'attente de H4 « toutes les VIP suivent », la HA DHCP Kea a quand même accordé un bail après l'attente partner-down d'environ 60 s, le port-forwarding sur la VIP WAN a survécu au basculement, le doublement d'advbase a presque doublé l'interruption CARP (2,817 s → 5,207 s), et l'ablation pfsync (E04) a maintenu en vie la session SSH et le flux iperf3 dans 5/5 runs ON (FW2 conservant 10 états correspondants) alors que les deux ont cassé dans 5/5 runs OFF (0 état), soutenant H2.
+Ce rapport documente un laboratoire de haute disponibilité pfSense à deux nœuds construit pour le Sujet 8. La paire tourne en machines virtuelles KVM/libvirt sur trois segments (WAN/cloud, LAN et un lien SYNC isolé) et combine VIP CARP, synchronisation d'état pfsync, synchronisation de configuration XMLRPC et haute disponibilité DHCP Kea ; les services web, DNS, syslog, client et attaque tournent en conteneurs macvlan sur les mêmes segments L2. Le protocole a été fixé avant la mesure : porte d'état stable, restauration de snapshot avant chaque run, injection de panne à variable unique, n=5 en exploration, n=10 pour les expériences de temporisation et preuves append-only avec métadonnées et hachages SHA-256 par run. Les expériences E01–E08 couvrent la synchronisation de base, le basculement planifié et non planifié, l'ablation pfsync, l'asymétrie de perte de lien, la HA DHCP, le port-forwarding sur la VIP WAN et la temporisation CARP.
+
+**Résultats marquants**
+
+- **Le basculement planifié est transparent ; la coupure ne l'est pas.** E02 n'a perdu aucun ping à l'échantillonnage 0,2 s, alors qu'E03 a coûté une interruption médiane de 2,920 s (LAN) / 3,025 s (WAN), FW2 prenant la relève en 3,066 s.
+- **pfsync rend le basculement avec état.** E04 a maintenu une session SSH et un flux iperf3 dans 5/5 runs ON (FW2 conservant 10 états correspondants) et a cassé les deux dans 5/5 runs OFF (0 état), alors que la VIP basculait toujours.
+- **La localisation de la panne et le comportement des services comptent.** La perte du lien WAN a infirmé l'attente de H4 « toutes les VIP suivent » ; Kea DHCP HA a quand même accordé un bail valide après l'attente partner-down d'environ 60 s ; le port-forwarding sur la VIP WAN a survécu au basculement, contrairement à une liaison sur l'IP physique.
+- **La temporisation se règle à un prix.** Doubler advbase a presque doublé l'interruption (2,817 s → 5,207 s) ; une hausse du skew a ajouté une pénalité de prise de relève plus petite mais mesurable (~0,30 s).
 
 ## 1. Introduction et questions de recherche
 
 ### 1.1 Contexte
 
-La haute disponibilité d'un pare-feu à états n'est pas seulement « une deuxième machine » : l'adresse partagée doit suivre (CARP), l'état des connexions doit suivre (pfsync) et la configuration doit rester identique (XMLRPC). L'énoncé impose la topologie de base (switch virtuel, client Windows, Kali, serveur web, serveur AD/DNS, monitoring Elastic et serveur Linux) plus un second pare-feu en parallèle, tous deux connectés au switch virtuel et au cloud. Ce lab conserve le cœur pare-feu en pleine fidélité et remplace les machines satellites par des conteneurs sur les mêmes segments (§4.4).
+**Le problème.** La haute disponibilité d'un pare-feu à états n'est pas seulement « une deuxième machine » : l'adresse partagée doit suivre (CARP), l'état des connexions doit suivre (pfsync) et la configuration doit rester identique (XMLRPC).
+
+**Laboratoire hybride.** L'énoncé impose la topologie de base (switch virtuel, client Windows, Kali, serveur web, serveur AD/DNS, monitoring Elastic et serveur Linux) plus un second pare-feu en parallèle, tous deux connectés au switch virtuel et au cloud. Ce lab conserve le cœur pare-feu en pleine fidélité et remplace les machines satellites par des conteneurs sur les mêmes segments (§4.4).
 
 ### 1.2 Question de recherche
 
@@ -36,47 +43,59 @@ La haute disponibilité d'un pare-feu à états n'est pas seulement « une deuxi
 - **H3 (NAT/VIP).** Le NAT sortant vers la VIP CARP WAN maintient le trafic de retour après basculement ; un NAT vers l'IP WAN physique le bloquerait.
 - **H4 (localisation de panne).** Perdre le lien LAN ou WAN rétrograde FW1 (toutes les VIP suivent) ; perdre uniquement SYNC ne déplace pas les VIP mais fige la réplication d'état et de configuration (risque de secondaire obsolète).
 
+Chaque hypothèse correspond à des expériences protocolisées ; les verdicts figurent en §5 et sont récapitulés en §8.
+
 ### 1.4 Contributions
 
 1. Un lab HA à deux nœuds reproductible et documenté sur du matériel KVM courant.
 2. Un contrat de preuve bilingue : chaque chiffre rapporté remonte à un répertoire de run immuable.
 3. Un ensemble d'expériences protocolisées E01–E08 avec hypothèses explicites et statistiques de distribution.
 
+**Guide de lecture.** Les sections 2–4 couvrent le contexte, la méthodologie et l'architecture ; la §5 rapporte chaque expérience avec ses figures ; la §6 discute les résultats ; la §7 borne la validité ; la §8 note les hypothèses.
+
 ## 2. Contexte
 
 ### 2.1 CARP, VHID et VIP
 
-CARP (Common Address Redundancy Protocol) permet à un groupe d'hôtes de partager une adresse IP virtuelle (VIP). Chaque groupe CARP a un identifiant d'hôte virtuel (VHID) ; le nœud qui annonce l'intervalle effectif le plus court devient MASTER et possède la VIP, les autres sont BACKUP. `advbase` (secondes entre annonces) et `advskew` (décalage de préférence, en 1/256 s) règlent la temporisation : le primaire utilise advbase 1 / skew 1, le secondaire dérive ≈101, si bien que le primaire est préféré mais que le secours détecte sa perte en quelques annonces.
+**IP virtuelle partagée.** CARP (Common Address Redundancy Protocol) permet à un groupe d'hôtes de partager une adresse IP virtuelle (VIP). Chaque groupe CARP a un identifiant d'hôte virtuel (VHID) ; le nœud qui annonce l'intervalle effectif le plus court devient MASTER et possède la VIP, les autres sont BACKUP. `advbase` (secondes entre annonces) et `advskew` (décalage de préférence, en 1/256 s) règlent la temporisation : le primaire utilise advbase 1 / skew 1, le secondaire dérive ≈101, si bien que le primaire est préféré mais que le secours détecte sa perte en quelques annonces.
 
 ### 2.2 pfsync
 
-pfsync réplique la table d'états de pf et ses changements sur une interface dédiée, afin que le secours reprenne les sessions TCP établies, les mappings NAT et les autres états sans les réinitialiser. CARP déplace l'adresse ; pfsync déplace l'état derrière elle. Sans pfsync, les sessions qui arrivent sur le nouveau MASTER sont inconnues et sont abandonnées ou réinitialisées.
+**Migration de l'état.** pfsync réplique la table d'états de pf et ses changements sur une interface dédiée, afin que le secours reprenne les sessions TCP établies, les mappings NAT et les autres états sans les réinitialiser. CARP déplace l'adresse ; pfsync déplace l'état derrière elle. Sans pfsync, les sessions qui arrivent sur le nouveau MASTER sont inconnues et sont abandonnées ou réinitialisées.
 
 ### 2.3 Synchronisation de configuration XMLRPC
 
-pfSense copie la configuration (alias, règles de pare-feu, VIP, NAT, DHCP, …) du primaire vers le secondaire via XMLRPC ; ce lab ne synchronise que depuis FW1. pfsync gère l'état d'exécution, XMLRPC la configuration. Un nœud allumé mais qui ne reçoit plus la configuration est un secours obsolète, même s'il affiche encore BACKUP.
+**Cohérence de configuration.** pfSense copie la configuration (alias, règles de pare-feu, VIP, NAT, DHCP, …) du primaire vers le secondaire via XMLRPC ; ce lab ne synchronise que depuis FW1. pfsync gère l'état d'exécution, XMLRPC la configuration. Un nœud allumé mais qui ne reçoit plus la configuration est un secours obsolète, même s'il affiche encore BACKUP.
 
 ### 2.4 HA DHCP Kea
 
-Kea DHCPv4 avec le hook HA fonctionne en hot-standby : le primaire sert les baux, le standby suit via une connexion HA dédiée (TCP 8765 sur le lien SYNC ici), et un client peut encore obtenir un bail du nœud restant après détection de partner-down. L'étendue LAN annonce la VIP CARP comme passerelle et serveur DNS, si bien que les clients gardent la même configuration après basculement.
+**Continuité DHCP.** Kea DHCPv4 avec le hook HA fonctionne en hot-standby : le primaire sert les baux, le standby suit via une connexion HA dédiée (TCP 8765 sur le lien SYNC ici), et un client peut encore obtenir un bail du nœud restant après détection de partner-down. L'étendue LAN annonce la VIP CARP comme passerelle et serveur DNS, si bien que les clients gardent la même configuration après basculement.
 
 ### 2.5 KVM/libvirt vs VirtualBox
 
-L'énoncé prescrit VirtualBox. Ce lab utilise KVM/libvirt à la place (écart D1) : des ponts Linux hôte (`br-lan`, `br-cloud`, `br-sync`) portent les NIC des VM, le multicast CARP les traverse et les snapshots sont scriptables. macvtap est évité précisément parce qu'il casse la communication L2 dont CARP a besoin entre les deux VM. Les étapes de configuration pfSense sont identiques ; l'hyperviseur ne l'est pas.
+**Écart D1.** L'énoncé prescrit VirtualBox. Ce lab utilise KVM/libvirt à la place (écart D1) : des ponts Linux hôte (`br-lan`, `br-cloud`, `br-sync`) portent les NIC des VM, le multicast CARP les traverse et les snapshots sont scriptables. macvtap est évité précisément parce qu'il casse la communication L2 dont CARP a besoin entre les deux VM. Les étapes de configuration pfSense sont identiques ; l'hyperviseur ne l'est pas.
 
 ### 2.6 Conteneurs macvlan
 
-Les services satellites tournent en conteneurs Docker sur des réseaux macvlan rattachés aux mêmes ponts. Chaque conteneur reçoit une IP fixe sur le segment et est un pair des pare-feux ; des interfaces relais (shim) de l'hôte fournissent le chemin de gestion. macvlan a une limite documentée de communication avec l'hôte, d'où le contournement par shim.
+**Services satellites.** Ils tournent en conteneurs Docker sur des réseaux macvlan rattachés aux mêmes ponts. Chaque conteneur reçoit une IP fixe sur le segment et est un pair des pare-feux ; des interfaces relais (shim) de l'hôte fournissent le chemin de gestion. macvlan a une limite documentée de communication avec l'hôte, d'où le contournement par shim.
 
 ### 2.7 Reproductibilité
 
-Le protocole reprend la terminologie ACM : répétabilité (même équipe, même setup), réplicabilité (équipe différente, même setup) et reproductibilité (équipe différente, setup différent). Les artefacts visent la réplicabilité : versions figées, états snapshotés, preuves hachées et procédures bilingues, selon Bajpai et al. (*Dagstuhl Beginners Guide to Reproducibility for Experimental Networking Research*, arXiv:1902.02165).
+**Objectif de reproductibilité.** Le protocole reprend la terminologie ACM : répétabilité (même équipe, même setup), réplicabilité (équipe différente, même setup) et reproductibilité (équipe différente, setup différent). Les artefacts visent la réplicabilité : versions figées, états snapshotés, preuves hachées et procédures bilingues, selon Bajpai et al. (*Dagstuhl Beginners Guide to Reproducibility for Experimental Networking Research*, arXiv:1902.02165).
 
 ## 3. Méthodologie
 
 ### 3.1 Porte d'état stable
 
-Un run ne démarre qu'après le succès de `harness/check_steady_state.sh` : les deux domaines en marche ; FW1 MASTER / FW2 BACKUP sur WAN VHID2 et LAN VHID1 (ni INIT ni double-MASTER) ; Creator IDs pfsync 1 et 2 avec peers croisés, `syncdev: vtnet2` et `syncok: 1` des deux côtés ; Kea DHCPv4 actif avec écouteur TCP 8765 et session HA établie des deux côtés ; et une fenêtre de 20 pings propre vers la VIP LAN. La porte est en lecture seule et échoue fermée (fail-closed).
+Un run ne démarre qu'après le succès de `harness/check_steady_state.sh` (17/17 contrôles) :
+
+- les deux domaines en marche ;
+- FW1 MASTER / FW2 BACKUP sur WAN VHID2 et LAN VHID1, sans INIT ni double-MASTER ;
+- Creator IDs pfsync 1 et 2, peers croisés, `syncdev: vtnet2` et `syncok: 1` des deux côtés ;
+- Kea DHCPv4 actif avec écouteur TCP 8765 et session HA établie des deux côtés ;
+- une fenêtre de 20 pings propre vers la VIP LAN.
+
+La porte est en lecture seule et échoue fermée (fail-closed).
 
 ### 3.2 Discipline de snapshots
 
@@ -111,7 +130,7 @@ Les huit expériences E01–E08 sont mesurées (E04 a été réintégrée et ex�
 
 ### 3.7 Menaces pour la validité
 
-Gigue temporelle de virtualisation et contention CPU de l'hôte (un seul hôte à 4 CPU) ; double NAT sur le chemin WAN (NAT VIP pfSense, puis masquerade hôte) ; absence de switch physique, de FAI ou de coupure réelle ; petits échantillons ; granularité de ping de 0,2 s ; comportement des ponts KVM et satellites conteneurisés différent d'un déploiement physique ou VirtualBox (validité externe). Les résultats valent pour la configuration et le couple de versions de ce lab, pas pour tout déploiement pfSense.
+Les principales menaces — gigue de virtualisation et contention CPU de l'hôte (un seul hôte à 4 CPU), double NAT sur le chemin WAN (NAT VIP pfSense, puis masquerade hôte), absence de switch physique, de FAI ou de panne réelle, petits échantillons, granularité de ping de 0,2 s et différences entre ponts KVM/conteneurs et déploiement physique ou VirtualBox — sont analysées en §7.
 
 ## 4. Architecture et implémentation
 
@@ -134,7 +153,7 @@ Deux domaines KVM, FW1 (primaire) et FW2 (secondaire), avec trois NIC chacun dan
 | VIP CARP LAN | — | `10.10.20.254/24` VHID 1 | — | passerelle + DNS des clients LAN |
 | VIP CARP WAN | `10.10.10.254/24` VHID 2 | — | — | adresse de traduction du NAT sortant |
 
-Annonces CARP : base 1 s, skew 1 sur FW1 (XMLRPC dérive ≈101 sur FW2). Filter Host IDs : FW1=1, FW2=2. Les peers pfsync sont croisés (FW1→`.2`, FW2→`.1`) ; la cible de synchronisation XMLRPC n'existe que sur FW1. La VIP LAN est l'adresse `.254` prescrite par l'énoncé pour le pare-feu.
+**Temporisation CARP et identifiants d'état.** CARP utilise une base de 1 s et un skew de 1 sur FW1 (XMLRPC dérive ≈101 sur FW2). Les Filter Host IDs sont 1 (FW1) et 2 (FW2) ; les peers pfsync sont croisés (FW1→`.2`, FW2→`.1`) et la cible de synchronisation XMLRPC n'existe que sur FW1. La VIP LAN `.254` est l'adresse prescrite par l'énoncé pour le pare-feu.
 
 ### 4.3 Conteneurs satellites
 

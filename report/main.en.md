@@ -1,8 +1,7 @@
 # Subject 8 — pfSense high availability (CARP / pfsync / VIP)
 
-<!-- Final report skeleton (EN). French twin: main.fr.md. Figures are shared;
-     captions/axis labels are translated per version. Fill from run artifacts
-     in results/raw/<run-id>/ — never from memory. -->
+<!-- Final report (EN). French twin: main.fr.md. Figures are shared;
+     numbers come from results/raw/<run-id>/. -->
 
 | Field | Value |
 |---|---|
@@ -16,13 +15,22 @@
 
 ## Abstract
 
-This report documents a two-node pfSense high-availability laboratory built for Subject 8. The pair runs as KVM/libvirt virtual machines with three segments (WAN/cloud, LAN, and an isolated SYNC link) and implements CARP virtual IPs, pfsync state synchronisation, XMLRPC configuration synchronisation and Kea DHCP high availability; web, DNS, syslog, client and attacker services run as macvlan containers on the same L2 segments. The work follows a protocol fixed before measurement: a 30 s steady-state gate, snapshot restore before every run, single-variable fault injection, n=5 screening and n=10 for the timing experiments, and append-only evidence with per-run metadata and SHA-256 hashes. Experiments E01–E08 cover baseline synchronisation, planned and unplanned failover, pfsync ablation, link-loss asymmetry, DHCP HA, WAN-VIP port forwarding and CARP timing. Quantitative results are reported in Section 5 from the raw evidence under `results/raw/`. Headline: planned failover lost no ping while power loss cost a median 2.920 s (LAN); WAN-link loss falsified H4's "all VIPs follow" expectation, Kea DHCP HA still issued a lease after the ~60 s partner-down wait, WAN-VIP port forwarding survived failover, doubling advbase nearly doubled the CARP outage (2.817 s → 5.207 s), and the pfsync ablation (E04) kept the SSH session and the iperf3 stream alive in 5/5 ON runs (FW2 holding 10 matching states) while both broke in 5/5 OFF runs (0 states), supporting H2.
+This report documents a two-node pfSense high-availability laboratory built for Subject 8. The pair runs as KVM/libvirt virtual machines on three segments (WAN/cloud, LAN and an isolated SYNC link) and combines CARP virtual IPs, pfsync state synchronisation, XMLRPC configuration synchronisation and Kea DHCP high availability; web, DNS, syslog, client and attacker services run as macvlan containers on the same L2 segments. The protocol was fixed before measurement: a steady-state gate, snapshot restore before every run, single-variable fault injection, n=5 screening, n=10 for timing experiments, and append-only evidence with per-run metadata and SHA-256 hashes. Experiments E01–E08 cover baseline synchronisation, planned and unplanned failover, pfsync ablation, link-loss asymmetry, DHCP HA, WAN-VIP port forwarding and CARP timing.
+
+**Headline findings**
+
+- **Planned failover is transparent; power loss is not.** E02 lost no ping at 0.2 s sampling, whereas E03 cost a median 2.920 s LAN / 3.025 s WAN outage with FW2 taking over in 3.066 s.
+- **pfsync makes failover stateful.** E04 kept an SSH session and an iperf3 stream alive in 5/5 ON runs (FW2 holding 10 matching states) and broke both in 5/5 OFF runs (0 states) even though the VIP still failed over.
+- **Failure location and service behaviour matter.** WAN-link loss falsified H4's "all VIPs follow" expectation; Kea DHCP HA still issued a valid lease after the ~60 s partner-down wait; WAN-VIP port forwarding survived failover while a physical-IP binding did not.
+- **Timing is tunable at a price.** Doubling CARP advbase nearly doubled the outage (2.817 s → 5.207 s); a skew increase added a smaller but measurable ~0.30 s takeover penalty.
 
 ## 1. Introduction and research questions
 
 ### 1.1 Context
 
-High availability for a stateful firewall is not just "a second box": the shared address must move (CARP), the connection state must follow (pfsync), and the configuration must stay identical (XMLRPC). The assignment requires the base topology (virtual switch, Windows client, Kali, web server, AD/DNS server, Elastic monitoring and Linux server) plus a second firewall in parallel, both connected to the virtual switch and to the cloud. This lab keeps the firewall core at full fidelity and replaces the satellite machines with containers on the same segments (§4.4).
+**The problem.** High availability for a stateful firewall is not just "a second box": the shared address must move (CARP), the connection state must follow (pfsync), and the configuration must stay identical (XMLRPC).
+
+**Hybrid lab.** The assignment requires the base topology (virtual switch, Windows client, Kali, web server, AD/DNS server, Elastic monitoring and Linux server) plus a second firewall in parallel, both connected to the virtual switch and to the cloud. This lab keeps the firewall core at full fidelity and replaces the satellite machines with containers on the same segments (§4.4).
 
 ### 1.2 Research question
 
@@ -35,47 +43,59 @@ High availability for a stateful firewall is not just "a second box": the shared
 - **H3 (NAT/VIP).** Outbound NAT to the WAN CARP VIP keeps return traffic flowing after failover; NAT to the physical WAN IP would strand it.
 - **H4 (failure location).** Losing the LAN or WAN link demotes FW1 (all VIPs follow); losing only SYNC does not move VIPs but freezes state and configuration replication (stale-backup risk).
 
+Each hypothesis maps to protocolised experiments; verdicts are reported in §5 and scored in §8.
+
 ### 1.4 Contributions
 
 1. A reproducible, documented two-node HA lab on commodity KVM hardware.
 2. A bilingual evidence contract: every reported number traces to an immutable run directory.
 3. A protocolised experiment set E01–E08 with explicit hypotheses and distribution statistics.
 
+**Report roadmap.** Sections 2–4 cover background, methodology and architecture; §5 reports each experiment with figures; §6 discusses the results; §7 states limitations; §8 scores the hypotheses.
+
 ## 2. Background
 
 ### 2.1 CARP, VHID and VIPs
 
-CARP (Common Address Redundancy Protocol) lets a group of hosts share a virtual IP (VIP). Each CARP group has a virtual host ID (VHID); the node advertising the lowest effective interval becomes MASTER and owns the VIP, the others are BACKUP. `advbase` (seconds between advertisements) and `advskew` (preference offset, in 1/256 s) set the timing: the primary uses advbase 1 / skew 1, the secondary derives ≈101, so the primary is preferred but the backup can detect its loss within a few advertisements.
+**Shared virtual IP.** CARP (Common Address Redundancy Protocol) lets a group of hosts share a virtual IP (VIP). Each CARP group has a virtual host ID (VHID); the node advertising the lowest effective interval becomes MASTER and owns the VIP, the others are BACKUP. `advbase` (seconds between advertisements) and `advskew` (preference offset, in 1/256 s) set the timing: the primary uses advbase 1 / skew 1, the secondary derives ≈101, so the primary is preferred but the backup can detect its loss within a few advertisements.
 
 ### 2.2 pfsync
 
-pfsync replicates pf's state table and state changes over a dedicated interface, so the backup can take over established TCP sessions, NAT mappings and other states without resetting them. CARP moves the address; pfsync moves the state behind it. Without pfsync, sessions that arrive at the new MASTER are unknown and are dropped or reset.
+**State mobility.** pfsync replicates pf's state table and state changes over a dedicated interface, so the backup can take over established TCP sessions, NAT mappings and other states without resetting them. CARP moves the address; pfsync moves the state behind it. Without pfsync, sessions that arrive at the new MASTER are unknown and are dropped or reset.
 
 ### 2.3 XMLRPC configuration synchronisation
 
-pfSense copies configuration (aliases, firewall rules, VIPs, NAT, DHCP settings, …) from the primary to the secondary over XMLRPC; this lab synchronises only from FW1. pfsync handles runtime state, XMLRPC handles configuration. A node that is up but no longer receives configuration is a stale backup even while it still shows BACKUP.
+**Configuration consistency.** pfSense copies configuration (aliases, firewall rules, VIPs, NAT, DHCP settings, …) from the primary to the secondary over XMLRPC; this lab synchronises only from FW1. pfsync handles runtime state, XMLRPC handles configuration. A node that is up but no longer receives configuration is a stale backup even while it still shows BACKUP.
 
 ### 2.4 Kea DHCP HA
 
-Kea DHCPv4 with the HA hook runs in hot standby: the primary serves leases, the standby follows over a dedicated HA connection (TCP 8765 over the SYNC link here), and a client can still obtain a lease from the remaining node after partner-down detection. The LAN scope advertises the CARP VIP as gateway and DNS server, so clients keep the same configuration across a failover.
+**DHCP continuity.** Kea DHCPv4 with the HA hook runs in hot standby: the primary serves leases, the standby follows over a dedicated HA connection (TCP 8765 over the SYNC link here), and a client can still obtain a lease from the remaining node after partner-down detection. The LAN scope advertises the CARP VIP as gateway and DNS server, so clients keep the same configuration across a failover.
 
 ### 2.5 KVM/libvirt vs VirtualBox
 
-The assignment prescribes VirtualBox. This lab uses KVM/libvirt instead (deviation D1): Linux host bridges (`br-lan`, `br-cloud`, `br-sync`) carry the VM NICs, CARP multicast traverses them, and snapshots are scriptable. macvtap is avoided precisely because it breaks the L2 communication CARP needs between the two VMs. The pfSense configuration steps are identical; the hypervisor is not.
+**Deviation D1.** The assignment prescribes VirtualBox. This lab uses KVM/libvirt instead (deviation D1): Linux host bridges (`br-lan`, `br-cloud`, `br-sync`) carry the VM NICs, CARP multicast traverses them, and snapshots are scriptable. macvtap is avoided precisely because it breaks the L2 communication CARP needs between the two VMs. The pfSense configuration steps are identical; the hypervisor is not.
 
 ### 2.6 macvlan containers
 
-Satellite services run as Docker containers on macvlan networks attached to the same bridges. Each container gets a fixed IP on the segment and is a peer to the firewalls; host shim interfaces provide the management path. macvlan has a documented host-communication limitation, hence the shim workaround.
+**Satellite services.** They run as Docker containers on macvlan networks attached to the same bridges. Each container gets a fixed IP on the segment and is a peer to the firewalls; host shim interfaces provide the management path. macvlan has a documented host-communication limitation, hence the shim workaround.
 
 ### 2.7 Reproducibility
 
-The protocol uses ACM terminology: repeatability (same team, same setup), replicability (different team, same setup) and reproducibility (different team, different setup). The artefacts target replicability: pinned versions, snapshot states, hashed evidence and bilingual runbooks, following Bajpai et al. (*Dagstuhl Beginners Guide to Reproducibility for Experimental Networking Research*, arXiv:1902.02165).
+**Reproducibility target.** The protocol uses ACM terminology: repeatability (same team, same setup), replicability (different team, same setup) and reproducibility (different team, different setup). The artefacts target replicability: pinned versions, snapshot states, hashed evidence and bilingual runbooks, following Bajpai et al. (*Dagstuhl Beginners Guide to Reproducibility for Experimental Networking Research*, arXiv:1902.02165).
 
 ## 3. Methodology
 
 ### 3.1 Steady-state gate
 
-A run starts only after `harness/check_steady_state.sh` passes: both domains running; FW1 MASTER / FW2 BACKUP on WAN VHID2 and LAN VHID1 (no INIT, no double-MASTER); pfsync creator IDs 1 and 2 with crossed peers, `syncdev: vtnet2` and `syncok: 1` on both; Kea DHCPv4 active with a TCP 8765 listener and an established HA peer session on both; and a clean 20-ping window to the LAN VIP. The gate is read-only and fails closed.
+A run starts only after `harness/check_steady_state.sh` passes 17/17 checks:
+
+- both domains running;
+- FW1 MASTER / FW2 BACKUP on WAN VHID2 and LAN VHID1, with no INIT and no double-MASTER;
+- pfsync Creator IDs 1 and 2, crossed peers, `syncdev: vtnet2` and `syncok: 1` on both nodes;
+- Kea DHCPv4 active with a TCP 8765 listener and an established HA peer session on both nodes;
+- a clean 20-ping window to the LAN VIP.
+
+The gate is read-only and fails closed.
 
 ### 3.2 Snapshot discipline
 
@@ -110,7 +130,7 @@ All eight experiments E01–E08 are measured (E04 was reinstated and run on 2026
 
 ### 3.7 Threats to validity
 
-Virtualisation timing jitter and host CPU contention (one 4-CPU host); double NAT on the WAN path (pfSense VIP NAT, then host masquerade); no physical switch, ISP or power failure; small samples; 0.2 s ping granularity; KVM bridge behaviour and container satellites differ from a physical or VirtualBox deployment (external validity). Results generalise to this lab's configuration and version pair, not to every pfSense deployment.
+The main threats — virtualisation jitter and host CPU contention (one 4-CPU host), double NAT on the WAN path (pfSense VIP NAT, then host masquerade), absence of a physical switch/ISP/power failure, small samples, 0.2 s ping granularity, and differences between KVM bridges/container satellites and a physical or VirtualBox deployment — are analysed in §7.
 
 ## 4. Architecture and implementation
 
@@ -133,7 +153,7 @@ Two KVM domains, FW1 (primary) and FW2 (secondary), with three NICs each in iden
 | LAN CARP VIP | — | `10.10.20.254/24` VHID 1 | — | gateway + DNS for LAN clients |
 | WAN CARP VIP | `10.10.10.254/24` VHID 2 | — | — | outbound NAT translation address |
 
-CARP advertising: base 1 s, skew 1 on FW1 (XMLRPC derives ≈101 on FW2). Filter Host IDs: FW1=1, FW2=2. pfsync peers are crossed (FW1→`.2`, FW2→`.1`); the XMLRPC sync target exists only on FW1. The LAN VIP is the `.254` address the assignment prescribes for the firewall.
+**CARP timing and state IDs.** CARP uses base 1 s and skew 1 on FW1 (XMLRPC derives ≈101 on FW2). Filter Host IDs are 1 (FW1) and 2 (FW2); pfsync peers are crossed (FW1→`.2`, FW2→`.1`), and the XMLRPC sync target exists only on FW1. The LAN VIP `.254` is the address the assignment prescribes for the firewall.
 
 ### 4.3 Satellite containers
 
