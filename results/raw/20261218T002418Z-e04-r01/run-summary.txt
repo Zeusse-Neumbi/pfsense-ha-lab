@@ -1,0 +1,9 @@
+run_id=20261218T002418Z-e04-r01 cell=pfsync-on snapshot=services-ready
+steady_state=PASS checks_pass=17 checks_fail=0 status=steady-state: OK (all checks passed) duration_s=20.0
+fault_trigger=2026-12-18T00:25:59.223Z poweroff_done=2026-12-18T00:25:59.501Z
+fw2_master_after_trigger_s=3.384
+ssh_exit=0 ssh_timed_out=False ssh_ticks=60 ssh_max_gap_s=4.354 ssh_survived=True
+iperf_exit=0 iperf_timed_out=False iperf_bytes=150077440 iperf_retransmits=141 iperf_survived=True
+fw2_matching_states_before=10 fw2_matching_states_failover=10 fw1_matching_states_before=10
+lan_outage_s=3.336 lost_pings=16
+outcome=survived expected=survived outcome_matches=True
