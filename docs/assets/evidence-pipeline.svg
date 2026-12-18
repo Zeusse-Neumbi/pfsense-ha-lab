@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="940" viewBox="0 0 1120 940" role="img" aria-labelledby="pipeTitle pipeDesc">
+<title id="pipeTitle">Evidence pipeline — from fixed protocol to report</title>
+<desc id="pipeDesc">Six-stage workflow: fix protocol and hypotheses, restore snapshot, gate steady state, inject one fault, capture append-only evidence, analyze and report. Guardrails enforce repeated runs, immutable raw evidence and traceability.</desc>
+<defs>
+<marker id="arrowSlate" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#475569"/></marker>
+<marker id="arrowGreen" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#15803d"/></marker>
+</defs>
+<rect x="0" y="0" width="1120" height="940" rx="0" fill="#f8fafc" stroke="#f8fafc" stroke-width="0"/>
+<text x="36" y="44" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="25" font-weight="700" fill="#0f172a" text-anchor="start">How the lab produces evidence</text>
+<text x="36" y="72" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="13.8" font-weight="400" fill="#475569" text-anchor="start">Fixed protocol → snapshot reset → steady-state gate → one-variable fault → append-only evidence → report</text>
+<rect x="36" y="104" width="1048" height="82" rx="12" fill="#f0f9ff" stroke="#38bdf8" stroke-width="1.6"/>
+<circle cx="76" cy="145.0" r="19" fill="#0369a1"/>
+<text x="76" y="151.0" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="16.5" font-weight="700" fill="#ffffff" text-anchor="middle">1</text>
+<text x="114" y="134" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="15" font-weight="700" fill="#0f172a" text-anchor="start">Fix the protocol</text>
+<text x="114" y="160" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="12.9" font-weight="500" fill="#475569" text-anchor="start">Hypotheses, metrics, n per cell and pass/fail rules are written before any run.</text>
+<rect x="896.0" y="116" width="170.0" height="26" rx="7" fill="#ffffff" stroke="#38bdf8" stroke-width="1.1"/>
+<text x="981.0" y="133" font-family="DejaVu Sans Mono, Liberation Mono, monospace" font-size="10.4" font-weight="700" fill="#0369a1" text-anchor="middle">experiments/E01–E08/</text>
+<line x1="560.0" y1="186" x2="560.0" y2="200" stroke="#475569" stroke-width="2.2" marker-end="url(#arrowSlate)"/>
+<rect x="36" y="202" width="1048" height="82" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.6"/>
+<circle cx="76" cy="243.0" r="19" fill="#334155"/>
+<text x="76" y="249.0" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="16.5" font-weight="700" fill="#ffffff" text-anchor="middle">2</text>
+<text x="114" y="232" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="15" font-weight="700" fill="#0f172a" text-anchor="start">Reset to a snapshot</text>
+<text x="114" y="258" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="12.9" font-weight="500" fill="#475569" text-anchor="start">Restore a boot-verified pair snapshot (services-ready or derived E04/E07/E08 snapshot) before every run.</text>
+<rect x="811" y="214" width="255" height="26" rx="7" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.1"/>
+<text x="938.5" y="231" font-family="DejaVu Sans Mono, Liberation Mono, monospace" font-size="10.4" font-weight="700" fill="#334155" text-anchor="middle">docs/en/runbooks/snapshot-restore.md</text>
+<line x1="560.0" y1="284" x2="560.0" y2="298" stroke="#475569" stroke-width="2.2" marker-end="url(#arrowSlate)"/>
+<rect x="36" y="300" width="1048" height="82" rx="12" fill="#f0fdf4" stroke="#22c55e" stroke-width="1.6"/>
+<circle cx="76" cy="341.0" r="19" fill="#15803d"/>
+<text x="76" y="347.0" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="16.5" font-weight="700" fill="#ffffff" text-anchor="middle">3</text>
+<text x="114" y="330" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="15" font-weight="700" fill="#0f172a" text-anchor="start">Gate steady state</text>
+<text x="114" y="356" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="12.9" font-weight="500" fill="#475569" text-anchor="start">17 checks: CARP roles, pfsync syncok + Creator IDs, Kea HA peer, LAN VIP pings. Runs start only after 17/17 PASS.</text>
+<rect x="830.3" y="312" width="235.7" height="26" rx="7" fill="#ffffff" stroke="#22c55e" stroke-width="1.1"/>
+<text x="948.15" y="329" font-family="DejaVu Sans Mono, Liberation Mono, monospace" font-size="10.4" font-weight="700" fill="#15803d" text-anchor="middle">harness/check_steady_state.sh</text>
+<line x1="560.0" y1="382" x2="560.0" y2="396" stroke="#475569" stroke-width="2.2" marker-end="url(#arrowSlate)"/>
+<rect x="36" y="398" width="1048" height="82" rx="12" fill="#fffbeb" stroke="#f59e0b" stroke-width="1.6"/>
+<circle cx="76" cy="439.0" r="19" fill="#b45309"/>
+<text x="76" y="445.0" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="16.5" font-weight="700" fill="#ffffff" text-anchor="middle">4</text>
+<text x="114" y="428" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="15" font-weight="700" fill="#0f172a" text-anchor="start">Inject one fault</text>
+<text x="114" y="454" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="12.9" font-weight="500" fill="#475569" text-anchor="start">Power-off FW1, planned maintenance, link down or pfsync ablation. One independent variable, confirmation required.</text>
+<rect x="874.1" y="410" width="191.9" height="26" rx="7" fill="#ffffff" stroke="#f59e0b" stroke-width="1.1"/>
+<text x="970.0500000000001" y="427" font-family="DejaVu Sans Mono, Liberation Mono, monospace" font-size="10.4" font-weight="700" fill="#b45309" text-anchor="middle">harness/inject_fault.sh</text>
+<line x1="560.0" y1="480" x2="560.0" y2="494" stroke="#475569" stroke-width="2.2" marker-end="url(#arrowSlate)"/>
+<rect x="36" y="496" width="1048" height="82" rx="12" fill="#f5f3ff" stroke="#8b5cf6" stroke-width="1.6"/>
+<circle cx="76" cy="537.0" r="19" fill="#6d28d9"/>
+<text x="76" y="543.0" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="16.5" font-weight="700" fill="#ffffff" text-anchor="middle">5</text>
+<text x="114" y="526" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="15" font-weight="700" fill="#0f172a" text-anchor="start">Capture raw evidence</text>
+<text x="114" y="552" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="12.9" font-weight="500" fill="#475569" text-anchor="start">One append-only folder per run: metadata (UTC, versions, config SHA-256, snapshot factor), pings, state dumps, JSON logs.</text>
+<rect x="888.7" y="508" width="177.29999999999998" height="26" rx="7" fill="#ffffff" stroke="#8b5cf6" stroke-width="1.1"/>
+<text x="977.35" y="525" font-family="DejaVu Sans Mono, Liberation Mono, monospace" font-size="10.4" font-weight="700" fill="#6d28d9" text-anchor="middle">results/raw/&lt;run-id&gt;/</text>
+<line x1="560.0" y1="578" x2="560.0" y2="592" stroke="#475569" stroke-width="2.2" marker-end="url(#arrowSlate)"/>
+<rect x="36" y="594" width="1048" height="82" rx="12" fill="#f0f9ff" stroke="#38bdf8" stroke-width="1.6"/>
+<circle cx="76" cy="635.0" r="19" fill="#0369a1"/>
+<text x="76" y="641.0" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="16.5" font-weight="700" fill="#ffffff" text-anchor="middle">6</text>
+<text x="114" y="624" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="15" font-weight="700" fill="#0f172a" text-anchor="start">Analyze and report</text>
+<text x="114" y="650" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="12.9" font-weight="500" fill="#475569" text-anchor="start">Offline analyzer computes median / IQR / min / max and figures; report EN/FR cites run-ids for every number.</text>
+<rect x="811" y="606" width="255" height="26" rx="7" fill="#ffffff" stroke="#38bdf8" stroke-width="1.1"/>
+<text x="938.5" y="623" font-family="DejaVu Sans Mono, Liberation Mono, monospace" font-size="10.4" font-weight="700" fill="#0369a1" text-anchor="middle">tools/analyze_results.py → report/</text>
+<rect x="36" y="700" width="1048" height="152" rx="14" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.4"/>
+<text x="58" y="731" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#0f172a" text-anchor="start">Reproducibility guardrails</text>
+<rect x="58" y="744" width="338" height="44" rx="8" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.1"/>
+<circle cx="74" cy="759" r="4.5" fill="#15803d"/>
+<text x="86" y="763" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="12.4" font-weight="700" fill="#0f172a" text-anchor="start">Fixed before results</text>
+<text x="86" y="779" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="11.9" font-weight="500" fill="#475569" text-anchor="start">hypotheses + protocols stay unchanged</text>
+<rect x="407" y="744" width="338" height="44" rx="8" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.1"/>
+<circle cx="423" cy="759" r="4.5" fill="#15803d"/>
+<text x="435" y="763" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="12.4" font-weight="700" fill="#0f172a" text-anchor="start">n = 5 screening</text>
+<text x="435" y="779" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="11.9" font-weight="500" fill="#475569" text-anchor="start">n = 10 for timing experiments</text>
+<rect x="756" y="744" width="338" height="44" rx="8" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.1"/>
+<circle cx="772" cy="759" r="4.5" fill="#15803d"/>
+<text x="784" y="763" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="12.4" font-weight="700" fill="#0f172a" text-anchor="start">One variable per run</text>
+<text x="784" y="779" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="11.9" font-weight="500" fill="#475569" text-anchor="start">single controlled fault or ablation</text>
+<rect x="58" y="798" width="338" height="44" rx="8" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.1"/>
+<circle cx="74" cy="813" r="4.5" fill="#15803d"/>
+<text x="86" y="817" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="12.4" font-weight="700" fill="#0f172a" text-anchor="start">Append-only raw data</text>
+<text x="86" y="833" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="11.9" font-weight="500" fill="#475569" text-anchor="start">never edit a run; supersede with a new run-id</text>
+<rect x="407" y="798" width="338" height="44" rx="8" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.1"/>
+<circle cx="423" cy="813" r="4.5" fill="#15803d"/>
+<text x="435" y="817" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="12.4" font-weight="700" fill="#0f172a" text-anchor="start">Traceable numbers</text>
+<text x="435" y="833" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="11.9" font-weight="500" fill="#475569" text-anchor="start">every report metric cites results/raw/&lt;run-id&gt;/</text>
+<rect x="756" y="798" width="338" height="44" rx="8" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.1"/>
+<circle cx="772" cy="813" r="4.5" fill="#15803d"/>
+<text x="784" y="817" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="12.4" font-weight="700" fill="#0f172a" text-anchor="start">Validated by CI</text>
+<text x="784" y="833" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="11.9" font-weight="500" fill="#475569" text-anchor="start">make check: schema, hashes, bilingual pairs</text>
+<text x="36" y="886" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="12.8" font-weight="600" fill="#475569" text-anchor="start">94 validated evidence runs: 2 M2 infrastructure runs + 92 E01–E08 experiment runs (n=5 per cell, n=10 for timing studies).</text>
+<text x="36" y="910" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="12.2" font-weight="500" fill="#64748b" text-anchor="start">Live pair state lives in libvirt snapshots; configuration backups never enter Git — only SHA-256 hashes are recorded in metadata.json.</text>
+</svg>
