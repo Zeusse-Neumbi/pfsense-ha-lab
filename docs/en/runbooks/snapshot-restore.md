@@ -11,7 +11,7 @@ Canonical checkpoints (libvirt internal/qcow2 snapshots):
 | `xmlrpc-on` | Configuration sync verified |
 | `ha-working` | M3 #15 HA verified (2.7.2): pfsync/XMLRPC/CARP up, FW1 MASTER / FW2 BACKUP. Pair checkpoint taken **disk-only with both VMs gracefully shut off** on 2026-12-16; **pre-CE-2.9.2 rollback checkpoint** |
 | `services-ready` | M3 #16 verified on **CE 2.9.2 / FreeBSD 16** (2026-12-17): Kea DHCPv4 HA, LAN pool, DNS via VIP, outbound NAT to WAN VIP; containers verified. Pair checkpoint taken **disk-only with both VMs gracefully shut off** on 2026-12-17; **reference for M4 experiments** |
-| `services-ready-pfsync-off` | Derived from `services-ready`, pfsync disabled (E04 ablation) |
+| `services-ready-pfsync-off` | Derived from `services-ready` with `e04-pfsync-off.yml` (pfsync disabled; E04 ablation OFF cell). Boot-verified 2026-12-18 with the gate variant `STEADY_STATE_PFSYNC=off` (17/17 PASS; asserts pfsync configuration off and `pfsync0` without `syncdev`); created 2026-12-18, **never recreate it in place** |
 | `services-ready-e07` | Derived from `services-ready` with `e07-port-forward.yml` (WAN VIP port-forward to web; E07 main runs; also restored by negative-control r07, which rebinds the rule live to the physical WAN IP). Boot-verified; created 2026-12-17 |
 | `services-ready-e07-phys` | Derived from `services-ready` for the E07 negative control (forward bound to FW1's physical WAN 10.10.10.11; used by r06, superseded by r07). Boot-verified; created 2026-12-17 |
 | `services-ready-timingA` | Derived from `services-ready` for E08 profile A (advbase 1, FW1 skew 1 / FW2 101). Boot-verified; created 2026-12-17 |
@@ -24,13 +24,16 @@ Canonical checkpoints (libvirt internal/qcow2 snapshots):
 > The M3 checkpoints `ha-pre`, `ha-working` (2.7.2) and `services-ready`
 > (2.9.2) were added alongside the golden snapshots, which were left
 > untouched. Restoring `ha-working` returns the pair to 2.7.2 (no Kea HA or
-> services); use `services-ready` for M4 runs. The E07/E08 snapshots
-> (`services-ready-e07*`, `services-ready-timing*`) are **derived from
-> `services-ready`** with `e07-port-forward.yml` / `e08-carp-profile.yml` —
-> never recreate them in place. Each was boot-verified: steady-state gate
-> PASS and `pfsync syncok: 1` on both nodes (applying an E08 profile live
+> services); use `services-ready` for M4 runs. The derived snapshots
+> (`services-ready-pfsync-off`, `services-ready-e07*`,
+> `services-ready-timing*`) are **derived from `services-ready`** with
+> `e04-pfsync-off.yml` / `e07-port-forward.yml` / `e08-carp-profile.yml` —
+> never recreate them in place. Each was boot-verified with the steady-state
+> gate PASS: `pfsync syncok: 1` on both nodes for the E07/E08 snapshots, and
+> for the ablated E04 cell the gate variant `STEADY_STATE_PFSYNC=off` (pfsync
+> expected off). Applying an E08 profile live
 > transiently left fw2 `syncok: 0` until the pair was shut down/snapshotted
-> and rebooted). E07 negative control r07 restores `services-ready-e07` and
+> and rebooted. E07 negative control r07 restores `services-ready-e07` and
 > rebinds the rule live to the physical WAN IP; `services-ready-e07-phys`
 > (used by the superseded r06) is retained but not used by r07.
 

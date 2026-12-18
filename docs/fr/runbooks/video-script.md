@@ -19,16 +19,17 @@ anglais : [`docs/en/runbooks/video-script.md`](../../en/runbooks/video-script.md
 
 | # | Timecode | Durée | Segment |
 |---|---|---|---|
-| 1 | 0:00–0:20 | 20 s | Problème et question de recherche |
-| 2 | 0:20–0:40 | 20 s | Architecture et plan d'adressage |
-| 3 | 0:40–1:10 | 30 s | Harnais et discipline de preuve ; base E01 |
-| 4 | 1:10–1:40 | 30 s | Basculement planifié vs non planifié (E02/E03) |
-| 5 | 1:40–2:05 | 25 s | Asymétrie de localisation de panne (E05) |
-| 6 | 2:05–2:30 | 25 s | HA DHCP (E06) et port-forward sur la VIP WAN (E07) |
-| 7 | 2:30–2:45 | 15 s | Sensibilité temporelle CARP (E08) |
-| 8 | 2:45–2:55 | 10 s | Conclusion, limites, E04 hors périmètre |
+| 1 | 0:00–0:18 | 18 s | Problème et question de recherche |
+| 2 | 0:18–0:36 | 18 s | Architecture et plan d'adressage |
+| 3 | 0:36–1:02 | 26 s | Harnais et discipline de preuve ; base E01 |
+| 4 | 1:02–1:28 | 26 s | Basculement planifié vs non planifié (E02/E03) |
+| 5 | 1:28–1:45 | 17 s | Basculement avec état : ablation de pfsync (E04) |
+| 6 | 1:45–2:06 | 21 s | Asymétrie de localisation de panne (E05) |
+| 7 | 2:06–2:28 | 22 s | HA DHCP (E06) et port-forward sur la VIP WAN (E07) |
+| 8 | 2:28–2:43 | 15 s | Sensibilité temporelle CARP (E08) |
+| 9 | 2:43–2:55 | 12 s | Conclusion et limites |
 
-## 1 · 0:00–0:20 (20 s) — Problème et question de recherche
+## 1 · 0:00–0:18 (18 s) — Problème et question de recherche
 
 **À l'écran :** carton de titre : cours, Sujet 8, emplacement d'équipe, nom du
 lab. Puis la question de recherche citée depuis `report/main.fr.md` §1.2.
@@ -42,7 +43,7 @@ lab. Puis la question de recherche citée depuis `report/main.fr.md` §1.2.
 
 **Commande live optionnelle :** aucune.
 
-## 2 · 0:20–0:40 (20 s) — Architecture et plan d'adressage
+## 2 · 0:18–0:36 (18 s) — Architecture et plan d'adressage
 
 **À l'écran :** les tableaux de topologie §4.1 et de plan d'adressage §4.2 de
 `report/main.fr.md` ; surligner les deux VIP et le pont SYNC isolé.
@@ -56,7 +57,7 @@ lab. Puis la question de recherche citée depuis `report/main.fr.md` §1.2.
 
 **Commande live optionnelle :** aucune ; montrer les tableaux du rapport.
 
-## 3 · 0:40–1:10 (30 s) — Harnais et discipline de preuve ; base E01
+## 3 · 0:36–1:02 (26 s) — Harnais et discipline de preuve ; base E01
 
 **À l'écran :** terminal avec la porte d'état stable, puis un répertoire de run,
 puis `report/figures/e01_sync_latency.png`.
@@ -78,7 +79,7 @@ ls results/raw/20261217T123100Z-e01-r01/
 cat results/raw/20261217T123100Z-e01-r01/run-summary.txt
 ```
 
-## 4 · 1:10–1:40 (30 s) — Basculement planifié vs non planifié (E02/E03)
+## 4 · 1:02–1:28 (26 s) — Basculement planifié vs non planifié (E02/E03)
 
 **À l'écran :** `report/figures/e02_failover_outage.png`, puis
 `report/figures/e03_failover_outage.png` ; bandeau bas avec les plages de
@@ -100,7 +101,28 @@ run-ids `20261217T125547Z-e02-r01 … 20261217T130314Z-e02-r10` et
 python3 tools/analyze_results.py --raw-dir results/raw --out-dir /tmp/figures
 ```
 
-## 5 · 1:40–2:05 (25 s) — Asymétrie de localisation de panne (E05)
+## 5 · 1:28–1:45 (17 s) — Basculement avec état : ablation de pfsync (E04)
+
+**À l'écran :** `run-summary.txt` ON/OFF ou un extrait de `state-table.txt`
+(aucune figure E04 n'est encore commitée) ; bandeau bas avec ON
+`20261218T002418Z-e04-r01 … -r05` et OFF `20261218T004335Z-e04-r03 … -r05`,
+`20261218T005659Z-e04-r01 … -r02`.
+
+**Narration (parlé) :**
+
+> E04 désactive pfsync par ablation. Activé : SSH et un flux iperf3 de 60 s
+> survivent à l'extinction cinq fois sur cinq, avec dix états correspondants
+> sur FW2. Désactivé : les deux cassent cinq fois sur cinq, zéro état. La VIP
+> bascule quand même : pfsync est ce qui préserve les sessions.
+
+**Commande live optionnelle (lecture seule) :**
+
+```bash
+cat results/raw/20261218T002418Z-e04-r01/run-summary.txt   # pfsync ON
+cat results/raw/20261218T004335Z-e04-r03/run-summary.txt   # pfsync OFF
+```
+
+## 6 · 1:45–2:06 (21 s) — Asymétrie de localisation de panne (E05)
 
 **À l'écran :** `report/figures/e05_link_loss.png` ; bandeau bas avec les trois
 cellules et les run-ids (`20261217T132500Z-e05-r01 … -r05` LAN,
@@ -121,7 +143,7 @@ cat results/raw/20261217T133741Z-e05-r01/run-summary.txt   # WAN-down
 cat results/raw/20261217T135236Z-e05-r01/run-summary.txt   # SYNC-down
 ```
 
-## 6 · 2:05–2:30 (25 s) — HA DHCP (E06) et port-forward sur la VIP WAN (E07)
+## 7 · 2:06–2:28 (22 s) — HA DHCP (E06) et port-forward sur la VIP WAN (E07)
 
 **À l'écran :** les figures commitées `report/figures/e06_dhcp_failover.png` et
 `report/figures/e07_wan_vip_forward.png`, ou les fichiers `run-summary.txt`.
@@ -148,7 +170,7 @@ cat results/raw/20261217T171511Z-e07-r01/run-summary.txt
 cat results/raw/20261217T182812Z-e07-r07/run-summary.txt
 ```
 
-## 7 · 2:30–2:45 (15 s) — Sensibilité temporelle CARP (E08)
+## 8 · 2:28–2:43 (15 s) — Sensibilité temporelle CARP (E08)
 
 **À l'écran :** figure commitée `report/figures/e08_carp_timing.png` ; bandeau bas :
 profils A/B/C, n=10/10/5, `20261217T174409Z-e08-r01 …`,
@@ -166,16 +188,16 @@ profils A/B/C, n=10/10/5, `20261217T174409Z-e08-r01 …`,
 python3 tools/analyze_results.py --raw-dir results/raw --out-dir /tmp/figures --experiment E08
 ```
 
-## 8 · 2:45–2:55 (10 s) — Conclusion, limites, E04 hors périmètre
+## 9 · 2:43–2:55 (12 s) — Conclusion et limites
 
 **À l'écran :** carton de fin avec l'URL du rapport, l'emplacement d'équipe et
-les mots « H1 soutenue · H4 partielle · E04 hors périmètre ».
+les mots « H1 soutenue · H2 soutenue · H4 partielle ».
 
 **Narration (parlé) :**
 
-> H1 soutenue, H4 partielle, E04 hors périmètre, survie des sessions non
-> mesurée. Limites : un hôte, granularité 0,2 s, satellites en conteneurs.
-> Chaque chiffre est traçable.
+> H1 soutenue, H2 soutenue : pfsync a préservé les sessions lors du
+> basculement, CARP seul non. H4 partielle. Limites : un hôte, granularité
+> 0,2 s, satellites en conteneurs. Chaque chiffre est traçable.
 
 **Commande live optionnelle :** aucune.
 
@@ -185,7 +207,9 @@ les mots « H1 soutenue · H4 partielle · E04 hors périmètre ».
   chronomètre. En cas de dépassement, couper une phrase, jamais un chiffre ni
   un run-id.
 - **Figures :** montrer les figures commitées dans `report/figures/`
-  (`e01`–`e08`, aucune pour E04) ; ne pas redessiner les chiffres à la main.
+  (`e01`–`e08`) ; E04 n'a pas encore de figure commitée, montrer ses
+  `run-summary.txt` ON/OFF (ou générer `e04_pfsync_ablation.png` avec
+  l'analyseur) ; ne pas redessiner les chiffres à la main.
 - **Run-ids de preuve à l'écran :** afficher les plages de run-ids en bandeau
   bas pour chaque expérience ; les chiffres parlés doivent correspondre à
   `report/main.fr.md` §5.

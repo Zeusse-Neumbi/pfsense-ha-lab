@@ -33,6 +33,18 @@ that `hasync/pfsyncenabled` is off and `pfsync0` has no active `syncdev`
 (CARP roles, Kea HA, VIP ping and all other checks stay unchanged). Live run
 on 2026-12-17: all 17 PASS lines, 19.8 s.
 
+## E04 ablation cell (pfsync off)
+
+The E04 OFF cell restores the derived snapshot `services-ready-pfsync-off`
+(created 2026-12-18 from `services-ready` with `e04-pfsync-off.yml`; never
+recreate it in place) and runs the gate as
+`STEADY_STATE_PFSYNC=off harness/check_steady_state.sh` (boot-verified 17/17
+PASS: pfsync configuration off and `pfsync0` without `syncdev`). The optional
+traffic endpoint is managed with `harness/e04-server.sh start|stop|status`:
+`lab-e04-server` on lab-cloud at 10.10.10.102, key-only sshd + iperf3, host
+public key mounted read-only (no secrets in the image or repository); restart
+it per run.
+
 ## Fault injection (E02/E03/E05)
 
 Safe by default: without `--apply` it prints the planned action and changes
