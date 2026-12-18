@@ -29,8 +29,12 @@ domaines fw1/fw2 en marche ; FW1 MASTER / FW2 BACKUP sur les deux VIP CARP
 DHCPv4 actif avec écouteur TCP 8765 et session HA établie des deux côtés ; et
 fenêtre de ping propre vers la VIP LAN `10.10.20.254` (par défaut 20 pings à
 1 s, 0 % de perte). `STEADY_STATE_PING_COUNT`/`_INTERVAL`/`_TIMEOUT`
-surchargent la fenêtre pour les tests. Run réel du 2026-12-17 : 17 lignes
-PASS, 19,8 s.
+surchargent la fenêtre pour les tests. `STEADY_STATE_PFSYNC=off` correspond à
+la cellule E04 avec pfsync désactivé : les deux contrôles Creator-ID pfsync
+et syncdev pfsync0 sont remplacés par la vérification que
+`hasync/pfsyncenabled` est absent et que `pfsync0` n'a pas de `syncdev` actif
+(les rôles CARP, Kea HA, le ping VIP et tous les autres contrôles restent
+inchangés). Run réel du 2026-12-17 : 17 lignes PASS, 19,8 s.
 
 ## Injection de panne (E02/E03/E05)
 

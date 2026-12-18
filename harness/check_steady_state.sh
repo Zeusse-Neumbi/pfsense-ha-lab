@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 # Steady-state gate: run BEFORE any fault injection or experiment run.
 #
-# Healthy = fw1/fw2 domains running, FW1 MASTER / FW2 BACKUP on both CARP
-# VIPs (LAN vhid 1, WAN vhid 2), pfsync Creator/Host IDs 1+2 and syncok=1 on
-# both nodes, Kea DHCPv4 HA active with its TCP 8765 listener/peer session on
-# both nodes, and clean pings to the LAN CARP VIP (default 20 pings at 1 s).
+# Healthy (default STEADY_STATE_PFSYNC=on) = fw1/fw2 domains running,
+# FW1 MASTER / FW2 BACKUP on both CARP VIPs (LAN vhid 1, WAN vhid 2), pfsync
+# Creator/Host IDs 1+2 and syncok=1 on both nodes, Kea DHCPv4 HA active with
+# its TCP 8765 listener/peer session on both nodes, and clean pings to the LAN
+# CARP VIP (default 20 pings at 1 s). With STEADY_STATE_PFSYNC=off (E04
+# ablation cell), pfsync config must be disabled and pfsync0 inactive instead
+# of the pfsync syncdev checks; every other check still applies.
 #
 # Read-only: SSH runs with BatchMode=yes and only reads state; this script
 # never changes a firewall, VM link, or container. Exit 0 = ready, 1 = not
@@ -18,6 +21,7 @@ LAB_SSH_USER="${LAB_SSH_USER:-admin}"
 PING_COUNT="${STEADY_STATE_PING_COUNT:-20}"
 PING_INTERVAL="${STEADY_STATE_PING_INTERVAL:-1}"
 PING_TIMEOUT="${STEADY_STATE_PING_TIMEOUT:-2}"
+PFSYNC_MODE="${STEADY_STATE_PFSYNC:-on}"
 LAN_VIP="10.10.20.254"
 
 usage() {
@@ -36,6 +40,7 @@ Environment overrides (tests/maintenance):
   STEADY_STATE_PING_COUNT   ping count (default 20)
   STEADY_STATE_PING_INTERVAL ping interval seconds (default 1)
   STEADY_STATE_PING_TIMEOUT  per-reply timeout seconds (default 2)
+  STEADY_STATE_PFSYNC        on (default) or off (E04 pfsync-ablation cell)
 EOF
 }
 
@@ -60,6 +65,10 @@ if ! [[ "$PING_INTERVAL" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
 fi
 if ! [[ "$PING_TIMEOUT" =~ ^[0-9]+$ ]] || (( PING_TIMEOUT < 1 )); then
   echo "steady-state: STEADY_STATE_PING_TIMEOUT must be a positive integer" >&2
+  exit 2
+fi
+if [[ "$PFSYNC_MODE" != "on" && "$PFSYNC_MODE" != "off" ]]; then
+  echo "steady-state: STEADY_STATE_PFSYNC must be 'on' or 'off' (got '$PFSYNC_MODE')" >&2
   exit 2
 fi
 
@@ -102,6 +111,7 @@ remote_snapshot() {
       echo "__PFSYNC_IF__"; ifconfig pfsync0 2>/dev/null | grep -E "syncdev:|syncpeer:|syncok:" || true
       echo "__KEA__"; /usr/local/sbin/keactrl status 2>&1 || true
       echo "__SOCK__"; sockstat -4 2>/dev/null | grep kea-dhcp4 || true
+      echo "__HASYNC__"; if grep -q "<pfsyncenabled>on</pfsyncenabled>" /conf/config.xml 2>/dev/null; then echo on; else echo off; fi
       echo "__END__"
     ' 2>/dev/null
 }
@@ -135,22 +145,37 @@ check_host() {
     fail "$label CARP LAN vhid1 is '${state:-missing}' (expected $role; INIT/backup or missing)"
   fi
 
-  # pfsync Creator/Host IDs must be exactly 1 and 2 on both nodes.
-  ids="$(extract_section "$snap" PFSYNC_IDS PFSYNC_IF | tr 'A-F' 'a-f' |
-    grep -E '^[0-9a-f]{8}$' | sort -u | tr '\n' ' ')"
-  if [[ "$ids" == "00000001 00000002 " ]]; then
-    pass "$label pfsync Creator IDs 1 and 2"
+  if [[ "$PFSYNC_MODE" == "off" ]]; then
+    sec="$(extract_section "$snap" HASYNC END)"
+    if [[ "$(tr -d '[:space:]' <<<"$sec")" == "off" ]]; then
+      pass "$label pfsync disabled in config"
+    else
+      fail "$label pfsync config is not disabled (expected hasync/pfsyncenabled off; got '${sec:-missing}')"
+    fi
+    sec="$(extract_section "$snap" PFSYNC_IF HASYNC)"
+    if grep -Eq 'syncdev:' <<<"$sec"; then
+      fail "$label pfsync0 is still active (syncdev present; expected pfsync off): $(tr '\n' ' ' <<<"$sec")"
+    else
+      pass "$label pfsync0 inactive (no syncdev; pfsync off)"
+    fi
   else
-    fail "$label pfsync Creator IDs are '${ids:-missing}' (expected 00000001 and 00000002)"
-  fi
+    # pfsync Creator/Host IDs must be exactly 1 and 2 on both nodes.
+    ids="$(extract_section "$snap" PFSYNC_IDS PFSYNC_IF | tr 'A-F' 'a-f' |
+      grep -E '^[0-9a-f]{8}$' | sort -u | tr '\n' ' ')"
+    if [[ "$ids" == "00000001 00000002 " ]]; then
+      pass "$label pfsync Creator IDs 1 and 2"
+    else
+      fail "$label pfsync Creator IDs are '${ids:-missing}' (expected 00000001 and 00000002)"
+    fi
 
-  sec="$(extract_section "$snap" PFSYNC_IF KEA)"
-  if grep -Eq 'syncdev:[[:space:]]*vtnet2' <<<"$sec" &&
-     grep -Eq "syncpeer:[[:space:]]*${peer_ip//./\\.}([[:space:]]|$)" <<<"$sec" &&
-     grep -Eq 'syncok:[[:space:]]*1([[:space:]]|$)' <<<"$sec"; then
-    pass "$label pfsync0 syncdev vtnet2 syncpeer $peer_ip syncok 1"
-  else
-    fail "$label pfsync0 not healthy (need syncdev vtnet2, syncpeer $peer_ip, syncok 1): $(tr '\n' ' ' <<<"$sec")"
+    sec="$(extract_section "$snap" PFSYNC_IF KEA)"
+    if grep -Eq 'syncdev:[[:space:]]*vtnet2' <<<"$sec" &&
+       grep -Eq "syncpeer:[[:space:]]*${peer_ip//./\\.}([[:space:]]|$)" <<<"$sec" &&
+       grep -Eq 'syncok:[[:space:]]*1([[:space:]]|$)' <<<"$sec"; then
+      pass "$label pfsync0 syncdev vtnet2 syncpeer $peer_ip syncok 1"
+    else
+      fail "$label pfsync0 not healthy (need syncdev vtnet2, syncpeer $peer_ip, syncok 1): $(tr '\n' ' ' <<<"$sec")"
+    fi
   fi
 
   sec="$(extract_section "$snap" KEA SOCK)"
