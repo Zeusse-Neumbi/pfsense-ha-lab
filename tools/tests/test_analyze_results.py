@@ -45,12 +45,45 @@ class TestAnalyzeResults(unittest.TestCase):
             self._main("--raw-dir", str(self.raw), "--out-dir", str(self.out)), 0)
         return json.loads((self.out / "summary.json").read_text())
 
+    def _e04_run(self, run_id, cell, *, ssh, iperf, ticks, max_gap,
+                 states_before, states_failover, outcome, expected,
+                 iperf_bytes, iperf_retransmits, gap):
+        snapshot = {"pfsync-on": "services-ready",
+                    "pfsync-off": "services-ready-pfsync-off"}[cell]
+        self._summary(run_id, "E04", (
+            f"run_id={run_id} cell={cell} snapshot={snapshot}\n"
+            "fw2_master_after_trigger_s=3.300\n"
+            f"ssh_exit=0 ssh_timed_out=False ssh_ticks={ticks} "
+            f"ssh_max_gap_s={max_gap} ssh_survived={ssh}\n"
+            f"iperf_exit=0 iperf_timed_out=False iperf_bytes={iperf_bytes} "
+            f"iperf_retransmits={iperf_retransmits} iperf_survived={iperf}\n"
+            f"fw2_matching_states_before={states_before} "
+            f"fw2_matching_states_failover={states_failover} "
+            "fw1_matching_states_before=10\n"
+            f"lan_outage_s={gap} lost_pings=16\n"
+            f"outcome={outcome} expected={expected} "
+            f"outcome_matches={outcome == expected}\n"),
+            files={
+                "ssh-session.txt": f"ticks_received={ticks} "
+                                   f"max_gap_s={max_gap} survived={ssh}\n",
+                "iperf3.txt": f"bytes_received={iperf_bytes} "
+                              f"retransmits={iperf_retransmits} "
+                              f"survived={iperf}\n",
+                "state-table.txt": (
+                    "before_fault="
+                    + json.dumps({"fw2": {"matching": int(states_before)}})
+                    + "\nafter_failover="
+                    + json.dumps({"fw2": {"matching": int(states_failover)}})
+                    + "\n"),
+                "ping-lan.txt": "successes=275\n",
+            })
+
     def test_metrics_skips_markdown_and_readonly_guard(self):
         self._write("20260101T000001Z-e01-r01", "E01", {
             "alias-sync.txt": "create_result ok=true latency_s=1.5\n"
                               "remove_result ok=true latency_s=2.5\n",
             "run-summary.txt": "create_ok=True remove_ok=True\n"})
-        self._write("20260101T000002Z-e04-r01", "E04", {})
+        self._write("20260101T000002Z-e99-r01", "E99", {})
         self._write("20260101T000003Z-e01-r02", "E01", {})
         args = ["--raw-dir", str(self.raw), "--out-dir", str(self.out)]
         self.assertEqual(self._main(*args), 0)
@@ -58,7 +91,7 @@ class TestAnalyzeResults(unittest.TestCase):
         create = summary["experiments"]["E01"]["metrics"]["create_latency_s"]
         self.assertEqual((create["n"], create["median"]), (1, 1.5))
         reasons = " ".join(item["reason"] for item in summary["skipped"])
-        self.assertIn("no parser for experiment E04", reasons)
+        self.assertIn("no parser for experiment E99", reasons)
         self.assertIn("partial run", reasons)
         self.assertIn("## E01", (self.out / "summary.md").read_text())
         refusal = self._main("--raw-dir", str(self.raw),
@@ -80,6 +113,51 @@ class TestAnalyzeResults(unittest.TestCase):
             experiment["metrics"]["lan_failover_outage_s"]["median"], 2.92)
         self.assertTrue(experiment["runs"][0]["passed"])
         self.assertEqual(experiment["anomalies"], [])
+
+    def test_e04_pfsync_ablation_groups_flags_and_figure(self):
+        self._e04_run("20260101T000001Z-e04-r01", "pfsync-on",
+                      ssh="True", iperf="True", ticks="60", max_gap="4.354",
+                      states_before="10", states_failover="10",
+                      outcome="survived", expected="survived",
+                      iperf_bytes="150077440", iperf_retransmits="141",
+                      gap="3.336")
+        self._e04_run("20260101T000002Z-e04-r06", "pfsync-off",
+                      ssh="False", iperf="False", ticks="12", max_gap="31.000",
+                      states_before="10", states_failover="0",
+                      outcome="broken", expected="broken",
+                      iperf_bytes="0", iperf_retransmits="None",
+                      gap="3.500")
+        self._e04_run("20260101T000003Z-e04-r07", "pfsync-off",
+                      ssh="True", iperf="False", ticks="30", max_gap="20.000",
+                      states_before="10", states_failover="4",
+                      outcome="ambiguous", expected="broken",
+                      iperf_bytes="1048576", iperf_retransmits="12",
+                      gap="3.400")
+        experiment = self._analyse()["experiments"]["E04"]
+        self.assertEqual(sorted(experiment["groups"]),
+                         ["pfsync-off", "pfsync-on"])
+        on = experiment["groups"]["pfsync-on"]
+        self.assertEqual(on["n_runs"], 1)
+        self.assertEqual(
+            on["metrics"]["fw2_matching_states_failover"]["median"], 10)
+        self.assertEqual(on["flags"]["ssh_survived"], {"true": 1, "n": 1})
+        off = experiment["groups"]["pfsync-off"]
+        self.assertEqual(off["flags"]["ssh_survived"], {"true": 1, "n": 2})
+        self.assertEqual(off["flags"]["iperf_survived"], {"true": 0, "n": 2})
+        self.assertEqual(off["flags"]["outcome_matches"], {"true": 1, "n": 2})
+        runs = experiment["runs"]
+        self.assertEqual([run["passed"] for run in runs],
+                         [True, True, False])
+        self.assertNotIn("iperf_retransmits", runs[1]["values"])
+        self.assertIn("outcome_matches=False", " ".join(runs[2]["anomalies"]))
+        self.assertEqual(runs[2]["fields"]["outcome"], "ambiguous")
+        markdown = (self.out / "summary.md").read_text()
+        self.assertIn("## E04", markdown)
+        self.assertIn("### pfsync-off", markdown)
+        if importlib.util.find_spec("matplotlib") is not None:
+            figure = self.out / "e04_pfsync_ablation.png"
+            self.assertTrue(figure.is_file())
+            self.assertGreater(figure.stat().st_size, 0)
 
     def test_e05_groups_runs_per_cell(self):
         for run_id, cell, lan in (
