@@ -193,22 +193,28 @@ Both nodes run pfSense CE 2.9.2-RELEASE on FreeBSD 16.0-CURRENT, with Kea DHCPv4
 
 ## 5. Results
 
-> Every number comes from `results/raw/<run-id>/` artefacts (`metadata.json`, logs, pcaps), and each row lists its run-ids. E08 is the stretch study, run last.
+> **How to read this section.** Every number comes from `results/raw/<run-id>/` (`metadata.json`, logs, pcaps). Each subsection gives the setup, the measured evidence, the verdict and the figure; full run-id ranges are listed in Appendix C. E08 is the stretch study, run last.
 
-| Exp. | Hypothesis | Runs (run-ids) | Main metric: median / IQR / min / max | Verdict |
-|---|---|---|---|---|
-| E01 | H0-baseline | `20261217T123100Z-e01-r01` … `20261217T123735Z-e01-r05` | Alias sync create / remove: 1.609 / 0.010 / 1.592 / 1.740 s; 1.509 / 0.113 / 1.439 / 1.611 s | Supported (5/5) |
-| E02 | H1 | `20261217T125547Z-e02-r01` … `20261217T130314Z-e02-r10` | Ping outage failover / failback: 0.000 / 0.000 / 0.000 / 0.000 s; 0.000 / 0.000 / 0.000 / 0.000 s. FW2→MASTER 1.093 / 0.412 / 0.421 / 1.601 s; FW1→MASTER 1.389 / 1.335 / 0.532 / 2.034 s | Supported (10/10) |
-| E03 | H1 | `20261217T130754Z-e03-r01` … `20261217T132159Z-e03-r10` | Ping outage LAN / WAN: 2.920 / 0.364 / 2.505 / 3.336 s; 3.025 / 0.364 / 2.503 / 3.336 s. Failback 0.000 s in all runs. FW2→MASTER 3.066 / 0.475 / 2.722 / 3.449 s; boot→MASTER 41.452 / 1.977 / 40.379 / 47.863 s | Supported (10/10) |
-| E04 | H2 | ON `20261218T002418Z-e04-r01` … `20261218T003439Z-e04-r05`; OFF `20261218T004335Z-e04-r03` … `20261218T010013Z-e04-r02` | ON: SSH 5/5 + iperf3 5/5 survived, FW2 10 states before/after; LAN outage 2.712 / 0.001 / 2.712 / 3.336 s; takeover 2.984 / 0.059 / 2.715 / 3.384 s. OFF: SSH 0/5 + iperf3 0/5 broken, FW2 0 states before/after; LAN outage 2.921 / 0.414 / 2.526 / 3.336 s; takeover 3.066 / 0.318 / 2.826 / 3.595 s | Supported (5/5 ON survive, 5/5 OFF break) |
-| E05 | H4 | 15 runs: lan-down `20261217T132500Z-e05-r01` … `20261217T133500Z-e05-r05`; wan-down `20261217T133741Z-e05-r01` … `20261217T134714Z-e05-r05`; sync-down `20261217T135236Z-e05-r01` … `20261217T140250Z-e05-r05` | LAN-down: FW2 MASTER both VIPs 5/5, FW1 demotion 240, LAN outage 3.127 / 0.623 / 2.711 / 3.336 s. WAN-down: only WAN VIP moves, demotion 0 (1 s transient 240), WAN outage 2.712 / 0.417 / 2.503 / 3.128 s. SYNC-down: no VIP moves, demotion 0, no ping loss | Partial: H4 supported for LAN and SYNC, falsified for WAN-down |
-| E06 | H6 | 10 runs: control `20261217T141337Z-e06-r01` … `20261217T141958Z-e06-r05`; fault `20261217T142134Z-e06-r01` … `20261217T143626Z-e06-r05` | Control time-to-lease 0.575 / 0.029 / 0.571 / 1.177 s; fault time from power-off 62.253 / 1.231 / 61.058 / 63.092 s (21–24 probe attempts) | Supported (10/10) |
-| E07 | H7 | 7 runs: main `20261217T171511Z-e07-r01` … `20261217T172330Z-e07-r05`; negative controls `20261217T173216Z-e07-r06` (superseded) and `20261217T182812Z-e07-r07` | VIP HTTP outage at failover 3.155 / 0.038 / 3.078 / 3.227 s; 21 successes + 1 failure while FW1 off (5/5); negative control r07: physical-IP URL 0 successes / 21 failures while off | Supported (5/5 main; negative control as predicted) |
-| E08 | H8 | 25 runs: A `20261217T174409Z-e08-r01` … `20261217T175725Z-e08-r10`; B `20261217T180140Z-e08-r01` … `20261217T181545Z-e08-r10`; C `20261217T181954Z-e08-r01` … `20261217T182536Z-e08-r05` | Failover outage A/B/C: 2.817 / 0.416 / 2.504 / 3.336 s; 5.207 / 0.394 / 4.375 / 5.832 s; 3.336 / 0.207 / 3.128 / 3.752 s. Heartbeat A/B/C: 0.967 / 0.500 / 0.717 per s | Supported for A→B scaling and heartbeat halving; C quantified (takeover +0.30 s) |
+| Exp. | Question / hypothesis | Headline result | Verdict |
+|---|---|---|---|
+| E01 | Baseline steady state and XMLRPC sync (H0-baseline) | Alias create 1.609 s / remove 1.509 s median; CARP/pfsync/Kea healthy; 5/5 pass | Baseline satisfied |
+| E02 | Planned failover in maintenance mode (H1) | 0.000 s ping outage at 0.2 s sampling; FW2→MASTER 1.093 s; failback 0.000 s; 10/10 pass | Supported |
+| E03 | Unplanned power loss: `virsh destroy fw1` (H1) | LAN / WAN outage 2.920 / 3.025 s median; FW2 takeover 3.066 s; failback 0.000 s; boot→MASTER 41.452 s; 10/10 pass | Supported |
+| E04 | pfsync ON vs OFF ablation (H2) | ON 5/5: SSH 60/60 ticks + iperf3 complete (150,077,440 B), FW2 10 states; OFF 5/5: both break, FW2 0 states; VIP fails over in both | Supported (ON 5/5 survive, OFF 5/5 break) |
+| E05 | Link loss on LAN, WAN or SYNC (H4) | LAN-down moves both VIPs (FW1 demotion 240); WAN-down moves WAN VIP only (LAN stays on FW1); SYNC-down freezes replication, no VIP move | Partial: supported for LAN/SYNC, falsified for WAN-down |
+| E06 | Kea DHCP HA lease across FW1 power-off (H6) | Control lease 0.575 s median; fault lease from FW2 62.253 s median (partner-down ≈60 s; 21–24 probes) | Supported (10/10) |
+| E07 | WAN VIP port-forward continuity (H7) | VIP-bound HTTP outage 3.155 s median; 21 successes + 1 failure while FW1 off (5/5); physical-IP control 0 successes / 21 failures | Supported (5/5 main; negative control as predicted) |
+| E08 | CARP timing profiles A / B / C (H8) | Outage medians 2.817 / 5.207 / 3.336 s; takeover 3.103 / 5.541 / 3.400 s; heartbeat 0.967 / 0.500 / 0.717 per s | Supported for A→B scaling; small skew effect quantified |
 
 ### 5.1 E01 — Baseline steady state and XMLRPC alias sync
 
-Hypothesis H0-baseline; n=5; runs `20261217T123100Z-e01-r01` … `20261217T123735Z-e01-r05`. Creating alias `LAB_E01` on FW1 took a median 1.609 s to appear on FW2 (IQR 0.010, min 1.592, max 1.740); removing it took 1.509 s (IQR 0.113, min 1.439, max 1.611). All ten operations are well under the 10 s protocol limit. CARP roles were unchanged in every run (FW1 MASTER / FW2 BACKUP on VHID1 and VHID2 before and after), pfsync showed creator IDs 1 and 2 on both nodes, and Kea stayed active: 5/5 pass, no anomaly. The latency is not instantaneous: in r01 the local PHP apply returned after 0.245 s, and FW2 only showed the alias 1.365 s later, so most of the delay sits in the XMLRPC sync/apply path on the secondary.
+Hypothesis H0-baseline; n=5; runs `20261217T123100Z-e01-r01` … `20261217T123735Z-e01-r05`. Each run creates alias `LAB_E01` on FW1, times its appearance on FW2, then removes it.
+
+- **Latency:** create 1.609 s median (IQR 0.010, min 1.592, max 1.740); remove 1.509 s (IQR 0.113, min 1.439, max 1.611) — all ten operations stay well below the 10 s protocol limit.
+- **Where the delay sits:** in r01 the local PHP apply returned after 0.245 s and FW2 showed the alias 1.365 s later, so most of the delay is the XMLRPC sync/apply path on the secondary.
+- **Stability:** CARP roles (FW1 MASTER / FW2 BACKUP on VHID1–2), pfsync Creator IDs 1 and 2 and Kea stayed healthy; 5/5 runs pass, no anomaly.
+
+> **Verdict — baseline satisfied (5/5).** XMLRPC configuration sync is fast enough for maintenance workflows; every later experiment starts from this stable state.
 
 ![Figure 1](../figures/e01_sync_latency.png)
 
@@ -216,7 +222,13 @@ Hypothesis H0-baseline; n=5; runs `20261217T123100Z-e01-r01` … `20261217T12373
 
 ### 5.2 E02 — Planned failover (maintenance mode)
 
-Hypothesis H1; n=10; runs `20261217T125547Z-e02-r01` … `20261217T130314Z-e02-r10`; timestamped pings from the client to the LAN VIP at 0.2 s. Ping outage was 0.000 s in every run for both failover and failback (median/IQR/min/max all 0, zero lost pings). FW2 reached MASTER after the trigger in a median 1.093 s (IQR 0.412, min 0.421, max 1.601) and FW1 reclaimed MASTER in 1.389 s (IQR 1.335, min 0.532, max 2.034). Web new-connection probes and VIP TCP/53 probes had zero failures and final roles were valid in 10/10 runs: H1 is supported, 10/10 pass. The zero-loss result is a statement at the 0.2 s sampling resolution, not proof of a zero-duration interruption: no blackout longer than one ping interval was observed, while the role-transition figures are control-plane times measured from the trigger.
+Hypothesis H1; n=10; runs `20261217T125547Z-e02-r01` … `20261217T130314Z-e02-r10`. Maintenance mode enters and leaves on FW1; pings to the LAN VIP run at 0.2 s with new-connection web and VIP TCP/53 probes.
+
+- **Availability:** 0.000 s ping outage at failover and failback in every run (zero lost pings); web and VIP TCP/53 probes had zero failures.
+- **Control plane:** FW2→MASTER 1.093 s median (IQR 0.412, min 0.421, max 1.601); FW1 reclaims MASTER in 1.389 s (IQR 1.335, min 0.532, max 2.034); final roles valid 10/10.
+- **Reading the zero:** zero loss holds at 0.2 s sampling — no blackout longer than one ping interval was observed; role times are control-plane times from the trigger.
+
+> **Verdict — H1 supported (10/10).** Planned maintenance is transparent to the data plane at 0.2 s resolution.
 
 ![Figure 2](../figures/e02_failover_outage.png)
 
@@ -224,7 +236,13 @@ Hypothesis H1; n=10; runs `20261217T125547Z-e02-r01` … `20261217T130314Z-e02-r
 
 ### 5.3 E03 — Unplanned failover (power loss)
 
-Hypothesis H1; n=10; runs `20261217T130754Z-e03-r01` … `20261217T132159Z-e03-r10`; `virsh destroy fw1`, then `virsh start fw1`. LAN VIP outage was a median 2.920 s (IQR 0.364, min 2.505, max 3.336) and WAN VIP outage 3.025 s (IQR 0.364, min 2.503, max 3.336), i.e. 12–16 lost pings per direction; failback/preemption lost no ping in any run (0.000 s). FW2 took over after a median 3.066 s (IQR 0.475, min 2.722, max 3.449), while FW1 needed a median 41.452 s from boot to MASTER (IQR 1.977, min 40.379, max 47.863). Demotion was back to 0 on both nodes after the return, no double-MASTER was recorded, and 10/10 runs pass. The E03 protocol accepts ≤5 s outage on power-off and ≤3 s on return; both hold (failback 0.000 s; the LAN failover median 2.920 s is also within 3 s). Unlike planned failover, power loss causes a real ~3 s outage because the backup must miss the advertisements (advbase 1 s) before promoting; the ~41 s boot-to-MASTER is dominated by the FreeBSD boot and service start, not by CARP.
+Hypothesis H1; n=10; runs `20261217T130754Z-e03-r01` … `20261217T132159Z-e03-r10`. Fault `virsh destroy fw1`, then `virsh start fw1`; pings at 0.2 s.
+
+- **Outage:** LAN VIP 2.920 s median (IQR 0.364, min 2.505, max 3.336) and WAN VIP 3.025 s (IQR 0.364, min 2.503, max 3.336), i.e. 12–16 lost pings per direction; the protocol accepts ≤5 s.
+- **Takeover and return:** FW2→MASTER 3.066 s median (IQR 0.475, min 2.722, max 3.449); failback/preemption lost no pings (0.000 s, ≤3 s criterion) and demotion returned to 0 on both nodes; no double-MASTER; 10/10 pass.
+- **Why the cost:** power loss costs ~3 s because the backup must miss advertisements (advbase 1 s) before promoting. FW1's boot→MASTER 41.452 s median (IQR 1.977, 40.379–47.863) is FreeBSD boot and service start, not a data-plane outage: FW2 serves the VIPs meanwhile.
+
+> **Verdict — H1 supported (10/10).** Unplanned power loss costs a real ~3 s outage; beyond that wait the VIP is never unreachable.
 
 ![Figure 3](../figures/e03_failover_outage.png)
 
@@ -232,12 +250,18 @@ Hypothesis H1; n=10; runs `20261217T130754Z-e03-r01` … `20261217T132159Z-e03-r
 
 ### 5.4 E04 — pfsync ablation (stateful failover)
 
-Hypothesis H2; n=5 per cell, 10 runs executed on 2026-12-18. Each cell restores its snapshot, passes the steady-state gate, then runs an SSH tick loop (one command per second, 60 ticks) and an iperf3 TCP stream (`-t 60 -b 20M -J`) from `client` (10.10.20.100) through the firewall VIPs/NAT to the optional `lab-e04-server` (10.10.10.102) on `lab-cloud`; FW1 is powered off mid-session and kept off for the rest of the stream, and the server is restarted and both snapshots are restored and gated before every run. The ON cell uses `services-ready`; the OFF cell uses the derived `services-ready-pfsync-off` snapshot (hasync/pfsync disabled, pfsync0 inactive, gate run with `STEADY_STATE_PFSYNC=off`). The 20 Mbit/s cap is an adaptation to protect the virtualised host, not a link property.
+Hypothesis H2; n=5 per cell, 10 runs executed on 2026-12-18. Each run restores its snapshot and passes the gate, then starts a 1 s SSH tick loop (60 ticks) and a 60 s iperf3 TCP stream (`-t 60 -b 20M -J`) from `client` (10.10.20.100) through firewall VIPs/NAT to `lab-e04-server` (10.10.10.102) on `lab-cloud`. FW1 is powered off mid-session and kept off for the rest of the stream. ON uses `services-ready`; OFF uses the derived `services-ready-pfsync-off` snapshot (pfsync disabled, gate with `STEADY_STATE_PFSYNC=off`). The 20 Mbit/s cap protects the virtualised host; it is not a link property.
 
-- **ON** (`20261218T002418Z-e04-r01` … `20261218T003439Z-e04-r05`): SSH survived 5/5 (60/60 ticks, exit 0; max tick gap 4.327–4.390 s, median 4.385, IQR 0.035) and iperf3 completed 5/5 (150,077,440 bytes in every run; 97–141 retransmits, median 116). FW2 held 10 matching NAT/filter states for the server before the fault and 10 after failover. LAN VIP outage was a median 2.712 s (IQR 0.001, min 2.712, max 3.336) and FW2 takeover a median 2.984 s (IQR 0.059, min 2.715, max 3.384).
-- **OFF** (`20261218T004335Z-e04-r03` … `20261218T010013Z-e04-r02`; chronological span, repetition order r03–r05 then r01–r02): SSH broke 5/5 (exit 255 after 6 ticks) and iperf3 broke 5/5 (killed at the 95 s timeout, exit −9, no bytes or completion). FW2 had 0 matching states before and 0 after failover, while FW1 held 10 before being powered off. LAN VIP outage was a median 2.921 s (IQR 0.414, min 2.526, max 3.336) and FW2 takeover a median 3.066 s (IQR 0.318, min 2.826, max 3.595).
+- **ON — sessions survived (5/5).** SSH completed 60/60 ticks (exit 0; max tick gap 4.327–4.390 s, median 4.385, IQR 0.035); iperf3 completed 5/5 (150,077,440 bytes each; 97–141 retransmits, median 116).
+- **ON — state present on FW2.** 10 matching NAT/filter states before the fault and 10 after failover.
+- **ON — VIP timeline.** LAN outage 2.712 s median (IQR 0.001, 2.712–3.336); FW2 takeover 2.984 s median (IQR 0.059, 2.715–3.384). Runs `20261218T002418Z-e04-r01` … `20261218T003439Z-e04-r05`.
+- **OFF — sessions broke (5/5).** SSH exited 255 after 6 ticks; iperf3 was killed at the 95 s timeout (exit −9, no bytes or final JSON).
+- **OFF — no state on FW2.** 0 matching states before and after failover, while FW1 held 10 before being powered off.
+- **OFF — VIP timeline.** LAN outage 2.921 s median (IQR 0.414, 2.526–3.336); FW2 takeover 3.066 s median (IQR 0.318, 2.826–3.595). Runs `20261218T004335Z-e04-r03` … `20261218T010013Z-e04-r02` (chronological span; repetition order r03–r05 then r01–r02).
 
-The VIP failed over in both cells at a similar cost, but only the pfsync-enabled pair carried the state: ON FW2 already held the 10 server-flow states and both sessions continued across a ~4.4 s SSH tick gap with iperf3 retransmissions, while OFF FW2 had no state for the server and both sessions broke. H2 is supported: ON survived ≥4/5 (5/5) and OFF broke ≥4/5 (5/5).
+The VIP failed over in both cells at a similar cost, but only the pfsync-enabled pair carried the state. With ON, FW2 already held the 10 server-flow states and both sessions continued across a ~4.4 s SSH tick gap with iperf3 retransmissions; with OFF, FW2 had no state for the server and both sessions broke.
+
+> **Verdict — H2 supported (5/5 ON survive; 5/5 OFF break).** CARP moves the address, but pfsync is what lets the backup adopt established flows.
 
 ![Figure 4](../figures/e04_pfsync_ablation.png)
 
