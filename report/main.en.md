@@ -331,57 +331,94 @@ Failback outage was 0.000 s in every run (10/10, 10/10, 5/5) and all 25 runs pas
 
 ## 6. Discussion
 
-Framing only; the measured values are in Section 5.
+This section interprets the measured values; all numbers come from §5.
 
 ### 6.1 Planned vs unplanned failover (E02 vs E03)
 
-Planned failover should be at least as fast and more deterministic than power loss: maintenance mode demotes FW1 immediately, whereas power-off must wait for advertisement loss. The distributions in Section 5 support this on the data plane: E02 lost no ping at all, while E03 left the VIP unreachable for a median 2.920 s (LAN) / 3.025 s (WAN). Takeover by FW2 was faster after maintenance (median 1.093 s) than after power-off (3.066 s) with a similar spread (IQR 0.412 vs 0.475 s). The return path differs structurally: under maintenance FW1 reclaims MASTER in a median 1.389 s (IQR 1.335 s), whereas after a power cycle the failback ping outage is zero but FW1 needs a median 41.452 s just to boot back to MASTER. E02 is therefore faster in takeover; the ~41 s in E03 is reboot cost, not a data-plane outage (the VIP stays reachable through FW2). E08 profile A applies the same power-off fault under the baseline timing and reproduces this picture (median outage 2.817 s, takeover 3.103 s; §5.8), while profile B shows that doubling advbase roughly doubles the detection cost.
+**Data plane.** Planned failover should be at least as fast and more deterministic than power loss: maintenance mode demotes FW1 immediately, whereas power-off must wait for advertisement loss. E02 lost no ping at all, while E03 left the VIP unreachable for a median 2.920 s (LAN) / 3.025 s (WAN).
+
+**Control plane and return.** Takeover by FW2 was faster after maintenance (median 1.093 s) than after power-off (3.066 s) with a similar spread (IQR 0.412 vs 0.475 s). The return path differs structurally: under maintenance FW1 reclaims MASTER in a median 1.389 s (IQR 1.335 s), whereas after a power cycle the failback ping outage is zero but FW1 needs a median 41.452 s just to boot back to MASTER. E02 is therefore faster in takeover; the ~41 s in E03 is reboot cost, not a data-plane outage, because the VIP stays reachable through FW2.
+
+**Consistency with E08.** Profile A applies the same power-off fault under the baseline timing and reproduces this picture (median outage 2.817 s, takeover 3.103 s; §5.8), while profile B shows that doubling advbase roughly doubles the detection cost.
 
 ### 6.2 What pfsync buys (E04)
 
-H2 predicts that without pfsync an established session breaks even though CARP still fails over. E04 measures exactly that split: the LAN VIP failed over in both cells at a similar cost (~2.7–3.1 s median outage, ~3 s takeover), so CARP alone moved the address; but only the pfsync-enabled pair carried the state. With pfsync ON, FW2 held the same 10 NAT/filter states for the server before and after FW1 power-off, the SSH tick loop kept running (60/60 ticks) across a ~4.4 s gap and the iperf3 stream completed with 97–141 retransmits. With pfsync OFF, FW2 held 0 matching states, and both the SSH session (exit 255 after 6 ticks) and the iperf3 stream (killed at the 95 s timeout, no final JSON) broke. Session survival is therefore not free with CARP: pfsync is what lets the backup adopt established flows, and the retransmissions show the cost even when it does. E04's ON outage is consistent with E03's power-loss outage.
+**CARP alone moves only the address.** H2 predicts that without pfsync an established session breaks even though CARP still fails over. E04 measures exactly that split: the LAN VIP failed over in both cells at a similar cost (~2.7–3.1 s median outage, ~3 s takeover), but only the pfsync-enabled pair carried the state.
+
+**pfsync carries the state — at a cost.** With pfsync ON, FW2 held the same 10 NAT/filter states for the server before and after FW1 power-off, the SSH tick loop kept running (60/60 ticks) across a ~4.4 s gap and the iperf3 stream completed with 97–141 retransmits. With pfsync OFF, FW2 held 0 matching states, and both the SSH session (exit 255 after 6 ticks) and the iperf3 stream (killed at the 95 s timeout, no final JSON) broke. Session survival is therefore not free with CARP: pfsync is what lets the backup adopt established flows, and the retransmissions show the cost even when it does. E04's ON outage is consistent with E03's power-loss outage.
 
 ### 6.3 Failure location (E05)
 
-H4 predicts that LAN or WAN loss demotes FW1 so all VIPs move, while SYNC loss leaves the VIPs in place but freezes replication and creates a stale backup. The per-VIP transitions and demotion values in Section 5 show a split verdict. LAN-down behaves as predicted (FW2 MASTER on both VIPs 5/5, FW1 demotion 240). WAN-down falsifies the "all VIPs follow" half: only WAN VHID2 moved, and FW1 kept LAN VHID1 with sustained demotion 0 after a ~1 s transient at demotion 240. SYNC-down confirms the stale-backup half: no VIP moved and demotion stayed 0, while an alias created on FW1 never reached FW2 during the cut; after the link returned, the next FW1 save propagated both the missed alias and a new one, so staleness self-heals only on the next configuration write. Post-recovery CARP/pfsync behaviour was not always clean (see §5.5 and §7).
+**LAN-down and SYNC-down behave as predicted.** H4 expects LAN or WAN loss to demote FW1 so all VIPs move, and SYNC loss to leave the VIPs in place while freezing replication. LAN-down confirms the first pattern (FW2 MASTER on both VIPs 5/5, FW1 demotion 240). SYNC-down confirms the stale-backup half: no VIP moved and demotion stayed 0, while an alias created on FW1 never reached FW2 during the cut; after the link returned, the next FW1 save propagated both the missed alias and a new one, so staleness self-heals only on the next configuration write.
+
+**WAN-down splits the hypothesis.** Only WAN VHID2 moved; FW1 kept LAN VHID1 with sustained demotion 0 after a ~1 s transient at demotion 240. This falsifies the "all VIPs follow" half of H4 for WAN loss.
+
+**Recovery is not always clean.** Post-recovery CARP/pfsync behaviour was not always clean (see §5.5 and §7).
 
 ### 6.4 Timing knob economics (E08)
 
-H8 predicts that outage scales with advbase and that heartbeat chatter halves from profile A to B, while skew on the primary mainly controls preemption rather than backup detection. The E08 distributions support the first two claims: doubling advbase from 1 to 2 raised the median failover outage from 2.817 s to 5.207 s (×1.85, +2.39 s) and FW2 takeover from 3.103 s to 5.541 s, while the measured advertisement rate fell from 0.967/s to 0.500/s (ratio 0.517; nominally half, the excess comes from the 60 s capture boundary). The skew claim needs qualification: profile C (advbase 1, FW1 skew 100 / FW2 200) showed 1.399 s advertisement spacing at the primary (advbase 1 + 100/256 ≈ 1.391 s) and a median takeover of 3.400 s, +0.30 s (~10%) over A with a +0.52 s outage increase. Skew on the primary therefore does delay backup detection measurably, because it lengthens the primary's advertisement period, but the effect is small next to the advbase effect (~+2.44 s takeover for B). Preemption itself was not separately manipulated (FW1 always returned after reboot), so H8's preemption half remains unmeasured.
+**advbase scales outage and chatter as expected.** H8 predicts that outage scales with advbase and that heartbeat chatter halves from profile A to B. Doubling advbase from 1 to 2 raised the median failover outage from 2.817 s to 5.207 s (×1.85, +2.39 s) and FW2 takeover from 3.103 s to 5.541 s, while the measured advertisement rate fell from 0.967/s to 0.500/s (ratio 0.517; nominally half, the excess comes from the 60 s capture boundary).
+
+**Skew is a smaller but measurable knob.** Profile C (advbase 1, FW1 skew 100 / FW2 200) showed 1.399 s advertisement spacing at the primary (advbase 1 + 100/256 ≈ 1.391 s) and a median takeover of 3.400 s, +0.30 s (~10%) over A with a +0.52 s outage increase. Skew on the primary therefore does delay backup detection measurably, because it lengthens the primary's advertisement period, but the effect is small next to the advbase effect (~+2.44 s takeover for B).
+
+**What remains unmeasured.** Preemption itself was not separately manipulated (FW1 always returned after reboot), so H8's preemption half remains unmeasured.
 
 ## 7. Limitations and validity
 
-- **Internal validity:** single KVM host, virtual timing, small samples (n=5/10), 0.2 s ping granularity, and operator-timed faults. Mitigations: the steady-state gate, a pre-registered protocol, snapshot resets and distribution reporting.
+The results hold inside the following validity envelope. Where possible, each limitation is paired with the mitigation already built into the protocol.
+
+### 7.1 Internal, external and construct validity
+
+- **Internal validity:** single KVM host, virtual timing, small samples (n=5/10), 0.2 s ping granularity and operator-timed faults. Mitigations: the steady-state gate, a pre-registered protocol, snapshot resets and distribution reporting.
 - **External validity:** KVM/libvirt bridges rather than VirtualBox, container satellites rather than Windows/AD/Elastic VMs (accepted deviations D1/D2), double NAT on the WAN path, and no physical switch, ISP or power failure. Conclusions apply to this topology and version pair.
 - **Construct validity:** the LAN-VIP ping measures reachability, not application success; E04 measures statefulness only through one SSH session and one iperf3 stream via a single server, so it shows that state survived, not that every application would.
-- **E04 ablation limits:** one server (`lab-e04-server`, 10.10.10.102) and one SSH + iperf3 pair per run; the 20 Mbit/s iperf3 cap is an adaptation to protect the virtualised host, not a link property; OFF iperf3 is classified by the 95 s timeout/kill with no final JSON, and SSH breakage by exit code/timeout; the state table is filtered to the server IP and sampled only before and after failover; FW1 stayed off for the rest of the stream, so reboot cost is not involved; n=5 per cell. ON runs still retransmitted 97–141 segments, so survival is not lossless.
-- **Sampling resolution:** 0.2 s pings cannot see sub-interval blackouts, so E02's zero-loss result is an upper bound (<0.2 s), not proof of a zero-duration interruption; role timelines mix 1 s-resolution logger transitions with periodic state polls, and the final roles are one snapshot, so brief transitions (e.g. the VHID1 demote/reclaim in WAN-down) appear only as isolated samples. E07 samples HTTP at ~1 s (r07's negative control uses parallel 1 req/s loops with a baseline interval median/max of 1.0 s), so its outage window is likewise resolved to about a second, and E06 observes the Kea partner-down wait through discrete DHCP attempts, so the instant Kea becomes ready is bracketed by attempts. E08's heartbeat rate comes from a single 60 s idle capture per profile (n=1), and its role-flap check covers 60 one-second polls in that window only.
+
+### 7.2 E04 ablation limits
+
+One server (`lab-e04-server`, 10.10.10.102) and one SSH + iperf3 pair per run; the 20 Mbit/s iperf3 cap is an adaptation to protect the virtualised host, not a link property; OFF iperf3 is classified by the 95 s timeout/kill with no final JSON, and SSH breakage by exit code/timeout; the state table is filtered to the server IP and sampled only before and after failover; FW1 stayed off for the rest of the stream, so reboot cost is not involved; n=5 per cell. ON runs still retransmitted 97–141 segments, so survival is not lossless.
+
+### 7.3 Sampling resolution and coverage
+
+- **Resolution:** 0.2 s pings cannot see sub-interval blackouts, so E02's zero-loss result is an upper bound (<0.2 s), not proof of a zero-duration interruption; role timelines mix 1 s-resolution logger transitions with periodic state polls, and final roles are one snapshot, so brief transitions (e.g. the VHID1 demote/reclaim in WAN-down) appear only as isolated samples; E07 samples HTTP at ~1 s (r07's negative control uses parallel 1 req/s loops with a baseline interval median/max of 1.0 s), so its outage window is resolved to about a second; E06 observes the Kea partner-down wait through discrete DHCP attempts, so the instant Kea becomes ready is bracketed by attempts.
+- **Coverage of secondary metrics:** E08's heartbeat rate comes from a single 60 s idle capture per profile (n=1), and its role-flap check covers 60 one-second polls in that window only.
+
+### 7.4 Anomalies and negative controls
+
 - **Post-recovery anomalies:** in LAN-down r04, FW1's pfsync `syncok` stayed 0 after the link returned (persisted >60 s; the pair was restored from the snapshot before the next run), and the final role snapshot was valid in only 2/5 LAN-down runs because CARP was still re-converging. Recovery is therefore not always self-healing inside the run window.
 - **Falsified expectation:** WAN-down did not move the LAN VIP (sustained demotion 0), so H4's "all VIPs follow on LAN or WAN loss" holds only for LAN loss; the WAN VIP did move (2.712 s median outage).
-- **Negative control interpretation (E07):** with the port-forward bound to FW1's physical WAN IP (r07, superseding r06), the web service was reachable only while FW1 was up (4 baseline successes, then 0 successes / 21 failures during FW1 off), and the VIP URL never answered; the control contrasts binding choices, not a VIP outage under a working rule. r06 is retained unchanged but superseded.
+- **Negative control (E07):** with the port-forward bound to FW1's physical WAN IP (r07, superseding r06), the web service was reachable only while FW1 was up (4 baseline successes, then 0 successes / 21 failures during FW1 off), and the VIP URL never answered; the control contrasts binding choices, not a VIP outage under a working rule. r06 is retained unchanged but superseded.
 - **Timing profiles (E08):** each profile uses one derived snapshot lineage and one 60 s idle capture; the B/A heartbeat ratio (0.517) is a point estimate, the skew effect (+0.30 s takeover) is measured at one skew pair only (100/200), and the runs share the virtual host's timing jitter.
 
 ## 8. Conclusion
 
-The two-node cluster answers the research question within the limits of §7: at 0.2 s sampling, planned failover was transparent (E02: zero lost pings) and unplanned power loss cost a median 2.920 s LAN outage with FW2 taking over in 3.066 s (E03), so H1 is supported. H2 is supported: with pfsync ON both sessions survived FW1 power-off in 5/5 runs (FW2 held 10 matching states), while with pfsync OFF both broke in 5/5 runs (0 states) even though the VIP still failed over (E04, reinstated and run 2026-12-18). H3 is only partially evidenced: the WAN-VIP port-forward survived failover while a physical-IP binding did not (E07), and outbound NAT translates to the WAN VIP (§4.2, G6), but the outbound-NAT contrast after failover was not directly measured. H4 is split: LAN loss moved both VIPs and SYNC loss froze replication, but WAN loss left the LAN VIP on FW1, falsifying "all VIPs follow" (E05). H6 is supported: a DHCP client obtained a valid VIP-option lease from FW2 after the ~60 s Kea partner-down window (E06). H7 is supported for the VIP-bound rule (E07), and H8 is supported for advbase scaling and heartbeat halving, with a small but measurable skew penalty (E08). The laboratory itself is complete and reproducible: the pair runs CE 2.9.2 with CARP, pfsync, XMLRPC and Kea HA, and the harness enforces steady state and append-only evidence.
+The two-node cluster answers the research question within the limits of §7. At 0.2 s sampling, planned failover was transparent, and unplanned power loss cost a median 2.920 s LAN outage with FW2 taking over in 3.066 s (E03). The hypothesis scorecard:
+
+- **H1 — supported.** E02 lost no ping at 0.2 s sampling; E03 cost a median 2.920 s LAN / 3.025 s WAN outage with FW2 taking over in 3.066 s.
+- **H2 — supported.** With pfsync ON both sessions survived FW1 power-off in 5/5 runs (FW2 held 10 matching states), while with pfsync OFF both broke in 5/5 runs (0 states) even though the VIP still failed over (E04, reinstated and run 2026-12-18).
+- **H3 — partially evidenced.** The WAN-VIP port-forward survived failover while a physical-IP binding did not (E07), and outbound NAT translates to the WAN VIP (§4.2, G6), but the outbound-NAT contrast after failover was not directly measured.
+- **H4 — split.** LAN loss moved both VIPs and SYNC loss froze replication, but WAN loss left the LAN VIP on FW1, falsifying "all VIPs follow" (E05).
+- **H6 — supported.** A DHCP client obtained a valid VIP-option lease from FW2 after the ~60 s Kea partner-down window (E06).
+- **H7 — supported.** The VIP-bound port-forward survived failover and the physical-IP negative control failed as predicted (E07).
+- **H8 — supported with nuance.** advbase scaling and heartbeat halving are confirmed, with a small but measurable skew penalty; preemption was not separately measured (E08).
+- **Reproducibility — complete.** The pair runs CE 2.9.2 with CARP, pfsync, XMLRPC and Kea HA; the harness enforces steady state and append-only evidence.
 
 ## Appendices
 
-A. Runbook excerpts · B. Version inventory · C. Artifact hashes (SHA-256) · D. Glossary (EN/FR)
+A. Runbook excerpts · B. Version inventory · C. Artifact hashes and run-id index (SHA-256) · D. Glossary (EN/FR)
 
 ### A. Runbook excerpts
 
-Collection, snapshot and fault commands: `docs/en/runbooks/harness.md`, `snapshot-restore.md` and `failover.md`. The 3-minute video script/storyboard is `docs/en/runbooks/video-script.md`.
+- **Commands** (collection, snapshots, faults): `docs/en/runbooks/harness.md`, `snapshot-restore.md` and `failover.md`.
+- **Video script/storyboard (3 min):** `docs/en/runbooks/video-script.md`.
 
 ### B. Version inventory
 
-pfSense CE 2.9.2-RELEASE / FreeBSD 16.0-CURRENT; Kea DHCPv4 HA; Unbound; libvirt 10.0.0; Ubuntu 24.04.5; Docker 29.10.1; ansible-core 2.22.1; pfsensible.core 0.8.0.
+- **Software:** pfSense CE 2.9.2-RELEASE / FreeBSD 16.0-CURRENT; Kea DHCPv4 HA; Unbound; libvirt 10.0.0; Ubuntu 24.04.5; Docker 29.10.1; ansible-core 2.22.1; pfsensible.core 0.8.0.
+- **FW1/FW2 domains** (`infra/kvm/domain-fw1.xml`, `infra/kvm/domain-fw2.xml`): 1 vCPU, 2048 MiB RAM, three virtio NICs in WAN/LAN/SYNC order and a 12 GiB virtual qcow2 disk (1.69 GiB allocated; `docs/en/00-host-inventory.md`). E04 additionally uses the optional `lab-e04-server` container at `10.10.10.102` on `lab-cloud` (SSH + iperf3 endpoint; `harness/e04-server.sh`).
 
-FW1/FW2 domains (`infra/kvm/domain-fw1.xml`, `infra/kvm/domain-fw2.xml`): 1 vCPU, 2048 MiB RAM, three virtio NICs in WAN/LAN/SYNC order and a 12 GiB virtual qcow2 disk (1.69 GiB allocated; `docs/en/00-host-inventory.md`). E04 additionally uses the optional `lab-e04-server` container at `10.10.10.102` on `lab-cloud` (SSH + iperf3 endpoint; `harness/e04-server.sh`).
+### C. Artifact hashes and run-id index (SHA-256)
 
-### C. Artifact hashes (SHA-256)
-
-Per-run artefact hashes are recorded in `results/raw/<run-id>/metadata.json`; node configuration hashes are recorded there and in the build log `docs/en/03-build-log.md`, never `config.xml` contents.
+Per-run artefact hashes are recorded in `results/raw/<run-id>/metadata.json`; node configuration hashes are recorded there and in the build log `docs/en/03-build-log.md`, never `config.xml` contents. The table below is the run-id index referenced by §5.
 
 | Exp. | Runs | Run-id range(s) |
 |---|---:|---|
