@@ -1,0 +1,131 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="1152" viewBox="0 0 1120 1152" role="img" aria-labelledby="archTitle archDesc">
+<title id="archTitle">pfSense HA lab — logical architecture</title>
+<desc id="archDesc">Two pfSense VMs (FW1 primary active and FW2 secondary standby) on a Linux KVM host connected to WAN/cloud, LAN and isolated SYNC bridges. CARP virtual IPs face LAN and WAN, pfsync and Kea HA use SYNC, XMLRPC syncs configuration over LAN, and Docker macvlan containers provide services and clients.</desc>
+<defs>
+<marker id="arrowSlate" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#94a3b8"/></marker>
+<marker id="arrowGreen" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#15803d"/></marker>
+<marker id="arrowBlue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#0369a1"/></marker>
+<marker id="arrowViolet" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#6d28d9"/></marker>
+</defs>
+<rect x="0" y="0" width="1120" height="1152" rx="0" fill="#f8fafc" stroke="#f8fafc" stroke-width="0"/>
+<text x="36" y="44" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="26" font-weight="700" fill="#0f172a" text-anchor="start">pfSense HA lab — logical architecture</text>
+<text x="36" y="72" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="14" font-weight="400" fill="#475569" text-anchor="start">Two-node pfSense CE 2.9.2 pair on Linux KVM/libvirt · CARP + pfsync + XMLRPC + Kea DHCP HA</text>
+<rect x="894" y="26" width="190" height="34" rx="8" fill="#f0f9ff" stroke="#38bdf8" stroke-width="1.2"/>
+<text x="989.0" y="47.5" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#0369a1" text-anchor="middle">Subject 8 · E01–E08</text>
+<rect x="36" y="94" width="1048" height="770" rx="18" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.8"/>
+<text x="58" y="124" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="15.5" font-weight="700" fill="#0f172a" text-anchor="start">Linux host — KVM/libvirt + Docker macvlan</text>
+<text x="1062" y="124" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#475569" text-anchor="end">cloud-shim 10.10.10.1 → host NAT → Internet</text>
+<rect x="60" y="140" width="1000" height="58" rx="10" fill="#fffbeb" stroke="#f59e0b" stroke-width="1.6"/>
+<text x="76" y="165" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#b45309" text-anchor="start">WAN / cloud · br-cloud · 10.10.10.0/24</text>
+<text x="1044" y="165" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="14" font-weight="600" fill="#b45309" text-anchor="end">CARP VIP 10.10.10.254/24 · VHID 2</text>
+<text x="76" y="187" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#b45309" text-anchor="start">Docker: cloud-tester 10.10.10.100 · optional lab-e04-server 10.10.10.102 (E04)</text>
+<line x1="267.0" y1="238" x2="267.0" y2="198" stroke="#0369a1" stroke-width="2.4"/>
+<line x1="853.0" y1="238" x2="853.0" y2="198" stroke="#0369a1" stroke-width="2.4"/>
+<text x="277.0" y="228" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#0369a1" text-anchor="start">WAN</text>
+<text x="863.0" y="228" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#0369a1" text-anchor="start">WAN</text>
+<line x1="267.0" y1="590" x2="267.0" y2="636" stroke="#15803d" stroke-width="2.8"/>
+<line x1="853.0" y1="590" x2="853.0" y2="636" stroke="#94a3b8" stroke-width="2.2" stroke-dasharray="6 5"/>
+<text x="277.0" y="610" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#15803d" text-anchor="start">LAN</text>
+<text x="863.0" y="610" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#64748b" text-anchor="start">LAN · standby</text>
+<rect x="60" y="636" width="1000" height="58" rx="10" fill="#f0fdf4" stroke="#22c55e" stroke-width="1.6"/>
+<text x="76" y="661" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#15803d" text-anchor="start">LAN · br-lan · 10.10.20.0/24</text>
+<text x="1044" y="661" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="14" font-weight="600" fill="#15803d" text-anchor="end">CARP VIP 10.10.20.254/24 · VHID 1 · DHCP .150–.199</text>
+<text x="76" y="683" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#15803d" text-anchor="start">Clients use 10.10.20.254 as gateway + DNS · outbound NAT translates to 10.10.10.254</text>
+<rect x="62" y="238" width="410" height="352" rx="14" fill="#ffffff" stroke="#22c55e" stroke-width="2.2"/>
+<rect x="62" y="238" width="410" height="64" rx="14" fill="#f0fdf4" stroke="#22c55e" stroke-width="2.2"/>
+<path d="M 62 302 L 472 302" stroke="#22c55e" stroke-width="2"/>
+<text x="80" y="265" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="19" font-weight="700" fill="#0f172a" text-anchor="start">FW1 · primary</text>
+<text x="454" y="265" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="13.5" font-weight="700" fill="#15803d" text-anchor="end">MASTER</text>
+<text x="80" y="287" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#475569" text-anchor="start">vtnet0 WAN · vtnet1 LAN · vtnet2 SYNC</text>
+<rect x="78" y="314" width="90" height="29" rx="8" fill="#f1f5f9" stroke="#e2e8f0" stroke-width="1.2"/>
+<text x="123.0" y="332.82" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="12" font-weight="700" fill="#475569" text-anchor="middle">WAN</text>
+<text x="182" y="334" font-family="DejaVu Sans Mono, Liberation Mono, monospace" font-size="15" font-weight="600" fill="#0f172a" text-anchor="start">10.10.10.11/24</text>
+<rect x="78" y="354" width="90" height="29" rx="8" fill="#f1f5f9" stroke="#e2e8f0" stroke-width="1.2"/>
+<text x="123.0" y="372.82" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="12" font-weight="700" fill="#475569" text-anchor="middle">LAN</text>
+<text x="182" y="374" font-family="DejaVu Sans Mono, Liberation Mono, monospace" font-size="15" font-weight="600" fill="#0f172a" text-anchor="start">10.10.20.252/24</text>
+<rect x="78" y="394" width="90" height="29" rx="8" fill="#f1f5f9" stroke="#e2e8f0" stroke-width="1.2"/>
+<text x="123.0" y="412.82" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="12" font-weight="700" fill="#475569" text-anchor="middle">SYNC</text>
+<text x="182" y="414" font-family="DejaVu Sans Mono, Liberation Mono, monospace" font-size="15" font-weight="600" fill="#0f172a" text-anchor="start">172.16.20.1/30</text>
+<line x1="78" y1="448" x2="456" y2="448" stroke="#e2e8f0" stroke-width="1.2"/>
+<text x="80" y="474" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="13" font-weight="500" fill="#475569" text-anchor="start">CARP advbase 1 s · advskew 1</text>
+<text x="80" y="496" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="13" font-weight="500" fill="#475569" text-anchor="start">pfsync Creator ID 1 · syncdev vtnet2</text>
+<rect x="78" y="543" width="378" height="32" rx="8" fill="#f0f9ff" stroke="#38bdf8" stroke-width="1.2"/>
+<text x="267.0" y="563.392" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="12.2" font-weight="700" fill="#0369a1" text-anchor="middle">XMLRPC config source → FW2 (over LAN)</text>
+<rect x="648" y="238" width="410" height="352" rx="14" fill="#ffffff" stroke="#cbd5e1" stroke-width="2.2"/>
+<rect x="648" y="238" width="410" height="64" rx="14" fill="#f8fafc" stroke="#cbd5e1" stroke-width="2.2"/>
+<path d="M 648 302 L 1058 302" stroke="#cbd5e1" stroke-width="2"/>
+<text x="666" y="265" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="19" font-weight="700" fill="#0f172a" text-anchor="start">FW2 · secondary</text>
+<text x="1040" y="265" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="13.5" font-weight="700" fill="#475569" text-anchor="end">BACKUP</text>
+<text x="666" y="287" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#475569" text-anchor="start">vtnet0 WAN · vtnet1 LAN · vtnet2 SYNC</text>
+<rect x="664" y="314" width="90" height="29" rx="8" fill="#f1f5f9" stroke="#e2e8f0" stroke-width="1.2"/>
+<text x="709.0" y="332.82" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="12" font-weight="700" fill="#475569" text-anchor="middle">WAN</text>
+<text x="768" y="334" font-family="DejaVu Sans Mono, Liberation Mono, monospace" font-size="15" font-weight="600" fill="#0f172a" text-anchor="start">10.10.10.12/24</text>
+<rect x="664" y="354" width="90" height="29" rx="8" fill="#f1f5f9" stroke="#e2e8f0" stroke-width="1.2"/>
+<text x="709.0" y="372.82" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="12" font-weight="700" fill="#475569" text-anchor="middle">LAN</text>
+<text x="768" y="374" font-family="DejaVu Sans Mono, Liberation Mono, monospace" font-size="15" font-weight="600" fill="#0f172a" text-anchor="start">10.10.20.253/24</text>
+<rect x="664" y="394" width="90" height="29" rx="8" fill="#f1f5f9" stroke="#e2e8f0" stroke-width="1.2"/>
+<text x="709.0" y="412.82" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="12" font-weight="700" fill="#475569" text-anchor="middle">SYNC</text>
+<text x="768" y="414" font-family="DejaVu Sans Mono, Liberation Mono, monospace" font-size="15" font-weight="600" fill="#0f172a" text-anchor="start">172.16.20.2/30</text>
+<line x1="664" y1="448" x2="1042" y2="448" stroke="#e2e8f0" stroke-width="1.2"/>
+<text x="666" y="474" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="13" font-weight="500" fill="#475569" text-anchor="start">CARP advbase 1 s · advskew 101</text>
+<text x="666" y="496" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="13" font-weight="500" fill="#475569" text-anchor="start">pfsync Creator ID 2 · syncdev vtnet2</text>
+<rect x="664" y="543" width="378" height="32" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+<text x="853.0" y="563.392" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="12.2" font-weight="700" fill="#475569" text-anchor="middle">XMLRPC target ← receives config from FW1</text>
+<line x1="480" y1="362" x2="640" y2="362" stroke="#6d28d9" stroke-width="2.6" stroke-dasharray="7 5" marker-end="url(#arrowViolet)" marker-start="url(#arrowViolet)"/>
+<rect x="487.0" y="308" width="146" height="46" rx="8" fill="#f5f3ff" stroke="#8b5cf6" stroke-width="1.4"/>
+<text x="560.0" y="327" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#6d28d9" text-anchor="middle">SYNC · isolated L2</text>
+<text x="560.0" y="344" font-family="DejaVu Sans Mono, Liberation Mono, monospace" font-size="12" font-weight="600" fill="#6d28d9" text-anchor="middle">172.16.20.0/30</text>
+<text x="560.0" y="386" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="12" font-weight="600" fill="#6d28d9" text-anchor="middle">pfsync state sync</text>
+<text x="560.0" y="403" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="12" font-weight="600" fill="#6d28d9" text-anchor="middle">Kea HA peer TCP 8765</text>
+<text x="560.0" y="423" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="11.5" font-weight="500" fill="#64748b" text-anchor="middle">no host IP</text>
+<text x="560.0" y="440" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="11.5" font-weight="500" fill="#64748b" text-anchor="middle">(firewalls only)</text>
+<text x="60" y="718" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#64748b" text-anchor="start">Docker macvlan containers on br-lan (fixed IPs)</text>
+<rect x="60.0" y="728" width="192.0" height="48" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.3"/>
+<text x="156.0" y="748" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="13.5" font-weight="700" fill="#0f172a" text-anchor="middle">web</text>
+<text x="156.0" y="766" font-family="DejaVu Sans Mono, Liberation Mono, monospace" font-size="12" font-weight="500" fill="#64748b" text-anchor="middle">10.10.20.10</text>
+<rect x="262.0" y="728" width="192.0" height="48" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.3"/>
+<text x="358.0" y="748" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="13.5" font-weight="700" fill="#0f172a" text-anchor="middle">dns</text>
+<text x="358.0" y="766" font-family="DejaVu Sans Mono, Liberation Mono, monospace" font-size="12" font-weight="500" fill="#64748b" text-anchor="middle">10.10.20.11</text>
+<rect x="464.0" y="728" width="192.0" height="48" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.3"/>
+<text x="560.0" y="748" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="13.5" font-weight="700" fill="#0f172a" text-anchor="middle">syslog</text>
+<text x="560.0" y="766" font-family="DejaVu Sans Mono, Liberation Mono, monospace" font-size="12" font-weight="500" fill="#64748b" text-anchor="middle">10.10.20.12</text>
+<rect x="666.0" y="728" width="192.0" height="48" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.3"/>
+<text x="762.0" y="748" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="13.5" font-weight="700" fill="#0f172a" text-anchor="middle">client</text>
+<text x="762.0" y="766" font-family="DejaVu Sans Mono, Liberation Mono, monospace" font-size="12" font-weight="500" fill="#64748b" text-anchor="middle">10.10.20.100</text>
+<rect x="868.0" y="728" width="192.0" height="48" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.3"/>
+<text x="964.0" y="748" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="13.5" font-weight="700" fill="#0f172a" text-anchor="middle">kali</text>
+<text x="964.0" y="766" font-family="DejaVu Sans Mono, Liberation Mono, monospace" font-size="12" font-weight="500" fill="#64748b" text-anchor="middle">10.10.20.101</text>
+<text x="60" y="802" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="12" font-weight="400" fill="#64748b" text-anchor="start">kali is the optional attack profile; client is the test source for ping/curl/SSH/iperf3.</text>
+<rect x="60" y="810" width="1000" height="38" rx="9" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.2"/>
+<text x="560" y="834" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="12" font-weight="500" fill="#475569" text-anchor="middle">Docker containers share the same L2 segments via macvlan; the SYNC bridge has no host interface.</text>
+<rect x="36" y="882" width="516" height="176" rx="14" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<rect x="36" y="882" width="6" height="176" rx="3" fill="#15803d"/>
+<text x="58" y="909" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#15803d" text-anchor="start">How traffic flows</text>
+<text x="58" y="937" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="13.3" font-weight="500" fill="#475569" text-anchor="start">1. LAN clients use VIP .254 as gateway and DNS.</text>
+<text x="58" y="960" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="13.3" font-weight="500" fill="#475569" text-anchor="start">2. CARP: FW1 MASTER / FW2 BACKUP (VHID 1 and 2).</text>
+<text x="58" y="983" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="13.3" font-weight="500" fill="#475569" text-anchor="start">3. Outbound NAT translates to the WAN VIP .254.</text>
+<text x="58" y="1006" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="13.3" font-weight="500" fill="#475569" text-anchor="start">4. pfsync mirrors connection state over isolated SYNC.</text>
+<text x="58" y="1029" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="13.3" font-weight="500" fill="#475569" text-anchor="start">5. On FW1 failure CARP moves VIPs; FW2 adopts state.</text>
+<rect x="568" y="882" width="516" height="176" rx="14" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<rect x="568" y="882" width="6" height="176" rx="3" fill="#6d28d9"/>
+<text x="590" y="909" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#6d28d9" text-anchor="start">Control and synchronisation planes</text>
+<text x="590" y="937" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="13.2" font-weight="700" fill="#6d28d9" text-anchor="start">CARP</text>
+<text x="700" y="937" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="13.1" font-weight="500" fill="#475569" text-anchor="start">VHID 1 LAN .254 · VHID 2 WAN .254</text>
+<text x="590" y="960" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="13.2" font-weight="700" fill="#6d28d9" text-anchor="start">pfsync</text>
+<text x="700" y="960" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="13.1" font-weight="500" fill="#475569" text-anchor="start">syncdev vtnet2 (SYNC) · Creator IDs 1 &amp; 2</text>
+<text x="590" y="983" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="13.2" font-weight="700" fill="#6d28d9" text-anchor="start">XMLRPC</text>
+<text x="700" y="983" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="13.1" font-weight="500" fill="#475569" text-anchor="start">FW1 → FW2 configuration sync over LAN</text>
+<text x="590" y="1006" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="13.2" font-weight="700" fill="#6d28d9" text-anchor="start">Kea HA</text>
+<text x="700" y="1006" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="13.1" font-weight="500" fill="#475569" text-anchor="start">DHCPv4 hot-standby · peer TCP 8765 (SYNC)</text>
+<text x="590" y="1029" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="13.2" font-weight="700" fill="#6d28d9" text-anchor="start">DHCP/DNS</text>
+<text x="700" y="1029" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="13.1" font-weight="500" fill="#475569" text-anchor="start">pool .150–.199 · gateway/DNS = LAN VIP</text>
+<rect x="36" y="1066" width="1048" height="42" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+<line x1="54" y1="1087" x2="80" y2="1087" stroke="#15803d" stroke-width="2.8"/>
+<text x="88" y="1092" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="12.3" font-weight="500" fill="#475569" text-anchor="start">active data path (FW1 MASTER)</text>
+<line x1="307.2" y1="1087" x2="333.2" y2="1087" stroke="#94a3b8" stroke-width="2.2" stroke-dasharray="6 5"/>
+<text x="341.2" y="1092" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="12.3" font-weight="500" fill="#475569" text-anchor="start">standby path (FW2 BACKUP)</text>
+<line x1="533.2" y1="1087" x2="559.2" y2="1087" stroke="#6d28d9" stroke-width="2.6" stroke-dasharray="7 5"/>
+<text x="567.2" y="1092" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="12.3" font-weight="500" fill="#475569" text-anchor="start">pfsync / Kea HA over isolated SYNC</text>
+<text x="820.4000000000001" y="1092" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="12.3" font-weight="500" fill="#475569" text-anchor="start">XMLRPC sync runs over LAN</text>
+<text x="36" y="1139" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="11.8" font-weight="500" fill="#64748b" text-anchor="start">Deviations D1/D2: KVM instead of VirtualBox · dns container instead of AD → docs/en/04-equivalence-matrix.md</text>
+</svg>
